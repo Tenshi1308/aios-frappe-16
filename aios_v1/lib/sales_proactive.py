@@ -335,7 +335,7 @@ def scan_delivered_unbilled(company: str | None = None, today: date | None = Non
 
 
 def scan_all_sales_detectors(company: str | None = None, today: date | None = None) -> list[dict]:
-    """Run all 7 Sales detectors (Tahap 1 + Tahap 2) and return combined findings."""
+    """Run all 8 Sales detectors (Tahap 1 + Tahap 2 + Tahap 3) and return combined findings."""
     ref_today = getdate(today or nowdate())
     comp = _resolve_company(company)
     findings = []
@@ -346,6 +346,7 @@ def scan_all_sales_detectors(company: str | None = None, today: date | None = No
     findings.extend(scan_purchase_pattern(company=comp, today=ref_today))
     findings.extend(scan_pricing_anomaly(company=comp, today=ref_today))
     findings.extend(scan_drafting(company=comp, today=ref_today))
+    findings.extend(scan_transaction_anomaly(company=comp, today=ref_today))
     return findings
 
 
@@ -415,6 +416,7 @@ _DETECTOR_LABELS = (
     ("purchase_pattern_reorder", "Pola Pembelian"),
     ("pricing_discount_anomaly", "Anomali Harga"),
     ("intelligent_drafting", "Usulan Draf"),
+    ("transaction_anomaly", "Anomali Transaksi"),
 )
 
 
@@ -445,6 +447,29 @@ def _format_finding_timing(finding: dict) -> str:
         return f"selisih {abs(float(finding.get('deviation_percent') or 0.0)):.2f}%"
     if rule_key == "intelligent_drafting":
         return f"usulan {finding.get('draft_doctype') or 'draf'}"
+    if rule_key == TRANSACTION_ANOMALY_KEY:
+        severity = str(finding.get("severity") or "")
+        if severity == "duplicate_exact":
+            return f"ganda dari {finding.get('pair_older') or '-'}"
+        if severity == "value_anomaly":
+            return "nilai tidak biasa"
+        if severity == "date_anomaly":
+            kind = str(finding.get("anomaly_kind") or "")
+            if kind == "future_posting":
+                return "posting di masa depan"
+            if kind == "far_future_delivery":
+                return "kirim jauh di masa depan"
+            if kind == "invoice_before_delivery":
+                return "tagihan sebelum pengiriman"
+            return "tanggal tidak biasa"
+        if severity == "customer_anomaly":
+            kind = str(finding.get("anomaly_kind") or "")
+            if kind == "new_customer":
+                return "customer baru bernilai besar"
+            if kind == "disabled_customer":
+                return "customer dinonaktifkan"
+            return "customer tidak biasa"
+        return "transaksi tidak biasa"
     return "-"
 
 
@@ -460,20 +485,30 @@ def build_proactive_summary(findings: list[dict], insight_date: str | None = Non
         total_val = sum(float(f.get("base_grand_total") or 0.0) for f in group)
         lines.append(f"- {label}: {len(group)} dokumen (Total {_format_currency_amount(total_val)})")
 
-    top_five = sorted(
+    # Pengaman ringkasan (Ten 22 Nov 16:15/16:18): cap top-10 berlaku untuk semua
+    # ringkasan proaktif. Tautan dihapus (Ten 22 Nov 19:31 — URL root site adalah
+    # halaman login Frappe, bukan Finto Desk): baris sisa mengarahkan client ke
+    # aplikasi "Insight Proaktif" di desktop.
+    ranked = sorted(
         findings,
         key=lambda f: (-float(f.get("base_grand_total") or 0.0), str(f.get("name") or "")),
-    )[:5]
-    if top_five:
+    )
+    top = ranked[:SUMMARY_TOP_N]
+    overflow = len(ranked) - len(top)
+    if top:
         lines.append("")
-        lines.append("5 Temuan Teratas (nilai terbesar):")
-        for idx, item in enumerate(top_five, start=1):
+        lines.append(f"{SUMMARY_TOP_N} Temuan Teratas (nilai terbesar):")
+        for idx, item in enumerate(top, start=1):
             demo_prefix = "[DEMO] " if (item.get("is_demo") or _is_demo_row(item)) else ""
             doc_name = str(item.get("name") or "-")
             customer = str(item.get("customer_name") or "-")
             val_str = _format_currency_amount(float(item.get("base_grand_total") or 0.0))
             timing_str = _format_finding_timing(item)
             lines.append(f"{idx}. {demo_prefix}{doc_name} | {customer} | {val_str} | {timing_str}")
+    if overflow > 0:
+        lines.append(
+            f'dan {overflow} lagi — buka aplikasi "Insight Proaktif" di Desk untuk melihat semuanya.'
+        )
 
     lines.append("")
     lines.append("Catatan: Pemberitahuan proaktif saja; tidak ada draf yang dibuat otomatis.")
@@ -543,6 +578,11 @@ def dispatch_proactive_findings(findings: list[dict], insight_date: str | None =
             ref_doctype = str(finding.get("reference_doctype") or "")
             ref_name = str(finding.get("name") or "")
             if rule_key == "churn_reactivation" and is_churn_deduped(ref_name, user, target_date):
+                stats["skipped_dedup"] += 1
+                continue
+            if rule_key == TRANSACTION_ANOMALY_KEY and is_transaction_anomaly_deduped(
+                ref_doctype, ref_name, user, target_date
+            ):
                 stats["skipped_dedup"] += 1
                 continue
             existing = frappe.db.get_value(
@@ -683,6 +723,7 @@ DETECTOR_KEYS = (
     "purchase_pattern_reorder",
     "pricing_discount_anomaly",
     "intelligent_drafting",
+    "transaction_anomaly",
 )
 
 
@@ -1140,6 +1181,594 @@ def scan_drafting(company: str | None = None, today: date | None = None) -> list
     return evaluate_drafting_rows(rows, today=ref_today)
 
 
+# ---------------------------------------------------------------------------
+# Tahap 3 — Transaction Anomaly & Duplicate Detector (detektor ke-8)
+# ---------------------------------------------------------------------------
+
+TRANSACTION_ANOMALY_KEY = "transaction_anomaly"  # TN14
+# Thresholds locked by Ten (TN7-TN12, 22 Nov 2026)
+DUP_WINDOW_DAYS = 1  # TN7: jendela pasangan duplikat (hari)
+DUP_SAME_CREATOR_GAP_SECONDS = 3600  # mitigasi Ten 16:00: pembuat sama & selang < 1 jam -> dicurigai
+VALUE_ANOMALY_MULTIPLIER = 3  # TN9: total > median historis customer x 3
+VALUE_ANOMALY_MIN_HISTORY = 3  # TN9: di bawah 3 invoice riwayat tidak dinilai
+NEW_CUSTOMER_AGE_DAYS = 30  # TN11 A3a: usia customer < 30 hari
+SITE_MEDIAN_MIN_INVOICES = 3  # TN11 A3a: minimum 3 invoice site sebagai pembanding
+SO_FAR_FUTURE_DAYS = 365  # TN10 A2b: delivery_date lebih dari today+365
+TRANSACTION_DEDUP_DAYS = 7  # TN12: dedup berjendela 7 hari pola is_churn_deduped
+# ponytail: kandidat anomali nilai/tanggal/customer hanya invoice terbaru supaya
+# temuan lama tidak dikirim ulang selamanya (riwayat pembanding tetap 730 hari);
+# angkanya bisa diubah Ten tanpa menyentuh logika.
+ANOMALY_RECENT_DAYS = 30
+# Pengaman ringkasan (Ten 22 Nov 16:15): cap top-10 berlaku untuk semua ringkasan.
+SUMMARY_TOP_N = 10
+
+
+def _median(values: list) -> float | None:
+    """Median list angka; None bila kosong."""
+    vals = sorted(float(v) for v in values if v is not None)
+    if not vals:
+        return None
+    mid = len(vals) // 2
+    if len(vals) % 2 == 1:
+        return vals[mid]
+    return (vals[mid - 1] + vals[mid]) / 2.0
+
+
+def evaluate_duplicate_rows(rows: list[dict], today: date | None = None) -> list[dict]:
+    """TN1 O1 + mitigasi Ten (22 Nov 16:00): pasangan SI identik — customer sama,
+    komposisi baris sama (item_code + qty), round(total) sama (TN8) — ditandai hanya
+    bila pembuat sama, selang creation < 1 jam, dan invoice pertama masih diam
+    (belum dikirim dan belum lunas ditagih). Satu temuan per pasangan, acuan dokumen
+    terbaru (TN2/TN3 P-A); wording "tidak biasa", bukan "salah"."""
+    findings: list[dict] = []
+    groups: dict[tuple, list[dict]] = {}
+
+    for row in rows:
+        if int(row.get("docstatus") or 0) != 1:
+            continue
+        if int(row.get("is_return") or 0) == 1:
+            continue
+        customer = str(row.get("customer") or "").strip()
+        composition = tuple(
+            sorted(
+                (str(item[0]), float(item[1]))
+                for item in (row.get("composition") or ())
+                if item and item[0]
+            )
+        )
+        if not customer or not composition:
+            continue
+        total_key = round(float(row.get("base_grand_total") or 0.0), 2)
+        key = (customer, total_key, composition)
+        groups.setdefault(key, []).append(row)
+
+    for (customer, total_key, _composition), members in groups.items():
+        if len(members) < 2:
+            continue
+        members.sort(key=lambda r: str(r.get("creation") or ""))
+        oldest, newest = members[0], members[-1]
+        gap_seconds = (
+            get_datetime(newest.get("creation")) - get_datetime(oldest.get("creation"))
+        ).total_seconds()
+        # TN7: jendela pasangan 1 hari (diukur dari creation).
+        if gap_seconds > DUP_WINDOW_DAYS * 86400:
+            continue
+        # Mitigasi Ten: selang di atas 1 jam atau pembuat beda = sengaja pesan lagi.
+        if gap_seconds >= DUP_SAME_CREATOR_GAP_SECONDS:
+            continue
+        if str(oldest.get("owner") or "") != str(newest.get("owner") or ""):
+            continue
+        # Mitigasi Ten: order/invoice pertama masih diam = belum dikirim dan belum lunas.
+        if oldest.get("has_delivery"):
+            continue
+        if float(oldest.get("outstanding_amount") or 0.0) <= 0:
+            continue
+
+        customer_name = str(newest.get("customer_name") or customer)
+        owner = str(newest.get("owner") or oldest.get("owner") or "-")
+        minutes = int(gap_seconds // 60)
+        is_demo = _is_demo_row({"customer_name": customer_name, "name": newest.get("name")})
+        prefix = "[DEMO] " if is_demo else ""
+        findings.append(
+            {
+                "rule_key": TRANSACTION_ANOMALY_KEY,
+                "reference_doctype": "Sales Invoice",
+                "name": str(newest.get("name") or ""),
+                "customer_name": customer_name,
+                "pair_older": str(oldest.get("name") or ""),
+                "creation_gap_minutes": minutes,
+                "created_by": owner,
+                "base_grand_total": total_key,
+                "severity": "duplicate_exact",
+                "anomaly_kind": "duplicate_exact",
+                "is_demo": is_demo,
+                "summary": (
+                    f"{prefix}Invoice Ganda {newest.get('name')} ({customer_name}) — isi dan nilai "
+                    f"sama persis dengan {oldest.get('name')} ({_format_currency_amount(total_key)}), "
+                    f"dibuat oleh {owner} berselang {minutes} menit, dan invoice pertama belum ada "
+                    f"tindak lanjut. Transaksi tidak biasa; periksa sebelum ditagih."
+                ),
+            }
+        )
+
+    return _sort_findings_by_value(findings)
+
+
+def evaluate_value_anomaly_rows(rows: list[dict], today: date | None = None) -> list[dict]:
+    """TN9: total invoice lebih dari median historis customer x 3; di bawah 3
+    invoice riwayat tidak dinilai; tepat di ambang tidak ditandai."""
+    findings: list[dict] = []
+
+    for row in rows:
+        customer = str(row.get("customer") or "").strip()
+        if not customer:
+            continue
+        history = [float(v) for v in (row.get("history_totals") or []) if v is not None]
+        if len(history) < VALUE_ANOMALY_MIN_HISTORY:
+            continue
+        median = _median(history)
+        if median is None or median <= 0:
+            continue
+        customer_name = str(row.get("customer_name") or customer)
+        for cand in row.get("candidates") or []:
+            name = str(cand.get("name") or "")
+            total = float(cand.get("total") or 0.0)
+            if not name or total <= median * VALUE_ANOMALY_MULTIPLIER:
+                continue
+            is_demo = _is_demo_row({"customer_name": customer_name, "name": name})
+            prefix = "[DEMO] " if is_demo else ""
+            findings.append(
+                {
+                    "rule_key": TRANSACTION_ANOMALY_KEY,
+                    "reference_doctype": "Sales Invoice",
+                    "name": name,
+                    "customer_name": customer_name,
+                    "median_total": median,
+                    "base_grand_total": total,
+                    "severity": "value_anomaly",
+                    "anomaly_kind": "value_anomaly",
+                    "is_demo": is_demo,
+                    "summary": (
+                        f"{prefix}Nilai Tidak Biasa {name} ({customer_name}) — total "
+                        f"{_format_currency_amount(total)}, lebih dari {VALUE_ANOMALY_MULTIPLIER}x "
+                        f"median historis customer ({_format_currency_amount(median)}). "
+                        f"Periksa kembali qty atau harga sebelum ditagih."
+                    ),
+                }
+            )
+
+    return _sort_findings_by_value(findings)
+
+
+def evaluate_future_posting_rows(rows: list[dict], today: date | None = None) -> list[dict]:
+    """TN10 A2a: SI dengan posting_date di masa depan (K=0, langsung ditandai)."""
+    ref_today = getdate(today or nowdate())
+    findings: list[dict] = []
+
+    for row in rows:
+        name = str(row.get("name") or "")
+        posting_raw = row.get("posting_date")
+        if not name or not posting_raw:
+            continue
+        posting_dt = getdate(posting_raw)
+        if posting_dt <= ref_today:
+            continue
+        customer_name = str(row.get("customer_name") or "-")
+        total = float(row.get("base_grand_total") or 0.0)
+        is_demo = _is_demo_row({"customer_name": customer_name, "name": name})
+        prefix = "[DEMO] " if is_demo else ""
+        findings.append(
+            {
+                "rule_key": TRANSACTION_ANOMALY_KEY,
+                "reference_doctype": "Sales Invoice",
+                "name": name,
+                "customer_name": customer_name,
+                "posting_date": str(posting_dt),
+                "base_grand_total": total,
+                "severity": "date_anomaly",
+                "anomaly_kind": "future_posting",
+                "is_demo": is_demo,
+                "summary": (
+                    f"{prefix}Tanggal Tidak Biasa {name} ({customer_name}) — posting_date "
+                    f"{posting_dt} berada di masa depan, nilai {_format_currency_amount(total)}."
+                ),
+            }
+        )
+
+    return _sort_findings(findings, "posting_date")
+
+
+def evaluate_far_future_delivery_rows(rows: list[dict], today: date | None = None) -> list[dict]:
+    """TN10 A2b: SO dengan delivery_date lebih dari today+365 hari."""
+    ref_today = getdate(today or nowdate())
+    findings: list[dict] = []
+
+    for row in rows:
+        name = str(row.get("name") or "")
+        delivery_raw = row.get("delivery_date")
+        if not name or not delivery_raw:
+            continue
+        delivery_dt = getdate(delivery_raw)
+        delta_days = (delivery_dt - ref_today).days
+        if delta_days <= SO_FAR_FUTURE_DAYS:
+            continue
+        customer_name = str(row.get("customer_name") or "-")
+        total = float(row.get("base_grand_total") or 0.0)
+        is_demo = _is_demo_row({"customer_name": customer_name, "name": name})
+        prefix = "[DEMO] " if is_demo else ""
+        findings.append(
+            {
+                "rule_key": TRANSACTION_ANOMALY_KEY,
+                "reference_doctype": "Sales Order",
+                "name": name,
+                "customer_name": customer_name,
+                "delivery_date": str(delivery_dt),
+                "base_grand_total": total,
+                "severity": "date_anomaly",
+                "anomaly_kind": "far_future_delivery",
+                "is_demo": is_demo,
+                "summary": (
+                    f"{prefix}Tanggal Tidak Biasa {name} ({customer_name}) — target kirim "
+                    f"{delivery_dt} ({delta_days} hari lagi), nilai {_format_currency_amount(total)}."
+                ),
+            }
+        )
+
+    return _sort_findings(findings, "delivery_date")
+
+
+def evaluate_backdated_invoice_rows(rows: list[dict], today: date | None = None) -> list[dict]:
+    """TN10 A2c: SI bertaut Delivery Note aktif dengan posting_date lebih awal dari DN."""
+    findings: list[dict] = []
+
+    for row in rows:
+        name = str(row.get("name") or "")
+        si_raw = row.get("posting_date")
+        dn_raw = row.get("dn_posting_date")
+        if not name or not si_raw or not dn_raw:
+            continue
+        si_dt = getdate(si_raw)
+        dn_dt = getdate(dn_raw)
+        if si_dt >= dn_dt:
+            continue
+        customer_name = str(row.get("customer_name") or "-")
+        total = float(row.get("base_grand_total") or 0.0)
+        is_demo = _is_demo_row({"customer_name": customer_name, "name": name})
+        prefix = "[DEMO] " if is_demo else ""
+        findings.append(
+            {
+                "rule_key": TRANSACTION_ANOMALY_KEY,
+                "reference_doctype": "Sales Invoice",
+                "name": name,
+                "customer_name": customer_name,
+                "posting_date": str(si_dt),
+                "dn_posting_date": str(dn_dt),
+                "base_grand_total": total,
+                "severity": "date_anomaly",
+                "anomaly_kind": "invoice_before_delivery",
+                "is_demo": is_demo,
+                "summary": (
+                    f"{prefix}Tanggal Tidak Biasa {name} ({customer_name}) — posting_date "
+                    f"{si_dt} lebih awal dari pengirimannya ({dn_dt}), "
+                    f"nilai {_format_currency_amount(total)}."
+                ),
+            }
+        )
+
+    return _sort_findings(findings, "posting_date")
+
+
+def evaluate_customer_anomaly_rows(
+    rows: list[dict], site_median: float | None = None, today: date | None = None
+) -> list[dict]:
+    """TN11: A3a customer baru (<30 hari) dengan invoice > 3x median site (butuh
+    minimum 3 invoice site); A3b customer disabled dengan SI submitted baru."""
+    findings: list[dict] = []
+
+    for row in rows:
+        customer = str(row.get("customer") or "").strip()
+        kind = str(row.get("anomaly_kind") or "")
+        if not customer or kind not in ("new_customer", "disabled_customer"):
+            continue
+        customer_name = str(row.get("customer_name") or customer)
+        total = float(row.get("invoice_total") or 0.0)
+
+        if kind == "new_customer":
+            if site_median is None or site_median <= 0:
+                continue
+            age_days = int(row.get("creation_days") or 0)
+            if age_days >= NEW_CUSTOMER_AGE_DAYS:
+                continue
+            if total <= site_median * VALUE_ANOMALY_MULTIPLIER:
+                continue
+            label = (
+                f"customer baru ({age_days} hari) dengan invoice {_format_currency_amount(total)}, "
+                f"lebih dari {VALUE_ANOMALY_MULTIPLIER}x median site "
+                f"({_format_currency_amount(site_median)})"
+            )
+        else:
+            if not row.get("has_recent_invoice"):
+                continue
+            label = (
+                f"customer dinonaktifkan (disabled) tetapi ada invoice baru, "
+                f"nilai {_format_currency_amount(total)}"
+            )
+
+        is_demo = _is_demo_row({"customer_name": customer_name, "name": customer})
+        prefix = "[DEMO] " if is_demo else ""
+        findings.append(
+            {
+                "rule_key": TRANSACTION_ANOMALY_KEY,
+                "reference_doctype": "Customer",
+                "name": customer,
+                "customer_name": customer_name,
+                "anomaly_kind": kind,
+                "base_grand_total": total,
+                "severity": "customer_anomaly",
+                "is_demo": is_demo,
+                "summary": (
+                    f"{prefix}Customer Tidak Biasa {customer} ({customer_name}) — {label}. "
+                    f"Periksa master data customer."
+                ),
+            }
+        )
+
+    return _sort_findings_by_value(findings)
+
+
+def is_transaction_anomaly_deduped(
+    ref_doctype: str, ref_name: str, user: str, insight_date: str | None = None
+) -> bool:
+    """TN12: temuan transaction_anomaly untuk referensi yang sama dikirim ulang
+    paling cepat 7 hari sekali (pola is_churn_deduped)."""
+    target = getdate(insight_date or nowdate())
+    sent_dates = frappe.get_all(
+        INSIGHT_LOG_DOCTYPE,
+        filters={
+            "rule_key": TRANSACTION_ANOMALY_KEY,
+            "reference_doctype": ref_doctype,
+            "reference_name": ref_name,
+            "recipient_user": user,
+            "status": ["in", ["SENT_DESK", "SENT_TELEGRAM"]],
+        },
+        pluck="insight_date",
+    )
+    for raw in sent_dates:
+        if not raw:
+            continue
+        if 0 <= (target - getdate(raw)).days < TRANSACTION_DEDUP_DAYS:
+            return True
+    return False
+
+
+def scan_transaction_anomaly(company: str | None = None, today: date | None = None) -> list[dict]:
+    """Detektor ke-8 (TN1-TN12): duplicate_exact, value_anomaly, date_anomaly
+    (future posting / far-future delivery / invoice before delivery), customer_anomaly."""
+    comp = _resolve_company(company)
+    ref_today = getdate(today or nowdate())
+    recent_min = str(add_days(ref_today, -ANOMALY_RECENT_DAYS))
+    findings: list[dict] = []
+
+    # Kandidat SI terbaru (jendela ANOMALY_RECENT_DAYS) — base semua sub-jenis SI.
+    si_rows = frappe.get_all(
+        "Sales Invoice",
+        filters={
+            "company": comp,
+            "docstatus": 1,
+            "is_return": 0,
+            "posting_date": [">=", recent_min],
+        },
+        fields=[
+            "name",
+            "customer",
+            "customer_name",
+            "base_grand_total",
+            "posting_date",
+            "creation",
+            "owner",
+            "outstanding_amount",
+            "update_stock",
+        ],
+        limit_page_length=0,
+    )
+
+    # A2a: posting_date masa depan.
+    findings.extend(
+        evaluate_future_posting_rows(
+            [
+                {
+                    "name": r.get("name"),
+                    "customer_name": r.get("customer_name"),
+                    "posting_date": r.get("posting_date"),
+                    "base_grand_total": r.get("base_grand_total"),
+                }
+                for r in si_rows
+            ],
+            today=ref_today,
+        )
+    )
+
+    # Komposisi baris + tanda pengiriman untuk duplikat.
+    si_names = [str(r.get("name")) for r in si_rows if r.get("name")]
+    composition_map: dict[str, list] = {}
+    delivered: set[str] = set()
+    if si_names:
+        items = frappe.get_all(
+            "Sales Invoice Item",
+            filters={"parent": ["in", si_names], "parenttype": "Sales Invoice"},
+            fields=["parent", "item_code", "qty", "dn_detail"],
+            limit_page_length=0,
+        )
+        for item in items:
+            if not item.get("item_code"):
+                continue
+            composition_map.setdefault(str(item.get("parent")), []).append(
+                (str(item.get("item_code")), float(item.get("qty") or 0.0))
+            )
+            if item.get("dn_detail"):
+                delivered.add(str(item.get("parent")))
+    for r in si_rows:
+        if int(r.get("update_stock") or 0) == 1:
+            delivered.add(str(r.get("name")))
+
+    findings.extend(
+        evaluate_duplicate_rows(
+            [
+                {
+                    "name": r.get("name"),
+                    "customer": r.get("customer"),
+                    "customer_name": r.get("customer_name"),
+                    "docstatus": 1,
+                    "is_return": 0,
+                    "base_grand_total": r.get("base_grand_total"),
+                    "creation": str(r.get("creation") or ""),
+                    "owner": r.get("owner"),
+                    "outstanding_amount": r.get("outstanding_amount"),
+                    "has_delivery": str(r.get("name")) in delivered,
+                    "composition": tuple(composition_map.get(str(r.get("name")), [])),
+                }
+                for r in si_rows
+            ],
+            today=ref_today,
+        )
+    )
+
+    # Riwayat per customer (730 hari, pola churn) untuk nilai janggal + median site.
+    history = frappe.get_all(
+        "Sales Invoice",
+        filters={
+            "company": comp,
+            "docstatus": 1,
+            "is_return": 0,
+            "posting_date": [">=", str(add_days(ref_today, -CHURN_LOOKBACK_DAYS))],
+        },
+        fields=["customer", "customer_name", "base_grand_total"],
+        limit_page_length=0,
+    )
+    history_map: dict[str, dict] = {}
+    for h in history:
+        cust = str(h.get("customer") or "")
+        if not cust:
+            continue
+        bucket = history_map.setdefault(
+            cust, {"customer_name": h.get("customer_name") or cust, "totals": []}
+        )
+        bucket["totals"].append(float(h.get("base_grand_total") or 0.0))
+
+    value_rows = []
+    for cust, bucket in history_map.items():
+        candidates = [
+            {
+                "name": r.get("name"),
+                "total": float(r.get("base_grand_total") or 0.0),
+                "posting_date": r.get("posting_date"),
+            }
+            for r in si_rows
+            if str(r.get("customer")) == cust
+        ]
+        if not candidates:
+            continue
+        value_rows.append(
+            {
+                "customer": cust,
+                "customer_name": bucket.get("customer_name"),
+                "history_totals": bucket["totals"],
+                "candidates": candidates,
+            }
+        )
+    findings.extend(evaluate_value_anomaly_rows(value_rows, today=ref_today))
+
+    # Median seluruh invoice site (TN11 A3a: minimum 3 invoice sebagai pembanding).
+    site_totals = [float(h.get("base_grand_total") or 0.0) for h in history]
+    site_median = _median(site_totals) if len(site_totals) >= SITE_MEDIAN_MIN_INVOICES else None
+
+    # A2c: SI bertaut DN aktif dengan posting lebih awal dari pengirimannya.
+    backdated = frappe.db.sql(
+        """
+        SELECT si.name AS name,
+               si.customer_name AS customer_name,
+               si.posting_date AS posting_date,
+               MIN(dn.posting_date) AS dn_posting_date,
+               si.base_grand_total AS base_grand_total
+        FROM `tabSales Invoice` si
+        INNER JOIN `tabSales Invoice Item` sii
+            ON sii.parent = si.name AND sii.parenttype = 'Sales Invoice'
+        INNER JOIN `tabDelivery Note` dn
+            ON dn.name = sii.delivery_note AND dn.docstatus = 1
+        WHERE si.docstatus = 1
+          AND IFNULL(si.is_return, 0) = 0
+          AND si.company = %(company)s
+          AND si.posting_date >= %(recent_min)s
+          AND si.posting_date < dn.posting_date
+        GROUP BY si.name, si.customer_name, si.posting_date, si.base_grand_total
+        """,
+        {"company": comp, "recent_min": recent_min},
+        as_dict=True,
+    )
+    findings.extend(evaluate_backdated_invoice_rows(backdated or [], today=ref_today))
+
+    # A2b: SO dengan target kirim jauh di masa depan.
+    so_rows = frappe.get_all(
+        "Sales Order",
+        filters={
+            "company": comp,
+            "docstatus": 1,
+            "status": ["not in", ["Cancelled", "Closed"]],
+            "delivery_date": [">", str(add_days(ref_today, SO_FAR_FUTURE_DAYS))],
+        },
+        fields=["name", "customer", "customer_name", "delivery_date", "base_grand_total"],
+        limit_page_length=0,
+    )
+    findings.extend(evaluate_far_future_delivery_rows(so_rows, today=ref_today))
+
+    # A3a: customer baru (<30 hari) dengan invoice > 3x median site.
+    customer_anomaly_rows = []
+    new_customers = frappe.get_all(
+        "Customer",
+        filters={"creation": [">=", str(add_days(ref_today, -NEW_CUSTOMER_AGE_DAYS))]},
+        fields=["name", "customer_name", "creation"],
+        limit_page_length=0,
+    )
+    for cust in new_customers:
+        cands = [r for r in si_rows if str(r.get("customer")) == str(cust.get("name"))]
+        if not cands:
+            continue
+        best = max(cands, key=lambda r: float(r.get("base_grand_total") or 0.0))
+        customer_anomaly_rows.append(
+            {
+                "customer": cust.get("name"),
+                "customer_name": cust.get("customer_name"),
+                "anomaly_kind": "new_customer",
+                "creation_days": (ref_today - getdate(cust.get("creation"))).days,
+                "invoice_total": float(best.get("base_grand_total") or 0.0),
+            }
+        )
+
+    # A3b: customer disabled dengan SI submitted baru.
+    for cust in frappe.get_all(
+        "Customer", filters={"disabled": 1}, fields=["name", "customer_name"], limit_page_length=0
+    ):
+        cands = [r for r in si_rows if str(r.get("customer")) == str(cust.get("name"))]
+        if not cands:
+            continue
+        customer_anomaly_rows.append(
+            {
+                "customer": cust.get("name"),
+                "customer_name": cust.get("customer_name"),
+                "anomaly_kind": "disabled_customer",
+                "has_recent_invoice": True,
+                "invoice_total": max(float(r.get("base_grand_total") or 0.0) for r in cands),
+            }
+        )
+    findings.extend(
+        evaluate_customer_anomaly_rows(
+            customer_anomaly_rows, site_median=site_median, today=ref_today
+        )
+    )
+
+    return findings
+
+
 def is_detector_due(setting: dict, now_dt=None) -> bool:
     """Pure check: should this detector run at the given moment? (K8)"""
     if not setting or not int(setting.get("enabled") or 0):
@@ -1171,6 +1800,7 @@ _DEFAULT_SCHEDULE = {
     "purchase_pattern_reorder": ("Pola Pembelian", 7),
     "pricing_discount_anomaly": ("Anomali Harga", 8),
     "intelligent_drafting": ("Usulan Draf", 8),
+    "transaction_anomaly": ("Anomali Transaksi", 6),
 }
 
 
@@ -1190,11 +1820,29 @@ def default_detector_settings() -> list[dict]:
 
 
 def get_detector_settings() -> list[dict]:
-    """Read per-detector schedule settings from the Single DocType child table."""
+    """Read per-detector schedule settings from the Single DocType child table.
+
+    Site yang sudah menyimpan jadwal sebelum detektor baru ditambahkan tetap
+    mendapat baris default untuk key yang belum ada (backfill), sehingga kartu
+    detektor ke-8 tampil di Desk tanpa menyimpan ulang dari UI."""
     if not frappe.db.exists("DocType", "AIOS Proactive Detector Setting"):
         return []
     doc = frappe.get_single("AIOS Proactive Detector Setting")
-    return [row.as_dict() for row in (doc.get("detectors") or [])]
+    rows = [row.as_dict() for row in (doc.get("detectors") or [])]
+    known = {str(row.get("detector_key") or "") for row in rows}
+    for key, (label, hour) in _DEFAULT_SCHEDULE.items():
+        if key not in known:
+            rows.append(
+                {
+                    "detector_key": key,
+                    "label": label,
+                    "enabled": 1,
+                    "frequency": "daily",
+                    "run_hour": hour,
+                    "day_of_week": "",
+                }
+            )
+    return rows
 
 
 def run_detector_scheduler_dispatch(today: date | None = None, now_dt=None) -> dict:

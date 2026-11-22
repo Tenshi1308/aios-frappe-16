@@ -434,7 +434,11 @@ class TestSalesProactiveRoutingAndScheduler(IntegrationTestCase):
 class TestSalesProactiveSummary(IntegrationTestCase):
     """Task 1: Summary message per scan per recipient (10 findings -> 1 message, 10 dedup logs)."""
 
-    def test_summary_builder_includes_per_detector_totals_top_5_and_demo_label(self):
+    def test_summary_builder_includes_per_detector_totals_top_10_and_demo_label(self):
+        """Pengaman ringkasan (Ten 22 Nov 16:15/16:18): cap top-5 -> top-10 berlaku
+        untuk semua ringkasan proaktif; 6 temuan kini semua tampil (sebelumnya ke-6
+        tersembunyi). Maksud tes (semua temuan bernilai besar tampil + label DEMO)
+        dipertahankan."""
         from aios_v1.lib.sales_proactive import build_proactive_summary
 
         findings = [
@@ -507,14 +511,15 @@ class TestSalesProactiveSummary(IntegrationTestCase):
         self.assertIn("Rp 70.000.000", summary)
         self.assertIn("Rp 50.000.000", summary)
         self.assertIn("Rp 31.000.000", summary)
-        # Top 5 included, 6th excluded
+        # Top 10 (Ten 22 Nov 16:15): seluruh 6 temuan tampil, tidak ada yang tersembunyi
+        self.assertIn("10 Temuan Teratas (nilai terbesar)", summary)
         self.assertIn("SAL-QTN-01", summary)
         self.assertIn("SAL-ORD-01", summary)
         self.assertIn("[DEMO]", summary)
         self.assertIn("MAT-DN-01", summary)
         self.assertIn("SAL-QTN-02", summary)
         self.assertIn("SAL-ORD-02", summary)
-        self.assertNotIn("MAT-DN-02", summary)
+        self.assertIn("MAT-DN-02", summary)
 
     def test_dispatch_10_findings_sends_1_summary_and_logs_10_dedup_rows(self):
         from aios_v1.api.sales_proactive import get_unread_sales_insights

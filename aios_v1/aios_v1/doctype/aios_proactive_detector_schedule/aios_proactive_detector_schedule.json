@@ -19,7 +19,7 @@
    "label": "Detector Key",
    "reqd": 1,
    "in_list_view": 1,
-   "options": "quotation_followup\nso_fulfillment\ndelivered_unbilled\nchurn_reactivation\npurchase_pattern_reorder\npricing_discount_anomaly\nintelligent_drafting"
+   "options": "quotation_followup\nso_fulfillment\ndelivered_unbilled\nchurn_reactivation\npurchase_pattern_reorder\npricing_discount_anomaly\nintelligent_drafting\ntransaction_anomaly"
   },
   {
    "fieldname": "label",

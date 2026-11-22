@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import frappe
+from frappe.utils import getdate, nowdate
 
 from aios_v1.lib.error_utils import log_exception
 from aios_v1.lib.sales_proactive import (
@@ -172,6 +173,52 @@ def save_detector_schedules(detectors=None) -> dict:
     except Exception as exc:
         log_exception("AIOS Detector Schedule Save", exc=exc, context=f"user={user}")
         frappe.throw("Jadwal detektor gagal disimpan. Silakan periksa Error Log.")
+
+
+@frappe.whitelist()
+def list_insight_log_entries(insight_date=None, rule_key=None) -> dict:
+    """Daftar Insight Log untuk tautan "Lihat semua temuan" di ringkasan
+    (Ten 22 Nov 16:22): terfilter insight_date + rule_key (opsional) +
+    recipient_user = sesi yang sedang login."""
+    user = _require_authenticated_user()
+    try:
+        # D7: cabang Sales mati -> daftar riwayat proaktif Sales tidak ditampilkan.
+        if not is_sales_branch_active():
+            return {"entries": [], "total": 0}
+        raw_date = str(insight_date or "").strip() or nowdate()
+        target_date = str(getdate(raw_date))
+        filters = {
+            "recipient_user": user,
+            "insight_date": target_date,
+        }
+        if rule_key and str(rule_key).strip():
+            filters["rule_key"] = str(rule_key).strip()
+        rows = frappe.get_all(
+            INSIGHT_LOG_DOCTYPE,
+            filters=filters,
+            fields=[
+                "name",
+                "rule_key",
+                "reference_doctype",
+                "reference_name",
+                "insight_date",
+                "status",
+                "channel",
+                "conversation",
+                "reason",
+                "creation",
+            ],
+            order_by="creation desc",
+            limit_page_length=200,
+        )
+        return {"entries": rows, "total": len(rows)}
+    except frappe.AuthenticationError:
+        raise
+    except Exception as exc:
+        log_exception(
+            "AIOS Insight Log List", exc=exc, context=f"user={user}; date={insight_date}"
+        )
+        frappe.throw("Daftar insight proaktif gagal dimuat. Silakan periksa Error Log.")
 
 
 @frappe.whitelist()

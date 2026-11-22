@@ -236,7 +236,7 @@ def _ensure_customer(name: str) -> str:
     return name
 
 
-def _demo_sales_invoice(company, customer, posting_date, currency, price_list, warehouse, item_code, item_name, qty, rate):
+def _demo_sales_invoice(company, customer, posting_date, currency, price_list, warehouse, item_code, item_name, qty, rate, update_stock=1):
     si = frappe.get_doc(
         {
             "doctype": "Sales Invoice",
@@ -248,7 +248,7 @@ def _demo_sales_invoice(company, customer, posting_date, currency, price_list, w
             "selling_price_list": price_list,
             "price_list_currency": currency,
             "plc_conversion_rate": 1.0,
-            "update_stock": 1,
+            "update_stock": update_stock,
             "items": [
                 {
                     "item_code": item_code,
@@ -358,6 +358,161 @@ def cleanup_tahap2_scenarios() -> dict:
             deleted["Customer"] += 1
 
     # Bersihkan log insight yang menunjuk dokumen yang sudah tidak ada
+    for row in frappe.get_all(
+        "AIOS Proactive Insight Log", fields=["name", "reference_doctype", "reference_name"]
+    ):
+        ref_dt, ref_name = row.reference_doctype, row.reference_name
+        if ref_dt == "Customer" and "::" in str(ref_name):
+            continue
+        if not frappe.db.exists(ref_dt, ref_name):
+            frappe.delete_doc(
+                "AIOS Proactive Insight Log", row.name,
+                ignore_permissions=True, force=True, delete_permanently=True,
+            )
+
+    frappe.db.commit()
+    return {"status": "success", "deleted": deleted}
+
+
+# --- Tahap 3 scenarios (Transaction Anomaly & Duplicate Detector, TN1-TN12) ---
+DEMO_T3_DUPLICATE = "DEMO - PT Duplikat Tahap 3"
+DEMO_T3_VALUE = "DEMO - PT Lonjakan Tahap 3"
+DEMO_T3_DATE = "DEMO - PT Tanggal Tahap 3"
+DEMO_T3_NEW = "DEMO - PT Baru Tahap 3"
+DEMO_T3_DISABLED = "DEMO - PT Nonaktif Tahap 3"
+DEMO_T3_CUSTOMERS = (DEMO_T3_DUPLICATE, DEMO_T3_VALUE, DEMO_T3_DATE, DEMO_T3_NEW, DEMO_T3_DISABLED)
+
+
+def _backdate_customer_creation(customer: str, days: int) -> None:
+    """Umur customer DEMO disetel ke belakang supaya hanya skenario yang dimaksud
+    yang menyala (A3a khusus customer baru). Data demo dibersihkan penuh oleh cleanup."""
+    frappe.db.set_value(
+        "Customer", customer, "creation", f"{add_days(getdate(nowdate()), -days)} 00:00:00"
+    )
+
+
+def seed_tahap3_scenarios(company: str | None = None) -> dict:
+    """DEMO data Tahap 3: duplikat persis, nilai janggal, tanggal janggal,
+    customer baru, customer disabled (5 skenario Tugas 7)."""
+    comp = _resolve_company(company)
+    item_code, warehouse = _resolve_demo_item_and_warehouse(comp)
+    item_doc = frappe.get_doc("Item", item_code)
+    currency = frappe.get_cached_value("Company", comp, "default_currency") or "IDR"
+    price_list = (
+        frappe.db.get_value("Price List", {"selling": 1, "enabled": 1}, "name")
+        or "Standard Selling"
+    )
+    today_dt = getdate(nowdate())
+    item_name = f"{DEMO_TAG} {item_doc.item_name}"
+    rate = float(item_doc.standard_rate or 1500000.0)
+    created: dict = {"customers": [], "duplicate_invoices": [], "value_invoices": [], "invoices": []}
+
+    def _mk(customer: str, posting_date, qty: float, rate_: float) -> str:
+        name = _demo_sales_invoice(
+            comp, customer, posting_date, currency, price_list,
+            warehouse, item_code, item_name, qty, rate_, update_stock=0,
+        )
+        created["invoices"].append(name)
+        return name
+
+    # (a) Duplikat persis: 2 SI identik, pembuat sama, selang < 1 jam (dibuat
+    # berurutan di sini), pertama masih diam (tanpa pengiriman, belum lunas).
+    dup_cust = _ensure_customer(DEMO_T3_DUPLICATE)
+    created["customers"].append(dup_cust)
+    _backdate_customer_creation(dup_cust, 40)
+    created["duplicate_invoices"].append(_mk(dup_cust, today_dt, 2, rate))
+    created["duplicate_invoices"].append(_mk(dup_cust, today_dt, 2, rate))
+
+    # (b) Nilai janggal: 3 SI kecil (qty 1/2/3, 30/20/10 hari lalu) + 1 SI besar
+    # hari ini (~4x median riwayat); riwayat 4 invoice memenuhi minimum 3.
+    value_cust = _ensure_customer(DEMO_T3_VALUE)
+    created["customers"].append(value_cust)
+    _backdate_customer_creation(value_cust, 40)
+    for offset, qty in ((30, 1), (20, 2), (10, 3)):
+        created["value_invoices"].append(_mk(value_cust, add_days(today_dt, -offset), qty, rate))
+    created["value_invoices"].append(_mk(value_cust, today_dt, 12, rate))
+
+    # (c) Tanggal janggal: SI posting_date masa depan (A2a K=0) + SO target kirim
+    # jauh di masa depan (A2b today+400).
+    date_cust = _ensure_customer(DEMO_T3_DATE)
+    created["customers"].append(date_cust)
+    _backdate_customer_creation(date_cust, 40)
+    created["future_invoice"] = _mk(date_cust, add_days(today_dt, 2), 11, rate)
+    so = frappe.get_doc(
+        {
+            "doctype": "Sales Order",
+            "customer": date_cust,
+            "customer_name": DEMO_T3_DATE,
+            "company": comp,
+            "transaction_date": str(today_dt),
+            "delivery_date": str(add_days(today_dt, 400)),
+            "currency": currency,
+            "selling_price_list": price_list,
+            "price_list_currency": currency,
+            "plc_conversion_rate": 1.0,
+            "items": [
+                {
+                    "item_code": item_code,
+                    "item_name": item_name,
+                    "qty": 5,
+                    "rate": rate,
+                    "warehouse": warehouse,
+                }
+            ],
+        }
+    )
+    so.insert(ignore_permissions=True)
+    so.submit()
+    created["invoices"].append(so.name)
+    created["far_future_so"] = so.name
+
+    # (d) Customer baru: dibuat hari ini (creation asli) + SI pertama jauh di atas
+    # 3x median site (membutuhkan minimum 3 invoice site sebagai pembanding).
+    new_cust = _ensure_customer(DEMO_T3_NEW)
+    created["customers"].append(new_cust)
+    created["new_customer_invoice"] = _mk(new_cust, today_dt, 50, rate)
+
+    # (e) Customer disabled: SI submitted baru, lalu customer dinonaktifkan.
+    dis_cust = _ensure_customer(DEMO_T3_DISABLED)
+    created["customers"].append(dis_cust)
+    _backdate_customer_creation(dis_cust, 40)
+    created["disabled_customer_invoice"] = _mk(dis_cust, today_dt, 7, rate)
+    frappe.db.set_value("Customer", dis_cust, "disabled", 1)
+
+    frappe.db.commit()
+    return {"status": "success", "company": comp, "created": created}
+
+
+def cleanup_tahap3_scenarios() -> dict:
+    """Hapus data DEMO Tahap 3 dengan aman (cancel lalu delete).
+
+    Customer disabled diaktifkan ulang dulu: ERPNext menolak save apa pun
+    (termasuk cancel invoice) untuk dokumen milik party disabled (PartyDisabled).
+    """
+    deleted = {"Sales Invoice": 0, "Sales Order": 0, "Customer": 0}
+    for cust in DEMO_T3_CUSTOMERS:
+        if frappe.db.exists("Customer", cust):
+            frappe.db.set_value("Customer", cust, "disabled", 0)
+        for name in frappe.get_all("Sales Invoice", filters={"customer": cust}, pluck="name"):
+            doc = frappe.get_doc("Sales Invoice", name)
+            if doc.docstatus == 1:
+                doc.flags.ignore_permissions = True
+                doc.cancel()
+            frappe.delete_doc("Sales Invoice", name, ignore_permissions=True, force=True, delete_permanently=True)
+            deleted["Sales Invoice"] += 1
+        for name in frappe.get_all("Sales Order", filters={"customer": cust}, pluck="name"):
+            doc = frappe.get_doc("Sales Order", name)
+            if doc.docstatus == 1:
+                doc.flags.ignore_permissions = True
+                doc.cancel()
+            frappe.delete_doc("Sales Order", name, ignore_permissions=True, force=True, delete_permanently=True)
+            deleted["Sales Order"] += 1
+        if frappe.db.exists("Customer", cust):
+            frappe.delete_doc("Customer", cust, ignore_permissions=True, force=True, delete_permanently=True)
+            deleted["Customer"] += 1
+
+    # Bersihkan log insight yang menunjuk dokumen yang sudah tidak ada
+    # (kunci komposit Customer::Item dari pola pembelian tetap dilewati).
     for row in frappe.get_all(
         "AIOS Proactive Insight Log", fields=["name", "reference_doctype", "reference_name"]
     ):

@@ -321,7 +321,9 @@ class TestDetectorSchedulerSetting(IntegrationTestCase):
         daily = scheduler_events.get("daily") or []
         self.assertIn("aios_v1.lib.sales_proactive.run_daily_sales_proactive_scan", daily)
 
-    def test_seven_detector_keys_are_registered(self):
+    def test_eight_detector_keys_are_registered(self):
+        """TN13 (Ten 22 Nov 2026): daftar detektor diperluas 7 -> 8 dengan
+        transaction_anomaly; maksud tes (semua detektor terdaftar) dipertahankan."""
         from aios_v1.lib.sales_proactive import DETECTOR_KEYS
 
         self.assertEqual(
@@ -334,6 +336,7 @@ class TestDetectorSchedulerSetting(IntegrationTestCase):
                 "purchase_pattern_reorder",
                 "pricing_discount_anomaly",
                 "intelligent_drafting",
+                "transaction_anomaly",
             ],
         )
 
@@ -368,14 +371,16 @@ class TestChurnRiskTool(IntegrationTestCase):
 
 
 class TestTahap2ScanIntegration(IntegrationTestCase):
-    """K10: seven detectors in one scan, one summary per scan, zero findings -> no message."""
+    """K10: all detectors in one scan, one summary per scan, zero findings -> no message."""
 
-    def test_scan_all_includes_seven_detector_groups(self):
+    def test_scan_all_includes_eight_detector_groups(self):
+        """TN13 (Ten 22 Nov 2026): angka 7 -> 8; maksud tes (semua detektor
+        terwakili di ringkasan) dipertahankan."""
         from aios_v1.lib.sales_proactive import _DETECTOR_LABELS
 
         keys = [key for key, _label in _DETECTOR_LABELS]
-        self.assertEqual(len(keys), 7)
-        for key in ("churn_reactivation", "purchase_pattern_reorder", "pricing_discount_anomaly", "intelligent_drafting"):
+        self.assertEqual(len(keys), 8)
+        for key in ("churn_reactivation", "purchase_pattern_reorder", "pricing_discount_anomaly", "intelligent_drafting", "transaction_anomaly"):
             self.assertIn(key, keys)
 
     def test_zero_findings_sends_no_message(self):

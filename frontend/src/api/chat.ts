@@ -540,3 +540,35 @@ export async function markSalesInsightsRead(csrfToken: string): Promise<void> {
     body: JSON.stringify({}),
   });
 }
+
+export interface InsightLogEntry {
+  name: string;
+  rule_key: string;
+  reference_doctype: string;
+  reference_name: string;
+  insight_date: string;
+  status: string;
+  channel: string;
+  conversation: string | null;
+  reason: string;
+  creation: string;
+}
+
+export interface InsightLogEntriesResult {
+  entries: InsightLogEntry[];
+  total: number;
+}
+
+/** Daftar Insight Log terfilter (tanggal + penerima sesi; rule_key opsional) —
+ *  tujuan tautan "Lihat semua temuan" di ringkasan proaktif (Ten 22 Nov 16:22). */
+export async function fetchInsightLogEntries(
+  insightDate: string,
+  ruleKey?: string,
+): Promise<InsightLogEntriesResult> {
+  const params = new URLSearchParams({ insight_date: insightDate });
+  if (ruleKey) params.set('rule_key', ruleKey);
+  const raw = unwrapMessage<InsightLogEntriesResult>(
+    await apiFetch(`${SALES_PROACTIVE_API}.list_insight_log_entries?${params.toString()}`),
+  );
+  return { entries: raw?.entries ?? [], total: Number(raw?.total ?? 0) };
+}
