@@ -339,3 +339,85 @@ class TestDelegationWorkerKey(IntegrationTestCase):
         self.assertNotIn("trace_delegate_start", "".join(events))
         self.assertTrue(any("jawaban setelah delegasi" in event for event in events))
         log_exception.assert_called_once()
+
+
+class TestOpenWindowTool(IntegrationTestCase):
+    """Ten 22 Nov 20:26 (Bagian B): tool open_window untuk agent Sales membuka
+    window desk "Insight Proaktif" — daftar izin terbatas (hanya insights saat ini)
+    + gerbang aktivasi Sales, mengikuti pola penolakan open_module."""
+
+    def _set_active_branches(self, keys: set):
+        from aios_v1.lib import branch_activation
+
+        doc = frappe.get_single(branch_activation.DOCTYPE)
+        doc.set("branches", [])
+        for key in sorted(keys):
+            doc.append("branches", {"branch_key": key, "enabled": 1})
+        doc.seeded = 1
+        doc.save(ignore_permissions=True)
+        branch_activation.clear_cache()
+
+    def _with_branches(self, keys: set):
+        from aios_v1.lib import branch_activation
+
+        original = set(branch_activation.get_active_branches())
+        self.addCleanup(self._set_active_branches, original)
+        self._set_active_branches(keys)
+
+    def test_open_window_registered_for_sales_branch(self):
+        self.assertIn("open_window", _TOOL_REGISTRY)
+        entry = _TOOL_REGISTRY["open_window"]
+        self.assertEqual(entry["branch"], ["sales"])
+        self.assertEqual(entry["roles"], ["manager", "ai_manager", "orchestrator"])
+        self.assertFalse(entry["dormant"])
+
+    def test_open_window_visible_in_sales_manager_schema(self):
+        """Regresi (Muse 22 Nov 21:15): open_window harus lolos gerbang skema
+        get_tools_schema_for_worker("sales", "manager") — sebelumnya roles tidak
+        berisi "manager" sehingga tool tidak pernah sampai ke LLM agent chat."""
+        from aios_v1.lib.tool_registry import get_tools_schema_for_worker
+        self._with_branches({"sales", "finance", "accounting", "purchasing"})
+        schemas = get_tools_schema_for_worker("sales", "manager")
+        names = [s.get("function", {}).get("name") for s in schemas]
+        self.assertIn("open_window", names)
+        self.assertIn("open_domain", names)
+
+    def test_open_window_rejects_window_outside_allowlist(self):
+        from aios_v1.lib.ai_manager_tools import open_window
+
+        result = open_window("files")
+        self.assertEqual(result.get("code"), "WINDOW_NOT_ALLOWED")
+        self.assertIn("tidak tersedia", result.get("error", ""))
+        result = open_window("sales_invoice")
+        self.assertEqual(result.get("code"), "WINDOW_NOT_ALLOWED")
+
+    def test_open_window_rejects_when_sales_inactive(self):
+        from aios_v1.lib.ai_manager_tools import open_window
+        from aios_v1.managers.base_manager import _open_window_event
+
+        self._with_branches({"finance", "accounting", "purchasing"})
+
+        result = open_window("insights")
+        self.assertEqual(result.get("code"), "BRANCH_INACTIVE")
+        self.assertIn("Sales", result.get("error", ""))
+        # Jalur event UI tertutup untuk hasil penolakan.
+        self.assertIsNone(_open_window_event("open_window", json.dumps(result)))
+
+    def test_open_window_accepts_insights_when_sales_active(self):
+        from aios_v1.lib.ai_manager_tools import open_window
+
+        self._with_branches({"sales", "finance", "accounting", "purchasing"})
+        self.assertEqual(open_window("insights"), {"ok": True, "window": "insights"})
+
+    def test_open_window_event_only_from_successful_valid_result(self):
+        from aios_v1.managers.base_manager import _open_window_event
+
+        self.assertEqual(
+            _open_window_event("open_window", json.dumps({"ok": True, "window": "insights"})),
+            {"type": "open_window", "window": "insights"},
+        )
+        self.assertIsNone(_open_window_event("open_module", json.dumps({"ok": True, "window": "insights"})))
+        self.assertIsNone(_open_window_event("open_window", json.dumps({"ok": False, "window": "insights"})))
+        self.assertIsNone(_open_window_event("open_window", json.dumps({"ok": True, "window": "files"})))
+        self.assertIsNone(_open_window_event("open_window", json.dumps({"ok": True})))
+        self.assertIsNone(_open_window_event("open_window", "bukan-json"))

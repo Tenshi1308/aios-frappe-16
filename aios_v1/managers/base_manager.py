@@ -9,6 +9,7 @@ from aios_v1.lib.context_manager import (
     get_context_window_settings,
     prune_intra_turn_tool_results,
 )
+from aios_v1.lib.ai_manager_tools import WINDOW_OPEN_ALLOWLIST
 from aios_v1.lib.desktop_domains import get_domain_definition
 from aios_v1.lib.desktop_modules import get_module_definition
 from aios_v1.lib.document_intelligence import summarize_attachment_for_handoff
@@ -131,6 +132,28 @@ def _open_domain_event(tool_name, result_json):
         log_exception("AIOS Open Domain Event", context="hasil tool tidak berisi key bidang aktif.")
         return None
     return {"type": "open_domain", "domain": domain_key}
+
+
+def _open_window_event(tool_name, result_json):
+    """Build a UI control event only from a successful, allowlisted desk-window tool result (Ten 22 Nov 20:26).
+
+    Window yang boleh dibuka agent dijaga daftar izin di tool open_window
+    (saat ini hanya insights, milik Sales); katalog modul D9 tidak disentuh.
+    """
+    if tool_name != "open_window":
+        return None
+    try:
+        payload = json.loads(result_json)
+    except (TypeError, ValueError) as exc:
+        log_exception("AIOS Open Window Event", exc=exc)
+        return None
+    if not isinstance(payload, dict) or payload.get("ok") is not True:
+        return None
+    window_key = payload.get("window")
+    if not isinstance(window_key, str) or window_key not in WINDOW_OPEN_ALLOWLIST:
+        log_exception("AIOS Open Window Event", context="hasil tool tidak berisi window id daftar izin.")
+        return None
+    return {"type": "open_window", "window": window_key}
 
 
 REFERRAL_SUMMARY_PREFIX = "[RUJUKAN HAND-OFF]\n"
@@ -928,6 +951,9 @@ class BaseManager:
                             open_domain_event = _open_domain_event(tool_name, result)
                             if open_domain_event is not None:
                                 yield "data: " + json.dumps(open_domain_event, ensure_ascii=False) + "\n\n"
+                            open_window_event = _open_window_event(tool_name, result)
+                            if open_window_event is not None:
+                                yield "data: " + json.dumps(open_window_event, ensure_ascii=False) + "\n\n"
                             handoff_event = _handoff_event(
                                 tool_name,
                                 result,

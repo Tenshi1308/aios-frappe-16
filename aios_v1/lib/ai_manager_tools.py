@@ -114,6 +114,41 @@ def open_domain(domain: str) -> dict[str, Any]:
     return {"ok": True, "domain": domain}
 
 # =========================================================================
+# 1b. OPEN WINDOW (Ten 22 Nov 20:26, Bagian B)
+# =========================================================================
+# Daftar izin window desk yang boleh dibuka agent — saat ini hanya "insights"
+# (milik Sales). Bila bidang lain kelak punya insight proaktif, daftar ini
+# dibuat berkelompok per bidang seperti tab Insight Proaktif di Settings
+# (pola proactive_branches). Katalog modul (D9) tidak disentuh.
+WINDOW_OPEN_ALLOWLIST = ("insights",)
+
+
+@ai_tool(
+    name="open_window",
+    description="Membukakan window aplikasi desk 'Insight Proaktif' untuk pengguna saat diminta di chat (misalnya 'buka Insight Proaktif' atau 'buka aplikasi chart').",
+    branch=["sales"],
+    roles=["manager", "ai_manager", "orchestrator"],
+    parameters={
+        "window": {
+            "type": "string",
+            "enum": list(WINDOW_OPEN_ALLOWLIST),
+            "description": "Window desk yang boleh dibuka agent (saat ini hanya 'insights')",
+        }
+    },
+)
+def open_window(window: str) -> dict[str, Any]:
+    """Return a validated UI command to open an allowed desk window.
+
+    Enum di decorator tetap beku saat import (pola D9); otoritas sebenarnya ada
+    di sini — window di luar daftar izin ditolak, dan Sales harus aktif.
+    """
+    if not isinstance(window, str) or window not in WINDOW_OPEN_ALLOWLIST:
+        return safe_error("Window ini tidak tersedia.", "WINDOW_NOT_ALLOWED")
+    if not is_branch_enabled("sales"):
+        return safe_error("Cabang Sales tidak aktif untuk client ini.", "BRANCH_INACTIVE")
+    return {"ok": True, "window": window}
+
+# =========================================================================
 # 2. CROSS BRANCH CONSULTATION
 # =========================================================================
 @ai_tool(

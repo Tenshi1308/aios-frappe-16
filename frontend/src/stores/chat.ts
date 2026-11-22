@@ -36,6 +36,15 @@ import type {
   TraceEvent,
 } from '../types';
 import { useWindowManager } from '../composables/useWindowManager';
+import { setInsightsFilter } from '../composables/insightsFilter';
+
+/** Window desk yang boleh dibuka agent via event open_window (Ten 22 Nov 20:26).
+ *  Daftar izin sumber kebenaran ada di tool backend; peta ini hanya judul tampilan
+ *  + aksi filter per window. Bila bidang lain kelak punya insight proaktif,
+ *  diperluas berkelompok per bidang (pola proactive_branches). */
+const DESK_WINDOW_TITLES: Record<string, string> = {
+  insights: 'Insight Proaktif',
+};
 
 const streamControllers = new Map<string, AbortController>();
 const stoppedBranches = new Set<string>();
@@ -630,6 +639,14 @@ export const useChatStore = defineStore('chat', {
             onArtifact: appendArtifact,
             onOpenModule: (moduleKey) => {
               void useModulesStore().openModule(moduleKey);
+            },
+            onOpenWindow: (windowKey) => {
+              // Agent hanya membuka window desk dari daftar izin; window yang
+              // sudah terbuka difokuskan wm.open, bukan diduplikat.
+              const title = DESK_WINDOW_TITLES[windowKey];
+              if (!title) return;
+              if (windowKey === 'insights') setInsightsFilter('', '');
+              useWindowManager().open(windowKey, title);
             },
             onOpenDomain: (domainKey) => {
               useModulesStore().openDomain(domainKey);

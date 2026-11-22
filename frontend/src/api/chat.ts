@@ -31,6 +31,7 @@ export interface StreamHandlers {
   onArtifact?: (artifact: ArtifactEvent) => void;
   onOpenModule?: (moduleKey: string) => void;
   onOpenDomain?: (domainKey: string) => void;
+  onOpenWindow?: (windowKey: string) => void;
   onHandoff?: (event: HandoffEvent) => void;
   onDone?: (tokens?: number, context?: ContextUsageStats) => void;
 }
@@ -405,6 +406,8 @@ export async function streamChat(
           handlers.onOpenModule?.(event.module.trim());
         } else if (event.type === 'open_domain' && typeof event.domain === 'string' && event.domain.trim()) {
           handlers.onOpenDomain?.(event.domain.trim());
+        } else if (event.type === 'open_window' && typeof event.window === 'string' && event.window.trim()) {
+          handlers.onOpenWindow?.(event.window.trim());
         } else if (event.type === 'handoff' && typeof event.to_branch === 'string' && event.to_branch.trim()) {
           handlers.onHandoff?.(event as unknown as HandoffEvent);
         } else if (event.type === 'done') {
