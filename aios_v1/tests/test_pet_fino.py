@@ -126,3 +126,20 @@ class TestPetFino(unittest.TestCase):
         rule_block = css[rule_start : css.index("}", rule_start) + 1]
         for token in ("var(--glass)", "var(--glass-blur-sm)", "var(--glass-line)", "var(--desk-fg"):
             self.assertIn(token, rule_block, f"Missing {token} in glass desktop icon rule")
+
+    def test_settings_has_pet_tab(self) -> None:
+        src = (FRONTEND_SRC / "components" / "windows" / "SettingsWindow.vue").read_text(encoding="utf-8")
+        self.assertIn("pet", src.lower())
+        self.assertTrue("setVisible" in src or "visible" in src)
+        self.assertIn("'sparkle'", src)
+        self.assertTrue("aios.desk.pet.visible" in src or "localStorage" in src)
+
+    def test_settings_pet_tab_is_finto_only(self) -> None:
+        src = (FRONTEND_SRC / "components" / "windows" / "SettingsWindow.vue").read_text(encoding="utf-8")
+        mod_src = (FRONTEND_SRC / "stores" / "modules.ts").read_text(encoding="utf-8")
+        self.assertTrue("isFintoBrand" in src or "currentBrand" in src)
+        if "BASE_TABS" in src:
+            base_tabs_block = src.split("BASE_TABS", 1)[1].split("]", 1)[0]
+            self.assertNotIn("pet", base_tabs_block)
+        self.assertIn("SettingsTabId", src)
+        self.assertIn("SettingsTabId", mod_src)

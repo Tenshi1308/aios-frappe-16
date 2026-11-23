@@ -57,6 +57,16 @@ export interface FileEntry {
 
 export type HandoffMode = 'confirm' | 'auto';
 export type ChatTurnOutcome = 'ok' | 'error' | 'stopped';
+export type SettingsTabId =
+  | 'general'
+  | 'design'
+  | 'conversation'
+  | 'connector'
+  | 'personalization'
+  | 'pet'
+  | 'receivers'
+  | 'staff'
+  | 'proactive';
 
 export interface ConversationSettingsData {
   handoff_mode: {

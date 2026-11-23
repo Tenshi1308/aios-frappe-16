@@ -46,6 +46,7 @@ import type {
   SearchResult,
   SettingsBrand,
   SettingsData,
+  SettingsTabId,
   SettingsTheme,
 } from '../types';
 import { applyBrand, applyTheme } from '../utils/theme';
@@ -73,15 +74,7 @@ export const useModulesStore = defineStore('modules', {
     settings: null as SettingsData | null,
     settingsLoading: false,
     settingsError: '',
-    settingsTab: 'general' as
-      | 'general'
-      | 'design'
-      | 'conversation'
-      | 'connector'
-      | 'personalization'
-      | 'receivers'
-      | 'staff'
-      | 'proactive',
+    settingsTab: 'general' as SettingsTabId,
     brandSettings: null as BrandSettingsData | null,
     brandSettingsLoading: false,
     brandSettingsSaving: false,
@@ -393,17 +386,7 @@ export const useModulesStore = defineStore('modules', {
       }
     },
 
-    async openSettings(
-      tab?:
-        | 'general'
-        | 'design'
-        | 'conversation'
-        | 'connector'
-        | 'personalization'
-        | 'receivers'
-        | 'staff'
-        | 'proactive',
-    ) {
+    async openSettings(tab?: SettingsTabId) {
       if (tab) {
         this.settingsTab = tab;
       }

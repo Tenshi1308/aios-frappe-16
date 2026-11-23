@@ -2,23 +2,16 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { fetchBranches } from '../../api/branches';
 import { useModulesStore } from '../../stores/modules';
+import { PET_VISIBLE_STORAGE_KEY, usePetStore } from '../../stores/pet';
 import { useSessionStore } from '../../stores/session';
-import type { ClientStaffUser, HandoffMode, SettingsBrand, SettingsTheme } from '../../types';
+import type { ClientStaffUser, HandoffMode, SettingsBrand, SettingsTabId, SettingsTheme } from '../../types';
 import { formatNumber } from '../../utils/format';
 import { currentBrand, resolveTheme } from '../../utils/theme';
 import AppIcon from '../base/AppIcon.vue';
 import ErrorState from '../base/ErrorState.vue';
 import FintoSelect from '../base/FintoSelect.vue';
 
-type TabId =
-  | 'general'
-  | 'design'
-  | 'conversation'
-  | 'connector'
-  | 'personalization'
-  | 'receivers'
-  | 'staff'
-  | 'proactive';
+type TabId = SettingsTabId;
 
 interface MenuTab {
   id: TabId;
@@ -47,6 +40,13 @@ const PROACTIVE_TAB: MenuTab = {
   icon: 'sparkle',
 };
 
+// Tab Pet Fino hanya untuk Finto Desk (tidak masuk BASE_TABS); status simpan lokal di aios.desk.pet.visible.
+const PET_TAB: MenuTab = {
+  id: 'pet',
+  label: 'Pet Fino',
+  icon: 'sparkle',
+};
+
 const THEME_LABELS: Record<SettingsTheme, string> = {
   Automatic: 'Ikuti sistem',
   Light: 'Terang',
@@ -70,7 +70,9 @@ const PERSONA_OPTIONS = [
 ];
 
 const modules = useModulesStore();
+const pet = usePetStore();
 const session = useSessionStore();
+const isFintoBrand = computed(() => currentBrandValue.value === 'finto');
 
 const isClientOwner = computed(() =>
   (session.context?.roles ?? []).includes('AIOS Client Owner'),
@@ -99,10 +101,19 @@ async function loadSalesBranchActive() {
 }
 
 const visibleTabs = computed<MenuTab[]>(() => {
-  if (!isClientOwner.value) return BASE_TABS;
-  const tabs = [...BASE_TABS, ...OWNER_TABS];
-  if (hasProactiveBranch.value) tabs.push(PROACTIVE_TAB);
+  const tabs: MenuTab[] = [...BASE_TABS];
+  if (isFintoBrand.value) tabs.push(PET_TAB);
+  if (isClientOwner.value) {
+    tabs.push(...OWNER_TABS);
+    if (hasProactiveBranch.value) tabs.push(PROACTIVE_TAB);
+  }
   return tabs;
+});
+
+watch(visibleTabs, (tabs) => {
+  if (!tabs.some((t) => t.id === activeTab.value)) {
+    activeTab.value = 'general';
+  }
 });
 
 const activeTab = ref<TabId>(modules.settingsTab || 'general');
@@ -963,6 +974,40 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
               <p v-if="personaError" class="persona-error" role="alert">
                 {{ personaError }}
               </p>
+            </div>
+          </section>
+        </div>
+
+        <!-- Halaman PET FINO (Khusus Finto Desk) -->
+        <div v-else-if="activeTab === 'pet' && isFintoBrand" key="pet" class="settings-sections">
+          <section class="settings-card" aria-label="Pengaturan Pet Fino">
+            <div class="card-head">
+              <div class="card-title-wrap">
+                <AppIcon name="sparkle" :size="16" />
+                <h5>Pet Fino</h5>
+              </div>
+              <span class="status-pill">
+                {{ pet.visible ? 'Aktif' : 'Tersembunyi' }}
+              </span>
+            </div>
+
+            <p class="tg-info-text">
+              Tampilkan Fino sebagai pendamping interaktif di pojok Finto Desk. Anda dapat menyeret posisinya kapan saja dan mengkliknya untuk menyapa atau menolong saat terjatuh.
+            </p>
+
+            <div class="detector-card-head">
+              <span class="detector-card-title">Tampilkan Pet Fino di Finto Desk</span>
+              <button
+                type="button"
+                class="detector-toggle"
+                role="switch"
+                :aria-checked="pet.visible"
+                aria-label="Tampilkan Pet Fino di Finto Desk"
+                :data-storage-key="PET_VISIBLE_STORAGE_KEY"
+                @click="pet.setVisible(!pet.visible)"
+              >
+                <span class="detector-toggle-knob" />
+              </button>
             </div>
           </section>
         </div>
