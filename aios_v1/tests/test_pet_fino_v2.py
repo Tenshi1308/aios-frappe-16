@@ -78,3 +78,24 @@ class TestPetFinoV2(unittest.TestCase):
         self.assertIn("PET_POSE_ASSETS", src)
         self.assertLess(src.index("'working'"), src.index("glidingDirection"))
         self.assertLess(src.index("'done'"), src.index("glidingDirection"))
+
+    def test_pet_docked_tokens_exist(self) -> None:
+        css = TOKENS_CSS.read_text(encoding="utf-8")
+        for token in ("--pet-size-docked-title", "--pet-size-docked-chat", "--pet-move-dur"):
+            self.assertIn(token, css, f"missing token {token}")
+        self.assertRegex(css, r"--pet-size-docked-title:\s*64px\s*;")
+        self.assertRegex(css, r"--pet-size-docked-chat:\s*84px\s*;")
+        self.assertRegex(css, r"--pet-move-dur:\s*(?:0\.4s|400ms)\s*;")
+
+    def test_pet_glide_uses_walk_pose_and_smooth_scale(self) -> None:
+        src = FINO_PET.read_text(encoding="utf-8")
+        self.assertIn("walk", src, "glide must use a walk pose")
+        self.assertIn("ease-in-out", src, "glide must ease in-out, not linear")
+        self.assertIn("scale(", src, "size change must use transform scale")
+        self.assertIn("var(--pet-move-dur)", src)
+        self.assertIsNone(re.search(r"transition\s*:[^;]*\blinear\b", src), "linear easing forbidden on pet glide/scale")
+        self.assertIsNone(re.search(r"#[0-9a-fA-F]{3,8}\b", src), "Literal hex color found in FinoPet.vue")
+        self.assertIsNone(re.search(r"\brgba?\(", src), "Literal rgb/rgba found in FinoPet.vue")
+        stripped = re.sub(r"var\([^)]+\)", "", src)
+        px_matches = re.findall(r":\s*\d+px", stripped)
+        self.assertEqual(px_matches, [], f"Literal px found in FinoPet.vue: {px_matches}")

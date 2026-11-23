@@ -128,6 +128,9 @@
 
   --pet-size: 120px;
   --pet-size-narrow: 84px;
+  --pet-size-docked-title: 64px;
+  --pet-size-docked-chat: 84px;
+  --pet-move-dur: 0.4s;
   --pet-z: 80;
   --pet-idle-dur: 2.8s;
 

@@ -1,15 +1,21 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch, type CSSProperties } from 'vue';
-import { usePetStore, type PetPosition } from '../../stores/pet';
+import { usePetStore, type PetAnchor, type PetPosition } from '../../stores/pet';
+import { useWindowManager } from '../../composables/useWindowManager';
 
 const props = defineProps<{ narrow?: boolean }>();
 
 const pet = usePetStore();
+const wm = useWindowManager();
 
 const layerEl = ref<HTMLElement | null>(null);
 const bodyEl = ref<HTMLElement | null>(null);
 const isDragging = ref(false);
+const isGliding = ref(false);
 const dragPos = ref<PetPosition | null>(null);
+const renderedPos = ref<PetPosition>({ x: 0, y: 0 });
+const renderedScale = ref(1);
+const hasInitializedLayout = ref(false);
 const lookOffset = ref<PetPosition>({ x: 0, y: 0 });
 const reducedMotion = ref(false);
 
@@ -36,45 +42,183 @@ interface DragSession {
   moved: boolean;
 }
 
+interface PetMetrics {
+  baseSize: number;
+  dockedTitleSize: number;
+  dockedChatSize: number;
+  edgeRight: number;
+  edgeBottom: number;
+  gap: number;
+  moveDurMs: number;
+}
+
 let dragSession: DragSession | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let motionQuery: MediaQueryList | null = null;
 let lookRaf: number | null = null;
+let glideEndTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingPointer: { clientX: number; clientY: number } | null = null;
 
-function clampPosition(pos: PetPosition): PetPosition {
+function parseCssPx(cs: CSSStyleDeclaration, prop: string): number {
+  const val = parseFloat(cs.getPropertyValue(prop));
+  return Number.isFinite(val) ? val : 0;
+}
+
+function parseCssMs(cs: CSSStyleDeclaration, prop: string): number {
+  const raw = cs.getPropertyValue(prop).trim();
+  const num = parseFloat(raw);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return raw.endsWith('ms') ? num : num * 1000;
+}
+
+function readMetrics(): PetMetrics {
+  const layer = layerEl.value;
+  if (!layer) {
+    return { baseSize: 0, dockedTitleSize: 0, dockedChatSize: 0, edgeRight: 0, edgeBottom: 0, gap: 0, moveDurMs: 0 };
+  }
+  const cs = window.getComputedStyle(layer);
+  const fullSize = parseCssPx(cs, '--pet-size');
+  const narrowSize = parseCssPx(cs, '--pet-size-narrow');
+  const baseSize = props.narrow ? narrowSize : fullSize;
+  return {
+    baseSize,
+    dockedTitleSize: parseCssPx(cs, '--pet-size-docked-title') || baseSize,
+    dockedChatSize: parseCssPx(cs, '--pet-size-docked-chat') || baseSize,
+    edgeRight: parseCssPx(cs, '--space-18'),
+    edgeBottom: parseCssPx(cs, '--space-14'),
+    gap: parseCssPx(cs, '--space-8'),
+    moveDurMs: parseCssMs(cs, '--pet-move-dur'),
+  };
+}
+
+function effectiveSize(scale: number, metrics: PetMetrics): { w: number; h: number } {
+  const baseW = bodyEl.value?.offsetWidth || metrics.baseSize;
+  const baseH = bodyEl.value?.offsetHeight || metrics.baseSize;
+  return {
+    w: Math.round(baseW * scale),
+    h: Math.round(baseH * scale),
+  };
+}
+
+function clampPosition(pos: PetPosition, scale = renderedScale.value): PetPosition {
   const layer = layerEl.value;
   const body = bodyEl.value;
   if (!layer || !body) return pos;
-  const maxX = Math.max(0, layer.clientWidth - body.offsetWidth);
-  const maxY = Math.max(0, layer.clientHeight - body.offsetHeight);
+  const metrics = readMetrics();
+  const { w, h } = effectiveSize(scale, metrics);
+  const maxX = Math.max(0, layer.clientWidth - w);
+  const maxY = Math.max(0, layer.clientHeight - h);
   return {
     x: Math.min(Math.max(0, Math.round(pos.x)), maxX),
     y: Math.min(Math.max(0, Math.round(pos.y)), maxY),
   };
 }
 
-function reclampStoredPosition() {
-  if (!pet.position) return;
-  const clamped = clampPosition(pet.position);
-  if (clamped.x !== pet.position.x || clamped.y !== pet.position.y) {
-    pet.setPosition(clamped);
+function defaultCornerPosition(scale: number, metrics: PetMetrics): PetPosition {
+  const layer = layerEl.value;
+  if (!layer) return { x: 0, y: 0 };
+  const { w, h } = effectiveSize(scale, metrics);
+  return {
+    x: Math.max(0, layer.clientWidth - w - metrics.edgeRight),
+    y: Math.max(0, layer.clientHeight - h - metrics.edgeBottom),
+  };
+}
+
+function scaleForAnchor(anchor: PetAnchor, metrics: PetMetrics): number {
+  if (!metrics.baseSize) return 1;
+  if (anchor.size === 'docked-title') {
+    return Math.min(1, metrics.dockedTitleSize / metrics.baseSize);
+  }
+  if (anchor.size === 'docked-chat') {
+    return Math.min(1, metrics.dockedChatSize / metrics.baseSize);
+  }
+  return 1;
+}
+
+function computeAnchorTarget(anchor: PetAnchor): { pos: PetPosition; scale: number } {
+  const metrics = readMetrics();
+  const scale = scaleForAnchor(anchor, metrics);
+  const pos = defaultCornerPosition(scale, metrics);
+  return { pos: clampPosition(pos, scale), scale };
+}
+
+function clearGlideTimer() {
+  if (glideEndTimer !== null) {
+    clearTimeout(glideEndTimer);
+    glideEndTimer = null;
   }
 }
 
-const activePos = computed<PetPosition | null>(() => {
-  const raw = dragPos.value ?? pet.position;
-  return raw ? clampPosition(raw) : null;
-});
+function endGlide() {
+  clearGlideTimer();
+  isGliding.value = false;
+  pet.stopGlide();
+}
+
+function onBodyTransitionEnd(event: TransitionEvent) {
+  if (event.target === bodyEl.value && event.propertyName === 'transform') {
+    endGlide();
+  }
+}
+
+function syncAnchorLayout(opts: { animate: boolean }) {
+  const layer = layerEl.value;
+  const body = bodyEl.value;
+  if (!layer || !body || isDragging.value) return;
+
+  if (pet.manualOverride) {
+    const base = pet.position ?? renderedPos.value;
+    renderedPos.value = clampPosition(base, renderedScale.value);
+    endGlide();
+    return;
+  }
+
+  const target = computeAnchorTarget(pet.currentAnchor);
+  const metrics = readMetrics();
+  const dx = target.pos.x - renderedPos.value.x;
+  const dy = target.pos.y - renderedPos.value.y;
+  const ds = Math.abs(target.scale - renderedScale.value);
+  const shouldAnimate =
+    opts.animate &&
+    hasInitializedLayout.value &&
+    !reducedMotion.value &&
+    !wm.interacting.value &&
+    metrics.moveDurMs > 0 &&
+    (Math.hypot(dx, dy) > 2 || ds > 0.01);
+
+  if (shouldAnimate) {
+    clearGlideTimer();
+    isGliding.value = true;
+    pet.startGlide(dx < 0 ? 'left' : 'right');
+    renderedPos.value = target.pos;
+    renderedScale.value = target.scale;
+    glideEndTimer = window.setTimeout(endGlide, Math.round(metrics.moveDurMs * 1.15));
+  } else {
+    endGlide();
+    renderedPos.value = target.pos;
+    renderedScale.value = target.scale;
+  }
+  hasInitializedLayout.value = true;
+}
+
+function reclampLayout() {
+  if (!hasInitializedLayout.value) return;
+  syncAnchorLayout({ animate: false });
+}
+
+const activePos = computed<PetPosition>(() =>
+  dragPos.value ? clampPosition(dragPos.value, renderedScale.value) : clampPosition(renderedPos.value, renderedScale.value),
+);
 
 const bodyStyle = computed<CSSProperties>(() => {
   const pos = activePos.value;
-  if (!pos) return {};
+  const scale = renderedScale.value;
   return {
-    left: `${pos.x}px`,
-    top: `${pos.y}px`,
+    left: '0',
+    top: '0',
     right: 'auto',
     bottom: 'auto',
+    transform: `translate3d(${pos.x}px, ${pos.y}px, 0) scale(${scale.toFixed(4)})`,
   };
 });
 
@@ -106,10 +250,9 @@ function onPointerDown(event: PointerEvent) {
   const body = bodyEl.value;
   if (!layer || !body) return;
 
-  const layerRect = layer.getBoundingClientRect();
-  const bodyRect = body.getBoundingClientRect();
-  const originLeft = activePos.value ? activePos.value.x : bodyRect.left - layerRect.left;
-  const originTop = activePos.value ? activePos.value.y : bodyRect.top - layerRect.top;
+  endGlide();
+  const originLeft = activePos.value.x;
+  const originTop = activePos.value.y;
 
   dragSession = {
     pointerId: event.pointerId,
@@ -136,10 +279,13 @@ function onPointerMove(event: PointerEvent) {
     isDragging.value = true;
   }
   if (!dragSession.moved) return;
-  dragPos.value = clampPosition({
-    x: dragSession.originLeft + dx,
-    y: dragSession.originTop + dy,
-  });
+  dragPos.value = clampPosition(
+    {
+      x: dragSession.originLeft + dx,
+      y: dragSession.originTop + dy,
+    },
+    renderedScale.value,
+  );
 }
 
 function finishDrag(event: PointerEvent, cancelled: boolean) {
@@ -154,7 +300,9 @@ function finishDrag(event: PointerEvent, cancelled: boolean) {
 
   if (cancelled) return;
   if (session.moved && finalPos) {
-    pet.setPosition(clampPosition(finalPos));
+    const clamped = clampPosition(finalPos, renderedScale.value);
+    renderedPos.value = clamped;
+    pet.setDragPosition(clamped);
   } else {
     pet.poke();
   }
@@ -192,9 +340,17 @@ function updateMotionPreference() {
 }
 
 watch(
+  () => [pet.currentAnchor.kind, pet.currentAnchor.targetId, pet.currentAnchor.size, pet.manualOverride] as const,
+  () => {
+    if (!hasInitializedLayout.value) return;
+    syncAnchorLayout({ animate: true });
+  },
+);
+
+watch(
   () => props.narrow,
   () => {
-    window.requestAnimationFrame(() => reclampStoredPosition());
+    window.requestAnimationFrame(() => reclampLayout());
   },
 );
 
@@ -204,19 +360,20 @@ onMounted(() => {
   motionQuery.addEventListener?.('change', updateMotionPreference);
 
   window.addEventListener('pointermove', scheduleLookUpdate, { passive: true });
-  window.addEventListener('resize', reclampStoredPosition, { passive: true });
+  window.addEventListener('resize', reclampLayout, { passive: true });
 
   if (typeof ResizeObserver !== 'undefined' && layerEl.value) {
-    resizeObserver = new ResizeObserver(() => reclampStoredPosition());
+    resizeObserver = new ResizeObserver(() => reclampLayout());
     resizeObserver.observe(layerEl.value);
   }
-  reclampStoredPosition();
+  syncAnchorLayout({ animate: false });
 });
 
 onUnmounted(() => {
+  clearGlideTimer();
   motionQuery?.removeEventListener?.('change', updateMotionPreference);
   window.removeEventListener('pointermove', scheduleLookUpdate);
-  window.removeEventListener('resize', reclampStoredPosition);
+  window.removeEventListener('resize', reclampLayout);
   if (lookRaf !== null) {
     window.cancelAnimationFrame(lookRaf);
     lookRaf = null;
@@ -233,9 +390,12 @@ onUnmounted(() => {
       class="fino-pet-body"
       :class="[
         `is-${pet.state}`,
+        `anchor-${pet.currentAnchor.size}`,
         {
           'is-narrow': narrow,
           'is-dragging': isDragging,
+          'is-gliding': isGliding,
+          'is-walking': pet.pose === 'walk-left' || pet.pose === 'walk-right',
           'is-poking': pet.poking,
         },
       ]"
@@ -245,10 +405,13 @@ onUnmounted(() => {
       :aria-label="ariaLabel"
       :title="ariaLabel"
       :data-pet-state="pet.state"
+      :data-pet-pose="pet.pose"
+      :data-pet-anchor="pet.currentAnchor.kind"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
       @pointerup="onPointerUp"
       @pointercancel="onPointerCancel"
+      @transitionend="onBodyTransitionEnd"
       @keydown.enter.prevent="pet.poke()"
       @keydown.space.prevent="pet.poke()"
     >
@@ -277,8 +440,8 @@ onUnmounted(() => {
 
 .fino-pet-body {
   position: absolute;
-  right: var(--space-18);
-  bottom: var(--space-14);
+  left: 0;
+  top: 0;
   width: var(--pet-size);
   height: var(--pet-size);
   pointer-events: auto;
@@ -286,7 +449,8 @@ onUnmounted(() => {
   user-select: none;
   cursor: grab;
   border-radius: var(--radius-12);
-  transform: translate3d(0, 0, 0);
+  transform-origin: top left;
+  transform: translate3d(0, 0, 0) scale(1);
 }
 
 .fino-pet-body.is-narrow {
@@ -294,8 +458,21 @@ onUnmounted(() => {
   height: var(--pet-size-narrow);
 }
 
+.fino-pet-body.anchor-docked-title {
+  --pet-target-size: var(--pet-size-docked-title);
+}
+
+.fino-pet-body.anchor-docked-chat {
+  --pet-target-size: var(--pet-size-docked-chat);
+}
+
+.fino-pet-body.is-gliding {
+  transition: transform var(--pet-move-dur) ease-in-out;
+}
+
 .fino-pet-body.is-dragging {
   cursor: grabbing;
+  transition: none;
 }
 
 .fino-pet-body:focus-visible {
@@ -397,6 +574,9 @@ onUnmounted(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .fino-pet-body {
+    transition: none;
+  }
   .fino-pet-body .fino-pet-breath,
   .fino-pet-body .fino-pet-look {
     animation: none;
