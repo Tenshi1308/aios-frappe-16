@@ -520,6 +520,7 @@ watch(
   () =>
     activeWindowRef.value
       ? ([
+          activeWindowRef.value.id,
           activeWindowRef.value.x,
           activeWindowRef.value.y,
           activeWindowRef.value.w,
@@ -528,8 +529,8 @@ watch(
         ] as const)
       : null,
   (next, prev) => {
-    if (!next || !hasInitializedLayout.value) return;
-    const maxChanged = prev !== null && next[4] !== prev[4];
+    if (!next || !prev || next[0] !== prev[0] || !hasInitializedLayout.value) return;
+    const maxChanged = next[5] !== prev[5];
     syncAnchorLayout({ animate: maxChanged && !wm.interacting.value });
   },
 );

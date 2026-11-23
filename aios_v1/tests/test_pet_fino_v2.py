@@ -201,3 +201,25 @@ class TestPetFinoV2(unittest.TestCase):
         self.assertEqual(px_re.findall("width: 64px;"), [": 64px"])
         stripped_ok = re.sub(r"var\([^)]+\)", "", "width: var(--pet-size-docked-title);")
         self.assertEqual(px_re.findall(stripped_ok), [])
+
+    def test_window_geometry_watcher_skips_anchor_changes(self) -> None:
+        src = FINO_PET.read_text(encoding="utf-8")
+        # Anchor watcher schedules smooth glide via nextTick
+        self.assertRegex(
+            src,
+            r"watch\(\s*\(\)\s*=>\s*\[pet\.currentAnchor\.kind,\s*pet\.currentAnchor\.targetId,\s*pet\.currentAnchor\.size,\s*pet\.manualOverride\]\s*as\s*const,\s*\(\)\s*=>\s*\{\s*if\s*\(!hasInitializedLayout\.value\)\s*return;\s*void\s*nextTick\(\(\)\s*=>\s*syncAnchorLayout\(\{\s*animate:\s*true\s*\}\)\);",
+        )
+        # Active window geometry watcher must track window id and skip when prev is null or window id changes
+        geom_match = re.search(
+            r"watch\(\s*\(\)\s*=>\s*activeWindowRef\.value\s*\?\s*\(\[(?P<tuple>[^\]]+)\]\s*as\s*const\)\s*:\s*null,\s*\(next,\s*prev\)\s*=>\s*\{(?P<body>.*?)\n\s*\},\s*\);",
+            src,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(geom_match, "Expected activeWindowRef geometry watcher in FinoPet.vue")
+        assert geom_match is not None
+        self.assertIn("activeWindowRef.value.id", geom_match.group("tuple"))
+        body = geom_match.group("body")
+        self.assertRegex(body, r"if\s*\(\s*!next\s*\|\|\s*!prev\s*\|\|\s*next\[0\]\s*!==\s*prev\[0\]\s*\|\|\s*!hasInitializedLayout\.value\s*\)\s*return;")
+        self.assertIn("const maxChanged = next[5] !== prev[5];", body)
+        self.assertIn("syncAnchorLayout({ animate: maxChanged && !wm.interacting.value });", body)
+
