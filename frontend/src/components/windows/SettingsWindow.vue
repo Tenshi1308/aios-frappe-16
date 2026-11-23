@@ -72,7 +72,7 @@ const PERSONA_OPTIONS = [
 const modules = useModulesStore();
 const pet = usePetStore();
 const session = useSessionStore();
-const isFintoBrand = computed(() => currentBrandValue.value === 'finto');
+const isFintoBrand = computed(() => currentBrand.value === 'finto');
 
 const isClientOwner = computed(() =>
   (session.context?.roles ?? []).includes('AIOS Client Owner'),
