@@ -91,3 +91,19 @@ class TestPetFino(unittest.TestCase):
         src = (FRONTEND_SRC / "components" / "windows" / "InsightsWindow.vue").read_text(encoding="utf-8")
         self.assertIn("useChatStore", src)
         self.assertIn("clearProactiveUnread", src)
+
+    def test_pet_component_rules(self) -> None:
+        comp = FRONTEND_SRC / "components" / "base" / "FinoPet.vue"
+        self.assertTrue(comp.is_file(), f"Missing component: {comp}")
+        src = comp.read_text(encoding="utf-8")
+        self.assertIsNone(re.search(r"#[0-9a-fA-F]{3,8}\b", src), "Literal hex color found in FinoPet.vue")
+        self.assertIsNone(re.search(r"\brgba?\(", src), "Literal rgb/rgba found in FinoPet.vue")
+        stripped = re.sub(r"var\([^)]+\)", "", src)
+        px_matches = re.findall(r":\s*\d+px", stripped)
+        self.assertEqual(px_matches, [], f"Literal px found in FinoPet.vue: {px_matches}")
+        self.assertIn("pointer-events: none", src)
+        self.assertIn("pointer-events: auto", src)
+        self.assertIn("prefers-reduced-motion", src)
+        for token in ("pointerdown", "pointermove", "pointerup", "--pet-size", "--pet-size-narrow", "--pet-z", "--pet-idle-dur"):
+            self.assertIn(token, src, f"Missing {token} in FinoPet.vue")
+        self.assertTrue("ResizeObserver" in src or "resize" in src, "Missing resize clamping in FinoPet.vue")
