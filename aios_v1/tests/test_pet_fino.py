@@ -115,3 +115,14 @@ class TestPetFino(unittest.TestCase):
         self.assertIn("<FinoPet", desk)
         self.assertGreater(desk.index("<FinoPet"), desk.index("<WindowHost"))
         self.assertLess(desk.index("<FinoPet"), desk.index("<Taskbar"))
+
+    def test_desktop_icons_use_app_icon_and_glass(self) -> None:
+        desk = (FRONTEND_SRC / "views" / "DesktopView.vue").read_text(encoding="utf-8")
+        css = (FRONTEND_SRC / "styles" / "base.css").read_text(encoding="utf-8")
+        self.assertNotIn("AgentAvatar", desk)
+        self.assertIn("AppIcon", desk)
+        self.assertIn(":root[data-brand='finto'] .desk-icon .tile", css)
+        rule_start = css.index(":root[data-brand='finto'] .desk-icon .tile")
+        rule_block = css[rule_start : css.index("}", rule_start) + 1]
+        for token in ("var(--glass)", "var(--glass-blur-sm)", "var(--glass-line)", "var(--desk-fg"):
+            self.assertIn(token, rule_block, f"Missing {token} in glass desktop icon rule")

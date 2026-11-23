@@ -596,9 +596,9 @@ class TestFrontendNoHardcode(unittest.TestCase):
         self.assertNotIn('class="agent-dot"', search_src)
 
         desk_src = DESKTOP_VIEW.read_text(encoding="utf-8")
-        self.assertIn("AgentAvatar", desk_src)
-        self.assertIn("<AgentAvatar", desk_src)
-        self.assertIn("domainKey", desk_src)
+        self.assertIn("AppIcon", desk_src)
+        self.assertNotIn("AgentAvatar", desk_src)
+        self.assertNotIn("<AgentAvatar", desk_src)
 
 
 if __name__ == "__main__":

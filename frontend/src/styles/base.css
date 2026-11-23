@@ -802,6 +802,14 @@ textarea {
   background: var(--accent-soft);
   border-color: var(--accent);
 }
+:root[data-brand='finto'] .desk-icon .tile,
+:root[data-brand='finto'] .desk-icon .tile.neutral {
+  background: var(--glass);
+  backdrop-filter: var(--glass-blur-sm);
+  -webkit-backdrop-filter: var(--glass-blur-sm);
+  border: 1px solid var(--glass-line);
+  color: var(--desk-fg, var(--fg));
+}
 .desk-hint {
   position: absolute;
   right: 18px;

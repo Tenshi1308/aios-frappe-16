@@ -11,7 +11,6 @@ import { setWindowBounds, useWindowManager } from '../composables/useWindowManag
 import { setInsightsFilter } from '../composables/insightsFilter';
 import { currentBrand } from '../utils/theme';
 import AgentPanel from '../components/agent/AgentPanel.vue';
-import AgentAvatar from '../components/base/AgentAvatar.vue';
 import AppIcon from '../components/base/AppIcon.vue';
 import ErrorState from '../components/base/ErrorState.vue';
 import FinoPet from '../components/base/FinoPet.vue';
@@ -181,15 +180,9 @@ function onKey(e: KeyboardEvent) {
           <span
             class="tile xl"
             :class="{ neutral: d.neutral }"
-            :style="d.colorToken ? { background: `var(--${d.colorToken})` } : undefined"
+            :style="!isFintoBrand && d.colorToken ? { background: `var(--${d.colorToken})` } : undefined"
           >
-            <AgentAvatar
-              v-if="isFintoBrand && d.domainKey"
-              :branch-key="d.domainKey"
-              :name="d.label"
-              size="lg"
-            />
-            <AppIcon v-else :name="d.icon" :size="24" />
+            <AppIcon :name="d.icon" :size="24" />
           </span>
           <span>{{ d.label }}</span>
         </button>
