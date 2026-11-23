@@ -46,6 +46,10 @@ export const PET_POSITION_STORAGE_KEY = 'aios.desk.pet.position';
 export const DONE_DURATION_MS = 1500;
 export const ERROR_TO_FALLEN_MS = 1200;
 export const POKE_DURATION_MS = 550;
+export const POKE_WINDOW_MS = 3000;
+export const POKE_ANGRY_DURATION_MS = 2000;
+export const POKE_ANNOYED_MIN = 4;
+export const POKE_ANGRY_COUNT = 7;
 
 export const PET_ASSETS: Record<PetState, string> = {
   error: assetError,
@@ -122,9 +126,13 @@ export const usePetStore = defineStore('pet', () => {
   const manualOverride = ref<boolean>(false);
   const lastSurface = ref<'window' | 'agent'>('window');
   const glidingDirection = ref<'left' | 'right' | null>(null);
+  const pokeCount = ref<number>(0);
+  const pokeMood = ref<'annoyed' | 'angry' | null>(null);
 
   let transientTimer: ReturnType<typeof setTimeout> | null = null;
   let pokeTimer: ReturnType<typeof setTimeout> | null = null;
+  let pokeWindowTimer: ReturnType<typeof setTimeout> | null = null;
+  let angryTimer: ReturnType<typeof setTimeout> | null = null;
 
   function clearTransientTimer() {
     if (transientTimer !== null) {
@@ -173,6 +181,19 @@ export const usePetStore = defineStore('pet', () => {
       pokeTimer = null;
       poking.value = false;
     }, POKE_DURATION_MS);
+  }
+
+  function clearPokeEscalation() {
+    if (pokeWindowTimer !== null) {
+      clearTimeout(pokeWindowTimer);
+      pokeWindowTimer = null;
+    }
+    if (angryTimer !== null) {
+      clearTimeout(angryTimer);
+      angryTimer = null;
+    }
+    pokeCount.value = 0;
+    pokeMood.value = null;
   }
 
   const isWorking = computed(() =>
@@ -342,12 +363,20 @@ export const usePetStore = defineStore('pet', () => {
     if (s === 'error' || s === 'fallen' || s === 'working' || s === 'done' || s === 'attention') {
       return s;
     }
+    if (pokeMood.value === 'angry') return 'angry';
+    if (pokeMood.value === 'annoyed') return 'annoyed';
     if (glidingDirection.value === 'left') return 'walk-left';
     if (glidingDirection.value === 'right') return 'walk-right';
     if (s === 'idle' && currentAnchor.value.kind === 'search') {
       return isSearchTyping.value ? 'thinking' : 'idle';
     }
     return s;
+  });
+
+  watch(state, (nextState) => {
+    if (nextState !== 'idle' && nextState !== 'thinking') {
+      clearPokeEscalation();
+    }
   });
 
   const assetSrc = computed<string>(() => PET_POSE_ASSETS[pose.value]);
@@ -359,6 +388,7 @@ export const usePetStore = defineStore('pet', () => {
 
   function poke() {
     if (state.value === 'fallen' || state.value === 'error') {
+      clearPokeEscalation();
       rescue();
       triggerPokeFeedback();
       return;
@@ -368,7 +398,39 @@ export const usePetStore = defineStore('pet', () => {
       triggerPokeFeedback();
       return;
     }
+    if (state.value !== 'idle' && state.value !== 'thinking') {
+      clearPokeEscalation();
+      triggerPokeFeedback();
+      return;
+    }
+    if (pokeMood.value === 'angry') {
+      return;
+    }
+
+    pokeCount.value += 1;
     triggerPokeFeedback();
+    if (pokeWindowTimer !== null) {
+      clearTimeout(pokeWindowTimer);
+      pokeWindowTimer = null;
+    }
+
+    if (pokeCount.value >= POKE_ANGRY_COUNT) {
+      pokeMood.value = 'angry';
+      if (angryTimer !== null) clearTimeout(angryTimer);
+      angryTimer = setTimeout(() => {
+        angryTimer = null;
+        pokeMood.value = null;
+        pokeCount.value = 0;
+      }, POKE_ANGRY_DURATION_MS);
+      return;
+    }
+
+    pokeMood.value = pokeCount.value >= POKE_ANNOYED_MIN ? 'annoyed' : null;
+    pokeWindowTimer = setTimeout(() => {
+      pokeWindowTimer = null;
+      pokeCount.value = 0;
+      pokeMood.value = null;
+    }, POKE_WINDOW_MS);
   }
 
   function setVisible(next: boolean) {
@@ -401,6 +463,9 @@ export const usePetStore = defineStore('pet', () => {
     manualOverride,
     glidingDirection,
     isAgentStreaming,
+    pokeCount,
+    pokeMood,
+    clearPokeEscalation,
     setVisible,
     setPosition,
     setDragPosition,

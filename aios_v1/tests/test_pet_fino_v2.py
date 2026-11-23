@@ -158,3 +158,23 @@ class TestPetFinoV2(unittest.TestCase):
         self.assertIn("data-domain-key='sales'", css)
         self.assertIn("data-domain-key='crm'", css)
         self.assertIn("var(--warn)", css)
+
+    def test_pet_poke_escalates_then_recovers(self) -> None:
+        src = PET_STORE.read_text(encoding="utf-8")
+        comp_src = FINO_PET.read_text(encoding="utf-8")
+        for token in (
+            "annoyed",
+            "angry",
+            "POKE_WINDOW_MS = 3000",
+            "POKE_ANGRY_DURATION_MS = 2000",
+            "POKE_ANNOYED_MIN = 4",
+            "POKE_ANGRY_COUNT = 7",
+            "pokeCount",
+            "pokeMood",
+            "clearPokeEscalation",
+        ):
+            self.assertIn(token, src, f"Missing {token} in pet.ts")
+        pose_block = src[src.index("const pose = computed") : src.index("const assetSrc = computed")]
+        self.assertLess(pose_block.index("pokeMood"), pose_block.index("glidingDirection"))
+        self.assertIn("event.repeat", comp_src)
+        self.assertIn("onKeyPoke", comp_src)

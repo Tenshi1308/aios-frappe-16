@@ -37,7 +37,11 @@ const STATE_LABELS: Record<string, string> = {
   fallen: 'Fino terjatuh — klik untuk menolong berdiri',
 };
 
-const ariaLabel = computed(() => STATE_LABELS[pet.state] ?? 'Pet Fino');
+const ariaLabel = computed(() => {
+  if (pet.pose === 'annoyed') return 'Fino mulai kesal karena terlalu sering disentuh';
+  if (pet.pose === 'angry') return 'Fino marah sebentar karena terus disentuh';
+  return STATE_LABELS[pet.state] ?? 'Pet Fino';
+});
 
 interface DragSession {
   pointerId: number;
@@ -460,6 +464,11 @@ function onPointerCancel(event: PointerEvent) {
   finishDrag(event, true);
 }
 
+function onKeyPoke(event: KeyboardEvent) {
+  if (event.repeat) return;
+  pet.poke();
+}
+
 function scheduleLookUpdate(event: PointerEvent) {
   if (reducedMotion.value || isDragging.value) return;
   pendingPointer = { clientX: event.clientX, clientY: event.clientY };
@@ -631,8 +640,8 @@ onUnmounted(() => {
       @pointerup="onPointerUp"
       @pointercancel="onPointerCancel"
       @transitionend="onBodyTransitionEnd"
-      @keydown.enter.prevent="pet.poke()"
-      @keydown.space.prevent="pet.poke()"
+      @keydown.enter.prevent="onKeyPoke"
+      @keydown.space.prevent="onKeyPoke"
     >
       <div class="fino-pet-breath">
         <div class="fino-pet-look" :style="lookStyle">
