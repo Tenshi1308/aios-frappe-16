@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch, type CSSProperties } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch, type CSSProperties } from 'vue';
 import { usePetStore, type PetAnchor, type PetPosition } from '../../stores/pet';
 import { useWindowManager } from '../../composables/useWindowManager';
 
@@ -135,10 +135,49 @@ function scaleForAnchor(anchor: PetAnchor, metrics: PetMetrics): number {
   return 1;
 }
 
+function resolveWindowAnchor(winId: string, scale: number, metrics: PetMetrics): PetPosition | null {
+  const layer = layerEl.value;
+  const desk = layer?.parentElement;
+  if (!layer || !desk) return null;
+  const win = wm.windows.find((w) => w.id === winId && !w.min);
+  if (!win) return null;
+
+  const isFullscreenWin = win.max || !!props.narrow;
+  const winLeft = isFullscreenWin ? 0 : win.x;
+  const winTop = isFullscreenWin ? 0 : win.y;
+  const winWidth = isFullscreenWin ? layer.clientWidth : win.w;
+
+  const winEl = Array.from(desk.querySelectorAll<HTMLElement>('.win[data-win-id]')).find(
+    (el) => el.dataset.winId === winId,
+  );
+  const titleEl = winEl?.querySelector<HTMLElement>('.win-title');
+  const ctrlsEl = winEl?.querySelector<HTMLElement>('.win-ctrls');
+  const titleH = titleEl?.offsetHeight || 0;
+  const ctrlsW = ctrlsEl?.offsetWidth || 0;
+  const { w: effW } = effectiveSize(scale, metrics);
+
+  if (isFullscreenWin || winLeft < effW + metrics.gap) {
+    return {
+      x: winLeft + winWidth - ctrlsW - effW - metrics.gap,
+      y: Math.max(0, winTop),
+    };
+  }
+  return {
+    x: winLeft - effW - metrics.gap,
+    y: Math.max(0, winTop - Math.round((effW - titleH) / 2)),
+  };
+}
+
 function computeAnchorTarget(anchor: PetAnchor): { pos: PetPosition; scale: number } {
   const metrics = readMetrics();
   const scale = scaleForAnchor(anchor, metrics);
-  const pos = defaultCornerPosition(scale, metrics);
+  let pos: PetPosition | null = null;
+  if (anchor.kind === 'window' && anchor.targetId) {
+    pos = resolveWindowAnchor(anchor.targetId, scale, metrics);
+  }
+  if (!pos) {
+    pos = defaultCornerPosition(scale, metrics);
+  }
   return { pos: clampPosition(pos, scale), scale };
 }
 
@@ -343,7 +382,31 @@ watch(
   () => [pet.currentAnchor.kind, pet.currentAnchor.targetId, pet.currentAnchor.size, pet.manualOverride] as const,
   () => {
     if (!hasInitializedLayout.value) return;
-    syncAnchorLayout({ animate: true });
+    void nextTick(() => syncAnchorLayout({ animate: true }));
+  },
+);
+
+const activeWindowRef = computed(() =>
+  pet.currentAnchor.kind === 'window' && pet.currentAnchor.targetId
+    ? wm.windows.find((w) => w.id === pet.currentAnchor.targetId && !w.min) ?? null
+    : null,
+);
+
+watch(
+  () =>
+    activeWindowRef.value
+      ? ([
+          activeWindowRef.value.x,
+          activeWindowRef.value.y,
+          activeWindowRef.value.w,
+          activeWindowRef.value.h,
+          activeWindowRef.value.max,
+        ] as const)
+      : null,
+  (next, prev) => {
+    if (!next || !hasInitializedLayout.value) return;
+    const maxChanged = prev !== null && next[4] !== prev[4];
+    syncAnchorLayout({ animate: maxChanged && !wm.interacting.value });
   },
 );
 

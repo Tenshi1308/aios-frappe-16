@@ -47,6 +47,7 @@ defineExpose({ openAbout });
         <div
           v-show="!w.min"
           class="win"
+          :data-win-id="w.id"
           :class="{
             active: w.id === activeId,
             max: w.max || props.narrow,

@@ -99,3 +99,13 @@ class TestPetFinoV2(unittest.TestCase):
         stripped = re.sub(r"var\([^)]+\)", "", src)
         px_matches = re.findall(r":\s*\d+px", stripped)
         self.assertEqual(px_matches, [], f"Literal px found in FinoPet.vue: {px_matches}")
+
+    def test_pet_docks_beside_active_window_title(self) -> None:
+        src = FINO_PET.read_text(encoding="utf-8")
+        host_src = WINDOW_HOST.read_text(encoding="utf-8")
+        self.assertIn("currentAnchor", src)
+        self.assertIn("var(--pet-size-docked-title)", src)
+        self.assertIn("resolveWindowAnchor", src)
+        self.assertIn("win-ctrls", src)
+        self.assertIn("data-win-id", host_src)
+        self.assertIn("data-win-id", src)
