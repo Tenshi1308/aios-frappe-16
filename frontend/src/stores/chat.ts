@@ -26,6 +26,7 @@ import type {
   ArtifactEvent,
   AttachmentMeta,
   ChatMessage,
+  ChatTurnOutcome,
   ContextUsageStats,
   ConversationItem,
   ConversationReferral,
@@ -48,6 +49,11 @@ const DESK_WINDOW_TITLES: Record<string, string> = {
 
 const streamControllers = new Map<string, AbortController>();
 const stoppedBranches = new Set<string>();
+const AGENT_ERROR_PREFIXES = [
+  'Mohon maaf, server AI memerlukan waktu lebih lama',
+  'Mohon maaf, tidak ada respon yang dapat dihasilkan',
+  'Konteks sesi untuk menjalankan tool tidak valid',
+];
 
 function newMessageId(): string {
   const rnd = globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : '';
@@ -87,6 +93,8 @@ export const useChatStore = defineStore('chat', {
     artifactWindows: {} as Record<string, ArtifactEvent>,
     proactiveUnreadCount: 0,
     proactiveConversationId: null as string | null,
+    lastTurn: null as { seq: number; branch: string; outcome: ChatTurnOutcome } | null,
+    turnSeq: 0,
   }),
   getters: {
     /** Thread percakapan aktif (cache per conversationId — trace tidak tertimpa saat pindah sesi). */
@@ -477,6 +485,10 @@ export const useChatStore = defineStore('chat', {
     removeFile(branch: string, fileId: string) {
       this.pendingFiles[branch] = this.files(branch).filter((f) => f.id !== fileId);
     },
+    recordTurnOutcome(branch: string, outcome: ChatTurnOutcome) {
+      this.turnSeq += 1;
+      this.lastTurn = { seq: this.turnSeq, branch, outcome };
+    },
     async executeHandoff(fromBranch: string, messageId: string, handoff: HandoffEvent) {
       const toBranch = (handoff.to_branch || '').trim();
       if (!toBranch || toBranch === fromBranch) return;
@@ -552,6 +564,12 @@ export const useChatStore = defineStore('chat', {
       const index = (this.threads[threadKey] ?? []).length - 1;
       const startedAt = performance.now();
       const handoffHolder: { event: HandoffEvent | null } = { event: null };
+      let outcomeRecorded = false;
+      const markOutcome = (outcome: ChatTurnOutcome) => {
+        if (outcomeRecorded) return;
+        outcomeRecorded = true;
+        this.recordTurnOutcome(branch, outcome);
+      };
       const appendDelta = (chunk: string) => {
         const list = this.threads[threadKey];
         if (!list || !list[index]) return;
@@ -671,14 +689,23 @@ export const useChatStore = defineStore('chat', {
               if (!list || !list[index]) return;
               // Waktu akhir turn: penutup durasi item terakhir activity feed.
               const msg = list[index];
+              const isFallbackError = AGENT_ERROR_PREFIXES.some((prefix) =>
+                msg.text.startsWith(prefix),
+              );
               const stepTimes = [...(msg.stepTimes ?? []), performance.now()];
               list[index] = {
                 ...msg,
                 live: false,
+                error: isFallbackError || msg.error,
                 stepTimes,
                 tokens: tokens ?? msg.tokens,
                 durationMs: Math.round(performance.now() - startedAt),
               };
+              if (isFallbackError) {
+                markOutcome('error');
+              } else if (msg.text) {
+                markOutcome('ok');
+              }
               if (tokens !== undefined && turnDraftIds.length) {
                 // Commit backend terjadi tepat sebelum event `done`; buka kartu
                 // terakhir turn ini (multi-kartu: sisanya lewat daftar pending).
@@ -703,14 +730,19 @@ export const useChatStore = defineStore('chat', {
           if (list && list[index]) {
             list[index] = { ...list[index], live: false, stopped: true };
           }
+          markOutcome('stopped');
         } else {
           const message = err instanceof Error ? err.message : 'Pesan gagal terkirim.';
           const list = this.threads[threadKey];
           if (list && list[index] && !list[index].text) {
-            list[index] = { ...list[index], live: false, text: message };
+            list[index] = { ...list[index], live: false, error: true, text: message };
           } else {
-            this.threads[threadKey] = [...(list ?? []), { id: newMessageId(), role: 'agent', text: message }];
+            this.threads[threadKey] = [
+              ...(list ?? []),
+              { id: newMessageId(), role: 'agent', error: true, text: message },
+            ];
           }
+          markOutcome('error');
         }
       } finally {
         streamControllers.delete(branch);
@@ -723,7 +755,17 @@ export const useChatStore = defineStore('chat', {
           const fallbackText = finalHandoff
             ? `Permintaan dialihkan ke ${finalHandoff.to_branch_name || finalHandoff.to_branch}.`
             : 'Jawaban tidak dapat ditampilkan. Silakan coba lagi.';
-          list[index] = { ...list[index], live: false, text: fallbackText };
+          list[index] = {
+            ...list[index],
+            live: false,
+            error: !finalHandoff,
+            text: fallbackText,
+          };
+          if (!finalHandoff) {
+            markOutcome('error');
+          } else {
+            markOutcome('ok');
+          }
         }
         if (list && list[index]) {
           list[index] = {
@@ -731,6 +773,9 @@ export const useChatStore = defineStore('chat', {
             live: false,
             stopped: wasStopped || list[index].stopped,
           };
+          if (!outcomeRecorded && !wasStopped && !list[index].error && list[index].text) {
+            markOutcome('ok');
+          }
         }
         this.streaming[branch] = false;
         if (finalHandoff) {

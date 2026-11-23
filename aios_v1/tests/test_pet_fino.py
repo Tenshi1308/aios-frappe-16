@@ -58,3 +58,36 @@ class TestPetFino(unittest.TestCase):
         self.assertLess(z_flyout, z_modal)
         self.assertLess(z_modal, z_toast)
         self.assertGreater(pet_z, z_toast)
+
+    def test_pet_store_contract(self) -> None:
+        pet_store = FRONTEND_SRC / "stores" / "pet.ts"
+        self.assertTrue(pet_store.is_file(), f"Missing pet store: {pet_store}")
+        src = pet_store.read_text(encoding="utf-8")
+        for state in ("'idle'", "'thinking'", "'working'", "'done'", "'attention'", "'error'", "'fallen'"):
+            self.assertIn(state, src, f"Missing PetState {state}")
+        self.assertLess(src.index("'working'"), src.index("'attention'"))
+        self.assertIn("1500", src)
+        self.assertIn("aios.desk.pet.visible", src)
+        self.assertIn("aios.desk.pet.position", src)
+        for token in ("rescue", "poke", "setVisible", "setPosition", "PET_ASSETS"):
+            self.assertIn(token, src)
+        for asset in PET_ASSET_FILES:
+            self.assertIn(asset, src, f"Pet store must import {asset}")
+        for old_asset in ("fino-sales.png", "fino-finance.png", "fino-accounting.png", "fino-purchasing.png"):
+            self.assertNotIn(old_asset, src, f"Pet store must not reference old outfit {old_asset}")
+
+    def test_chat_api_calls_on_done_once(self) -> None:
+        src = (FRONTEND_SRC / "api" / "chat.ts").read_text(encoding="utf-8")
+        self.assertIn("doneCalled", src)
+        self.assertIn("if (!doneCalled)", src)
+
+    def test_chat_store_exposes_explicit_error_signal(self) -> None:
+        src = (FRONTEND_SRC / "stores" / "chat.ts").read_text(encoding="utf-8")
+        self.assertIn("lastTurn", src)
+        self.assertIn("recordTurnOutcome", src)
+        self.assertIn("error: true", src)
+
+    def test_insights_window_clears_proactive_unread(self) -> None:
+        src = (FRONTEND_SRC / "components" / "windows" / "InsightsWindow.vue").read_text(encoding="utf-8")
+        self.assertIn("useChatStore", src)
+        self.assertIn("clearProactiveUnread", src)

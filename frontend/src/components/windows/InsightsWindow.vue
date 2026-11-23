@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { fetchInsightLogEntries, type InsightLogEntry } from '../../api/chat';
 import { insightsFilter } from '../../composables/insightsFilter';
+import { useChatStore } from '../../stores/chat';
 import { formatDateTime } from '../../utils/format';
 import AppIcon from '../base/AppIcon.vue';
 import ErrorState from '../base/ErrorState.vue';
@@ -12,6 +13,7 @@ import ErrorState from '../base/ErrorState.vue';
  * dan penerima = sesi yang login; saat cabang Sales mati, server mengembalikan
  * daftar kosong (gerbang D7).
  */
+const chat = useChatStore();
 const entries = ref<InsightLogEntry[]>([]);
 const loading = ref(false);
 const error = ref('');
@@ -53,6 +55,7 @@ async function load() {
 }
 
 onMounted(() => {
+  void chat.clearProactiveUnread();
   void load();
 });
 </script>

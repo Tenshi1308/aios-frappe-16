@@ -56,6 +56,7 @@ export interface FileEntry {
 }
 
 export type HandoffMode = 'confirm' | 'auto';
+export type ChatTurnOutcome = 'ok' | 'error' | 'stopped';
 
 export interface ConversationSettingsData {
   handoff_mode: {
@@ -94,6 +95,8 @@ export interface ChatMessage {
   live?: boolean;
   /** True saat jawaban dihentikan oleh pengguna sebelum selesai. */
   stopped?: boolean;
+  /** True saat turn berakhir dengan error jaringan/server/stream kosong. */
+  error?: boolean;
   steps?: TraceEvent[];
   /** performance.now() saat tiap event trace diterima klien (durasi per item). */
   stepTimes?: number[];

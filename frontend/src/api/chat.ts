@@ -378,6 +378,7 @@ export async function streamChat(
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let doneCalled = false;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -415,13 +416,17 @@ export async function streamChat(
           const context = event.context && typeof event.context === 'object'
             ? (event.context as ContextUsageStats)
             : undefined;
+          doneCalled = true;
           handlers.onDone?.(tokens, context);
         }
       }
       boundary = buffer.indexOf('\n\n');
     }
   }
-  handlers.onDone?.();
+  if (!doneCalled) {
+    doneCalled = true;
+    handlers.onDone?.();
+  }
 }
 
 // ---------------------------------------------------------------------------
