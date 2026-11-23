@@ -24,9 +24,17 @@ export const useUiStore = defineStore('ui', {
     agentWidth: AGENT_PANEL_DEFAULT_W,
     agentFullscreen: false,
     agentSidebarOpen: true,
+    agentFocusSeq: 0,
+    searchQuery: '',
     toasts: [] as Toast[],
   }),
   actions: {
+    focusAgent() {
+      this.agentFocusSeq += 1;
+    },
+    setSearchQuery(query: string) {
+      this.searchQuery = query;
+    },
     setAgentWidth(width: number) {
       this.agentWidth = clampAgentWidth(width);
     },
@@ -60,6 +68,7 @@ export const useUiStore = defineStore('ui', {
     openAgent() {
       this.flyout = null;
       this.agentOpen = true;
+      this.focusAgent();
     },
     toggleAgent() {
       if (this.agentOpen) this.agentOpen = false;

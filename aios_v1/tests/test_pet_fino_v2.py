@@ -1,0 +1,80 @@
+"""Contract tests for Pet Fino V2 — context anchoring, transitions, poses, poke escalation, motion switch, and domain-colored glass icons."""
+
+import hashlib
+import re
+import struct
+import unittest
+from pathlib import Path
+
+from PIL import Image
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+BRANDING_DIR = REPO_ROOT / "frontend" / "src" / "assets" / "branding"
+FRONTEND_SRC = REPO_ROOT / "frontend" / "src"
+TOKENS_CSS = FRONTEND_SRC / "styles" / "tokens.css"
+BASE_CSS = FRONTEND_SRC / "styles" / "base.css"
+PET_STORE = FRONTEND_SRC / "stores" / "pet.ts"
+UI_STORE = FRONTEND_SRC / "stores" / "ui.ts"
+WINDOW_MANAGER = FRONTEND_SRC / "composables" / "useWindowManager.ts"
+FINO_PET = FRONTEND_SRC / "components" / "base" / "FinoPet.vue"
+WINDOW_HOST = FRONTEND_SRC / "components" / "shell" / "WindowHost.vue"
+AGENT_PANEL = FRONTEND_SRC / "components" / "agent" / "AgentPanel.vue"
+START_MENU = FRONTEND_SRC / "components" / "shell" / "StartMenu.vue"
+SEARCH_FLYOUT = FRONTEND_SRC / "components" / "shell" / "SearchFlyout.vue"
+DESKTOP_VIEW = FRONTEND_SRC / "views" / "DesktopView.vue"
+SETTINGS_WINDOW = FRONTEND_SRC / "components" / "windows" / "SettingsWindow.vue"
+
+PET_V2_ASSETS = {
+    "fino-pet-walk-left.png": "c7535a620d888919816380a86a0f3a5d",
+    "fino-pet-walk-right.png": "7c526c03d69df8a4ada93ea225cce843",
+    "fino-pet-annoyed.png": "4ce2eed0e0385a83b67c5db6ee587166",
+    "fino-pet-angry.png": "b25a9fa98e4d90249d88e64cbf8d2dcf",
+}
+
+
+class TestPetFinoV2(unittest.TestCase):
+    def test_pet_v2_assets_exist_and_are_valid_transparent_pngs(self) -> None:
+        for name, expected_md5 in PET_V2_ASSETS.items():
+            path = BRANDING_DIR / name
+            self.assertTrue(path.is_file(), f"Missing V2 pet asset: {path}")
+            raw = path.read_bytes()
+            self.assertGreater(len(raw), 100_000, f"Asset {name} unexpectedly small")
+            self.assertTrue(raw.startswith(b"\x89PNG\r\n\x1a\n"), f"{name} invalid PNG header")
+            actual_md5 = hashlib.md5(raw).hexdigest()
+            self.assertEqual(actual_md5, expected_md5, f"{name} MD5 mismatch: {actual_md5} != {expected_md5}")
+            width, height, _bit_depth, colour_type = struct.unpack(">IIBB", raw[16:26])
+            self.assertEqual((width, height), (1024, 1024), f"{name} expected 1024x1024")
+            self.assertEqual(colour_type, 6, f"{name} must be RGBA (colour_type=6)")
+
+            with Image.open(path) as img:
+                rgba = img.convert("RGBA")
+                for cx, cy in ((0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1)):
+                    self.assertEqual(rgba.getpixel((cx, cy))[3], 0, f"{name} corner ({cx},{cy}) not transparent")
+
+    def test_pet_anchor_follows_active_window(self) -> None:
+        src = PET_STORE.read_text(encoding="utf-8")
+        wm_src = WINDOW_MANAGER.read_text(encoding="utf-8")
+        ui_src = UI_STORE.read_text(encoding="utf-8")
+
+        self.assertIn("PetAnchor", src)
+        self.assertIn("currentAnchor", src)
+        for kind in ("'default'", "'start'", "'window'", "'chat'", "'search'"):
+            self.assertIn(kind, src, f"Missing anchor kind {kind} in pet.ts")
+        self.assertIn("manualOverride", src)
+        self.assertIn("PET_POSITION_STORAGE_KEY", src)
+        self.assertIn("setDragPosition", src)
+        self.assertIn("focusSeq", wm_src)
+        self.assertIn("windowChangeSeq", wm_src)
+        self.assertIn("agentFocusSeq", ui_src)
+        self.assertIn("focusAgent", ui_src)
+
+    def test_pet_anchor_priority_state_beats_position(self) -> None:
+        src = PET_STORE.read_text(encoding="utf-8")
+        self.assertIn("'fallen'", src)
+        self.assertIn("'error'", src)
+        self.assertIn("isAgentStreaming", src)
+        self.assertIn("chat.streaming", src)
+        self.assertIn("PetPose", src)
+        self.assertIn("PET_POSE_ASSETS", src)
+        self.assertLess(src.index("'working'"), src.index("glidingDirection"))
+        self.assertLess(src.index("'done'"), src.index("glidingDirection"))

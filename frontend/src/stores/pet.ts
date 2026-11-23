@@ -1,6 +1,8 @@
 import { computed, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { useChatStore } from './chat';
+import { useUiStore } from './ui';
+import { useWindowManager } from '../composables/useWindowManager';
 import assetIdle from '../assets/branding/fino-pet-idle.png';
 import assetThinking from '../assets/branding/fino-pet-thinking.png';
 import assetWorking from '../assets/branding/fino-pet-working.png';
@@ -8,6 +10,10 @@ import assetCelebration from '../assets/branding/fino-pet-celebration.png';
 import assetAttention from '../assets/branding/fino-pet-attention.png';
 import assetError from '../assets/branding/fino-pet-error.png';
 import assetFallen from '../assets/branding/fino-pet-fallen.png';
+import assetWalkLeft from '../assets/branding/fino-pet-walk-left.png';
+import assetWalkRight from '../assets/branding/fino-pet-walk-right.png';
+import assetAnnoyed from '../assets/branding/fino-pet-annoyed.png';
+import assetAngry from '../assets/branding/fino-pet-angry.png';
 
 export type PetState =
   | 'error'
@@ -17,6 +23,17 @@ export type PetState =
   | 'attention'
   | 'thinking'
   | 'idle';
+
+export type PetPose = PetState | 'walk-left' | 'walk-right' | 'annoyed' | 'angry';
+
+export type PetAnchorKind = 'default' | 'start' | 'window' | 'chat' | 'search';
+export type PetAnchorSize = 'default' | 'docked-title' | 'docked-chat';
+
+export interface PetAnchor {
+  kind: PetAnchorKind;
+  targetId: string | null;
+  size: PetAnchorSize;
+}
 
 export interface PetPosition {
   x: number;
@@ -37,6 +54,14 @@ export const PET_ASSETS: Record<PetState, string> = {
   attention: assetAttention,
   thinking: assetThinking,
   idle: assetIdle,
+};
+
+export const PET_POSE_ASSETS: Record<PetPose, string> = {
+  ...PET_ASSETS,
+  'walk-left': assetWalkLeft,
+  'walk-right': assetWalkRight,
+  annoyed: assetAnnoyed,
+  angry: assetAngry,
 };
 
 function readVisible(): boolean {
@@ -84,12 +109,17 @@ function writeStorage(key: string, value: string | null): void {
 
 export const usePetStore = defineStore('pet', () => {
   const chat = useChatStore();
+  const ui = useUiStore();
+  const wm = useWindowManager();
 
   const visible = ref<boolean>(readVisible());
   const position = ref<PetPosition | null>(readPosition());
   const transient = ref<'done' | 'error' | 'fallen' | null>(null);
   const poking = ref<boolean>(false);
   const attentionDismissed = ref<boolean>(false);
+  const manualOverride = ref<boolean>(false);
+  const lastSurface = ref<'window' | 'agent'>('window');
+  const glidingDirection = ref<'left' | 'right' | null>(null);
 
   let transientTimer: ReturnType<typeof setTimeout> | null = null;
   let pokeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -205,7 +235,107 @@ export const usePetStore = defineStore('pet', () => {
     return 'idle';
   });
 
-  const assetSrc = computed<string>(() => PET_ASSETS[state.value]);
+  const isAgentStreaming = computed(() => Object.values(chat.streaming).some(Boolean));
+
+  const desiredAnchor = computed<PetAnchor>(() => {
+    if (ui.flyout === 'search') {
+      return { kind: 'search', targetId: 'search', size: 'docked-title' };
+    }
+    if (ui.flyout === 'start') {
+      return { kind: 'start', targetId: 'start', size: 'docked-title' };
+    }
+    const activeWin = wm.activeId.value
+      ? wm.windows.find((w) => w.id === wm.activeId.value && !w.min) ?? null
+      : null;
+    if (ui.agentOpen && isAgentStreaming.value) {
+      return { kind: 'chat', targetId: 'agent', size: 'docked-chat' };
+    }
+    if (ui.agentOpen && activeWin) {
+      if (lastSurface.value === 'agent') {
+        return { kind: 'chat', targetId: 'agent', size: 'docked-chat' };
+      }
+      return { kind: 'window', targetId: activeWin.id, size: 'docked-title' };
+    }
+    if (ui.agentOpen) {
+      return { kind: 'chat', targetId: 'agent', size: 'docked-chat' };
+    }
+    if (activeWin) {
+      return { kind: 'window', targetId: activeWin.id, size: 'docked-title' };
+    }
+    return { kind: 'default', targetId: null, size: 'default' };
+  });
+
+  const currentAnchor = ref<PetAnchor>(desiredAnchor.value);
+
+  function releaseManualOverride() {
+    if (state.value === 'error' || state.value === 'fallen') return;
+    manualOverride.value = false;
+  }
+
+  watch(
+    [desiredAnchor, state],
+    ([nextAnchor, nextState]) => {
+      if (nextState === 'error' || nextState === 'fallen') return;
+      if (
+        currentAnchor.value.kind !== nextAnchor.kind ||
+        currentAnchor.value.targetId !== nextAnchor.targetId ||
+        currentAnchor.value.size !== nextAnchor.size
+      ) {
+        currentAnchor.value = nextAnchor;
+      }
+    },
+    { immediate: true },
+  );
+
+  watch(
+    () => wm.focusSeq.value,
+    () => {
+      lastSurface.value = 'window';
+      releaseManualOverride();
+    },
+  );
+
+  watch(
+    () => wm.windowChangeSeq.value,
+    () => {
+      releaseManualOverride();
+    },
+  );
+
+  watch(
+    () => ui.agentFocusSeq,
+    () => {
+      lastSurface.value = 'agent';
+      releaseManualOverride();
+    },
+  );
+
+  watch(
+    [() => ui.flyout, () => ui.agentOpen, () => ui.agentFullscreen],
+    () => {
+      releaseManualOverride();
+    },
+  );
+
+  function startGlide(dir: 'left' | 'right') {
+    glidingDirection.value = dir;
+  }
+
+  function stopGlide() {
+    glidingDirection.value = null;
+  }
+
+  const pose = computed<PetPose>(() => {
+    const s = state.value;
+    if (s === 'error' || s === 'fallen' || s === 'working' || s === 'done' || s === 'attention') {
+      return s;
+    }
+    if (glidingDirection.value === 'left') return 'walk-left';
+    if (glidingDirection.value === 'right') return 'walk-right';
+    return s;
+  });
+
+  const assetSrc = computed<string>(() => PET_POSE_ASSETS[pose.value]);
 
   function dismissAttention() {
     attentionDismissed.value = true;
@@ -239,14 +369,28 @@ export const usePetStore = defineStore('pet', () => {
     );
   }
 
+  function setDragPosition(pos: PetPosition) {
+    setPosition(pos);
+    manualOverride.value = true;
+    stopGlide();
+  }
+
   return {
     visible,
     position,
     poking,
     state,
+    pose,
     assetSrc,
+    currentAnchor,
+    manualOverride,
+    glidingDirection,
+    isAgentStreaming,
     setVisible,
     setPosition,
+    setDragPosition,
+    startGlide,
+    stopGlide,
     poke,
     rescue,
     dismissAttention,

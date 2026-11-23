@@ -19,6 +19,8 @@ function factory(bounds: () => { w: number; h: number }) {
   const windows = reactive<DeskWindow[]>([]);
   const activeId = ref<string | null>(null);
   const interacting = ref(false);
+  const focusSeq = ref(0);
+  const windowChangeSeq = ref(0);
   let z = 10;
   let seq = 0;
 
@@ -52,18 +54,21 @@ function factory(bounds: () => { w: number; h: number }) {
   function focus(win: DeskWindow) {
     win.z = ++z;
     activeId.value = win.id;
+    focusSeq.value += 1;
   }
 
   function minimize(win: DeskWindow) {
     win.min = true;
     const top = windows.filter((w) => !w.min).sort((a, b) => b.z - a.z)[0];
     activeId.value = top ? top.id : null;
+    windowChangeSeq.value += 1;
   }
 
   function close(win: DeskWindow) {
     windows.splice(windows.indexOf(win), 1);
     const top = windows.filter((w) => !w.min).sort((a, b) => b.z - a.z)[0];
     activeId.value = top ? top.id : null;
+    windowChangeSeq.value += 1;
   }
 
   function toggleMax(win: DeskWindow) {
@@ -141,7 +146,7 @@ function factory(bounds: () => { w: number; h: number }) {
     }
   }
 
-  return { windows, activeId, interacting, open, focus, minimize, close, toggleMax, winStyle, startDrag, startResize, taskClick };
+  return { windows, activeId, interacting, focusSeq, windowChangeSeq, open, focus, minimize, close, toggleMax, winStyle, startDrag, startResize, taskClick };
 }
 
 type WindowManager = ReturnType<typeof factory>;
