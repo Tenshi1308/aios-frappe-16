@@ -1,5 +1,6 @@
 """Contract tests for Pet Fino in Finto Desk and glass desktop icons."""
 
+import re
 import struct
 import unittest
 from pathlib import Path
@@ -9,6 +10,7 @@ from PIL import Image
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BRANDING_DIR = REPO_ROOT / "frontend" / "src" / "assets" / "branding"
 FRONTEND_SRC = REPO_ROOT / "frontend" / "src"
+TOKENS_CSS = FRONTEND_SRC / "styles" / "tokens.css"
 
 PET_ASSET_FILES = (
     "fino-pet-idle.png",
@@ -37,3 +39,22 @@ class TestPetFino(unittest.TestCase):
                 rgba = img.convert("RGBA")
                 for cx, cy in ((0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1)):
                     self.assertEqual(rgba.getpixel((cx, cy))[3], 0, f"{name} corner ({cx},{cy}) not transparent")
+
+    def test_pet_tokens_defined_in_tokens_css(self) -> None:
+        src = TOKENS_CSS.read_text(encoding="utf-8")
+        for token in ("--pet-size", "--pet-size-narrow", "--pet-z", "--pet-idle-dur", "--z-modal"):
+            self.assertIn(token, src, f"Missing CSS token {token} in tokens.css")
+
+        def parse_int_token(name: str) -> int:
+            m = re.search(rf"{re.escape(name)}\s*:\s*(\d+)\s*;", src)
+            self.assertIsNotNone(m, f"Token {name} must have an integer value in tokens.css")
+            assert m is not None
+            return int(m.group(1))
+
+        z_flyout = parse_int_token("--z-flyout")
+        z_modal = parse_int_token("--z-modal")
+        z_toast = parse_int_token("--z-toast")
+        pet_z = parse_int_token("--pet-z")
+        self.assertLess(z_flyout, z_modal)
+        self.assertLess(z_modal, z_toast)
+        self.assertGreater(pet_z, z_toast)

@@ -123,7 +123,13 @@
   --z-taskbar: 50;
   --z-panel: 55;
   --z-flyout: 60;
+  --z-modal: 65;
   --z-toast: 70;
+
+  --pet-size: 120px;
+  --pet-size-narrow: 84px;
+  --pet-z: 80;
+  --pet-idle-dur: 2.8s;
 
   --dur-12: 0.12s;
   --dur-15: 0.15s;
