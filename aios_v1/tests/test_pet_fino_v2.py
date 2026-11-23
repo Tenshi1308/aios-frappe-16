@@ -139,3 +139,22 @@ class TestPetFinoV2(unittest.TestCase):
         self.assertIn("isSearchTyping", pet_src)
         for forbidden_asset in ("fino-pet-search", "fino-pet-ready"):
             self.assertNotIn(forbidden_asset, pet_src)
+
+    def test_desktop_icon_glyph_uses_domain_color(self) -> None:
+        src = DESKTOP_VIEW.read_text(encoding="utf-8")
+        css = BASE_CSS.read_text(encoding="utf-8")
+        self.assertIn("colorToken", src)
+        self.assertIn("--tile-glyph", src)
+        self.assertIn("!isFintoBrand && d.colorToken", src)
+        self.assertIn("var(--glass)", css, "tile must stay glass")
+        self.assertIn("var(--tile-glyph", css)
+
+    def test_desktop_icon_colors_readable_both_themes(self) -> None:
+        css = BASE_CSS.read_text(encoding="utf-8")
+        self.assertIn("[data-brand='finto']", css, "domain color must be scoped to Finto brand")
+        rule_start = css.index(":root[data-brand='finto'] .desk-icon .tile")
+        rule_block = css[rule_start : css.index("}", rule_start) + 1]
+        self.assertIn("var(--desk-fg", rule_block)
+        self.assertIn("data-domain-key='sales'", css)
+        self.assertIn("data-domain-key='crm'", css)
+        self.assertIn("var(--warn)", css)

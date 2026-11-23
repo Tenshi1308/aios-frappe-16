@@ -808,7 +808,17 @@ textarea {
   backdrop-filter: var(--glass-blur-sm);
   -webkit-backdrop-filter: var(--glass-blur-sm);
   border: 1px solid var(--glass-line);
-  color: var(--desk-fg, var(--fg));
+  color: var(--tile-glyph, var(--desk-fg, var(--fg)));
+}
+:root[data-brand='finto']:not([data-theme='dark']) .desk-icon .tile[data-domain-key='sales'],
+:root[data-brand='finto']:not([data-theme='dark']) .desk-icon .tile[data-domain-key='crm'] {
+  color: var(--warn);
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-brand='finto']:not([data-theme='light']) .desk-icon .tile[data-domain-key='sales'],
+  :root[data-brand='finto']:not([data-theme='light']) .desk-icon .tile[data-domain-key='crm'] {
+    color: var(--tile-glyph, var(--desk-fg, var(--fg)));
+  }
 }
 .desk-hint {
   position: absolute;

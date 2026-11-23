@@ -180,7 +180,14 @@ function onKey(e: KeyboardEvent) {
           <span
             class="tile xl"
             :class="{ neutral: d.neutral }"
-            :style="!isFintoBrand && d.colorToken ? { background: `var(--${d.colorToken})` } : undefined"
+            :data-domain-key="d.domainKey || undefined"
+            :style="
+              !isFintoBrand && d.colorToken
+                ? { background: `var(--${d.colorToken})` }
+                : isFintoBrand && d.colorToken
+                  ? { '--tile-glyph': `var(--${d.colorToken})` }
+                  : undefined
+            "
           >
             <AppIcon :name="d.icon" :size="24" />
           </span>
