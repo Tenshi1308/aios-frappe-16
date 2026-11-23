@@ -192,3 +192,12 @@ class TestPetFinoV2(unittest.TestCase):
         self.assertIn("allowMotion", comp_src)
         self.assertIn("is-motion-off", comp_src)
         self.assertNotIn("is-motion-off .fino-pet-breath", comp_src)
+
+    def test_v2_synthetic_violation_detectors(self) -> None:
+        linear_re = re.compile(r"transition\s*:[^;]*\blinear\b")
+        self.assertIsNotNone(linear_re.search("transition: transform var(--pet-move-dur) linear;"))
+        self.assertIsNone(linear_re.search("transition: transform var(--pet-move-dur) ease-in-out;"))
+        px_re = re.compile(r":\s*\d+px")
+        self.assertEqual(px_re.findall("width: 64px;"), [": 64px"])
+        stripped_ok = re.sub(r"var\([^)]+\)", "", "width: var(--pet-size-docked-title);")
+        self.assertEqual(px_re.findall(stripped_ok), [])

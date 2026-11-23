@@ -69,7 +69,7 @@ let resizeObserver: ResizeObserver | null = null;
 let flyoutObserver: ResizeObserver | null = null;
 let motionQuery: MediaQueryList | null = null;
 let lookRaf: number | null = null;
-let glideEndTimer: ReturnType<typeof setTimeout> | null = null;
+let glideEndTimer: number | null = null;
 let pendingPointer: { clientX: number; clientY: number } | null = null;
 
 function parseCssPx(cs: CSSStyleDeclaration, prop: string): number {
@@ -194,7 +194,7 @@ function resolveChatAnchor(scale: number, metrics: PetMetrics): PetPosition | nu
   const edgePad = metrics.panelEdge;
   const panelWidth = isFull
     ? layer.clientWidth
-    : panelEl.offsetWidth || Math.min(ui.agentWidth, Math.max(0, layer.clientWidth - edgePad * 2));
+    : Math.min(ui.agentWidth, Math.max(0, layer.clientWidth - edgePad * 2));
   const panelLeft = isFull ? 0 : Math.max(0, layer.clientWidth - edgePad - panelWidth);
 
   const layerRect = layer.getBoundingClientRect();
@@ -293,7 +293,7 @@ function computeAnchorTarget(anchor: PetAnchor): { pos: PetPosition; scale: numb
 
 function clearGlideTimer() {
   if (glideEndTimer !== null) {
-    clearTimeout(glideEndTimer);
+    window.clearTimeout(glideEndTimer);
     glideEndTimer = null;
   }
 }
@@ -343,7 +343,9 @@ function syncAnchorLayout(opts: { animate: boolean }) {
     renderedScale.value = target.scale;
     glideEndTimer = window.setTimeout(endGlide, Math.round(metrics.moveDurMs * 1.15));
   } else {
-    endGlide();
+    if (opts.animate || !allowMotion.value || wm.interacting.value) {
+      endGlide();
+    }
     renderedPos.value = target.pos;
     renderedScale.value = target.scale;
   }
@@ -566,7 +568,14 @@ function observeActiveFlyout() {
   const selector = ui.flyout === 'start' ? '.flyout[data-flyout="start"]' : '.flyout[data-flyout="search"]';
   const flyoutEl = desk.querySelector<HTMLElement>(selector);
   if (!flyoutEl) return;
+  let lastW = flyoutEl.offsetWidth;
+  let lastH = flyoutEl.offsetHeight;
   flyoutObserver = new ResizeObserver(() => {
+    const nextW = flyoutEl.offsetWidth;
+    const nextH = flyoutEl.offsetHeight;
+    if (nextW === lastW && nextH === lastH) return;
+    lastW = nextW;
+    lastH = nextH;
     if (pet.currentAnchor.kind === 'start' || pet.currentAnchor.kind === 'search') {
       syncAnchorLayout({ animate: false });
     }
