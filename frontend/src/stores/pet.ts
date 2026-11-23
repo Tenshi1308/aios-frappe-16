@@ -1,6 +1,7 @@
 import { computed, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { useChatStore } from './chat';
+import { useModulesStore } from './modules';
 import { useUiStore } from './ui';
 import { useWindowManager } from '../composables/useWindowManager';
 import assetIdle from '../assets/branding/fino-pet-idle.png';
@@ -109,6 +110,7 @@ function writeStorage(key: string, value: string | null): void {
 
 export const usePetStore = defineStore('pet', () => {
   const chat = useChatStore();
+  const modules = useModulesStore();
   const ui = useUiStore();
   const wm = useWindowManager();
 
@@ -317,6 +319,16 @@ export const usePetStore = defineStore('pet', () => {
     },
   );
 
+  watch(isAgentStreaming, (streaming) => {
+    if (streaming && ui.agentOpen) {
+      releaseManualOverride();
+    }
+  });
+
+  const isSearchTyping = computed(
+    () => ui.flyout === 'search' && (ui.searchQuery.trim().length > 0 || modules.searchLoading),
+  );
+
   function startGlide(dir: 'left' | 'right') {
     glidingDirection.value = dir;
   }
@@ -332,6 +344,9 @@ export const usePetStore = defineStore('pet', () => {
     }
     if (glidingDirection.value === 'left') return 'walk-left';
     if (glidingDirection.value === 'right') return 'walk-right';
+    if (s === 'idle' && currentAnchor.value.kind === 'search') {
+      return isSearchTyping.value ? 'thinking' : 'idle';
+    }
     return s;
   });
 

@@ -127,3 +127,15 @@ class TestPetFinoV2(unittest.TestCase):
         self.assertIn("resolveStartAnchor", src)
         self.assertIn('data-flyout="start"', start_src)
         self.assertIn('data-flyout="start"', src)
+
+    def test_pet_docks_at_search_with_search_poses(self) -> None:
+        src = FINO_PET.read_text(encoding="utf-8")
+        search_src = SEARCH_FLYOUT.read_text(encoding="utf-8")
+        pet_src = PET_STORE.read_text(encoding="utf-8")
+        self.assertIn("'search'", src)
+        self.assertIn("resolveSearchAnchor", src)
+        self.assertIn('data-flyout="search"', search_src)
+        self.assertIn("setSearchQuery", search_src)
+        self.assertIn("isSearchTyping", pet_src)
+        for forbidden_asset in ("fino-pet-search", "fino-pet-ready"):
+            self.assertNotIn(forbidden_asset, pet_src)

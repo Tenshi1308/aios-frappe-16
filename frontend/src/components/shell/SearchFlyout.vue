@@ -18,6 +18,7 @@ const input = ref<HTMLInputElement | null>(null);
 let searchTimer: number | undefined;
 
 onMounted(() => {
+  ui.setSearchQuery('');
   void branches.load();
   void modules.loadBootstrap();
   void modules.runSearch('');
@@ -26,9 +27,11 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (searchTimer) window.clearTimeout(searchTimer);
+  ui.setSearchQuery('');
 });
 
 watch(query, (val) => {
+  ui.setSearchQuery(val);
   if (searchTimer) window.clearTimeout(searchTimer);
   const trimmed = val.trim();
   if (!trimmed) {
@@ -116,7 +119,7 @@ function ask(text: string) {
 </script>
 
 <template>
-  <div class="flyout" role="dialog" aria-label="Pencarian">
+  <div class="flyout" data-flyout="search" role="dialog" aria-label="Pencarian">
     <div class="fl-scroll">
       <label class="fl-input">
         <AppIcon name="search" :size="18" />

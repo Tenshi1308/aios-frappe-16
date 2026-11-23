@@ -244,6 +244,29 @@ function resolveStartAnchor(scale: number, metrics: PetMetrics): PetPosition | n
   };
 }
 
+function resolveSearchAnchor(scale: number, metrics: PetMetrics): PetPosition | null {
+  const layer = layerEl.value;
+  const desk = layer?.parentElement;
+  if (!layer || !desk) return null;
+  const searchEl = desk.querySelector<HTMLElement>('.flyout[data-flyout="search"]');
+  if (!searchEl) return null;
+
+  const { w: effW, h: effH } = effectiveSize(scale, metrics);
+  const flLeft = searchEl.offsetLeft - searchEl.offsetWidth / 2;
+  const flTop = searchEl.offsetTop;
+
+  if (flLeft >= effW + metrics.gap) {
+    return {
+      x: flLeft - effW - metrics.gap,
+      y: flTop,
+    };
+  }
+  return {
+    x: Math.max(0, flLeft),
+    y: Math.max(0, flTop - effH - metrics.gap),
+  };
+}
+
 function computeAnchorTarget(anchor: PetAnchor): { pos: PetPosition; scale: number } {
   const metrics = readMetrics();
   const scale = scaleForAnchor(anchor, metrics);
@@ -254,6 +277,8 @@ function computeAnchorTarget(anchor: PetAnchor): { pos: PetPosition; scale: numb
     pos = resolveChatAnchor(scale, metrics);
   } else if (anchor.kind === 'start') {
     pos = resolveStartAnchor(scale, metrics);
+  } else if (anchor.kind === 'search') {
+    pos = resolveSearchAnchor(scale, metrics);
   }
   if (!pos) {
     pos = defaultCornerPosition(scale, metrics);
