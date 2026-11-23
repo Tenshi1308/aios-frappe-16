@@ -528,6 +528,7 @@ async function onFilesPicked(e: Event) {
     }"
     :style="panelStyle"
     aria-label="AI agents"
+    @pointerdown="ui.focusAgent()"
   >
     <div
       v-if="!ui.agentFullscreen"

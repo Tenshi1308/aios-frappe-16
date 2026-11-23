@@ -1,11 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type CSSProperties } from 'vue';
+import { useBranchesStore } from '../../stores/branches';
+import { useChatStore } from '../../stores/chat';
 import { usePetStore, type PetAnchor, type PetPosition } from '../../stores/pet';
+import { useUiStore } from '../../stores/ui';
 import { useWindowManager } from '../../composables/useWindowManager';
 
 const props = defineProps<{ narrow?: boolean }>();
 
+const branches = useBranchesStore();
+const chat = useChatStore();
 const pet = usePetStore();
+const ui = useUiStore();
 const wm = useWindowManager();
 
 const layerEl = ref<HTMLElement | null>(null);
@@ -48,6 +54,7 @@ interface PetMetrics {
   dockedChatSize: number;
   edgeRight: number;
   edgeBottom: number;
+  panelEdge: number;
   gap: number;
   moveDurMs: number;
 }
@@ -74,7 +81,7 @@ function parseCssMs(cs: CSSStyleDeclaration, prop: string): number {
 function readMetrics(): PetMetrics {
   const layer = layerEl.value;
   if (!layer) {
-    return { baseSize: 0, dockedTitleSize: 0, dockedChatSize: 0, edgeRight: 0, edgeBottom: 0, gap: 0, moveDurMs: 0 };
+    return { baseSize: 0, dockedTitleSize: 0, dockedChatSize: 0, edgeRight: 0, edgeBottom: 0, panelEdge: 0, gap: 0, moveDurMs: 0 };
   }
   const cs = window.getComputedStyle(layer);
   const fullSize = parseCssPx(cs, '--pet-size');
@@ -86,6 +93,7 @@ function readMetrics(): PetMetrics {
     dockedChatSize: parseCssPx(cs, '--pet-size-docked-chat') || baseSize,
     edgeRight: parseCssPx(cs, '--space-18'),
     edgeBottom: parseCssPx(cs, '--space-14'),
+    panelEdge: parseCssPx(cs, '--space-10'),
     gap: parseCssPx(cs, '--space-8'),
     moveDurMs: parseCssMs(cs, '--pet-move-dur'),
   };
@@ -168,12 +176,58 @@ function resolveWindowAnchor(winId: string, scale: number, metrics: PetMetrics):
   };
 }
 
+function resolveChatAnchor(scale: number, metrics: PetMetrics): PetPosition | null {
+  const layer = layerEl.value;
+  const desk = layer?.parentElement;
+  if (!layer || !desk) return null;
+  const panelEl = desk.querySelector<HTMLElement>('.agent-panel');
+  if (!panelEl) return null;
+
+  const { w: effW, h: effH } = effectiveSize(scale, metrics);
+  const isFull = ui.agentFullscreen || !!props.narrow;
+  const edgePad = metrics.panelEdge;
+  const panelWidth = isFull
+    ? layer.clientWidth
+    : panelEl.offsetWidth || Math.min(ui.agentWidth, Math.max(0, layer.clientWidth - edgePad * 2));
+  const panelLeft = isFull ? 0 : Math.max(0, layer.clientWidth - edgePad - panelWidth);
+
+  const layerRect = layer.getBoundingClientRect();
+  const threadEl = panelEl.querySelector<HTMLElement>('.ap-thread');
+  const threadRect = threadEl?.getBoundingClientRect();
+  const threadTop = threadRect ? Math.max(0, threadRect.top - layerRect.top) : metrics.gap;
+  const threadBottom = threadRect
+    ? Math.min(layer.clientHeight, threadRect.bottom - layerRect.top)
+    : layer.clientHeight;
+
+  const bubbles = threadEl?.querySelectorAll<HTMLElement>('.msg.agent .bubble');
+  const lastBubble = bubbles && bubbles.length ? bubbles[bubbles.length - 1] : null;
+  let y = Math.max(threadTop, threadBottom - effH - metrics.gap);
+  if (lastBubble) {
+    const bTop = lastBubble.getBoundingClientRect().top - layerRect.top;
+    const maxThreadY = Math.max(threadTop, threadBottom - effH);
+    y = Math.min(Math.max(bTop, threadTop), maxThreadY);
+  }
+
+  if (!isFull && panelLeft >= effW + metrics.gap * 2) {
+    return {
+      x: panelLeft - effW - metrics.gap,
+      y,
+    };
+  }
+  return {
+    x: panelLeft + panelWidth - effW - metrics.edgeBottom,
+    y,
+  };
+}
+
 function computeAnchorTarget(anchor: PetAnchor): { pos: PetPosition; scale: number } {
   const metrics = readMetrics();
   const scale = scaleForAnchor(anchor, metrics);
   let pos: PetPosition | null = null;
   if (anchor.kind === 'window' && anchor.targetId) {
     pos = resolveWindowAnchor(anchor.targetId, scale, metrics);
+  } else if (anchor.kind === 'chat') {
+    pos = resolveChatAnchor(scale, metrics);
   }
   if (!pos) {
     pos = defaultCornerPosition(scale, metrics);
@@ -407,6 +461,32 @@ watch(
     if (!next || !hasInitializedLayout.value) return;
     const maxChanged = prev !== null && next[4] !== prev[4];
     syncAnchorLayout({ animate: maxChanged && !wm.interacting.value });
+  },
+);
+
+watch(
+  () => [ui.agentWidth, ui.agentFullscreen] as const,
+  (next, prev) => {
+    if (!hasInitializedLayout.value || pet.currentAnchor.kind !== 'chat') return;
+    const fullscreenChanged = prev !== undefined && next[1] !== prev[1];
+    void nextTick(() => syncAnchorLayout({ animate: fullscreenChanged }));
+  },
+);
+
+const activeThreadMessages = computed(() => {
+  const key = branches.selectedKey;
+  return key ? chat.threadFor(key) : [];
+});
+
+watch(
+  () => {
+    const msgs = activeThreadMessages.value;
+    const last = msgs[msgs.length - 1];
+    return [msgs.length, last?.text.length ?? 0] as const;
+  },
+  () => {
+    if (!hasInitializedLayout.value || pet.currentAnchor.kind !== 'chat') return;
+    void nextTick(() => syncAnchorLayout({ animate: false }));
   },
 );
 

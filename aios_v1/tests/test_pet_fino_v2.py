@@ -109,3 +109,13 @@ class TestPetFinoV2(unittest.TestCase):
         self.assertIn("win-ctrls", src)
         self.assertIn("data-win-id", host_src)
         self.assertIn("data-win-id", src)
+
+    def test_pet_docks_beside_agent_reply(self) -> None:
+        src = FINO_PET.read_text(encoding="utf-8")
+        ap_src = AGENT_PANEL.read_text(encoding="utf-8")
+        self.assertIn("var(--pet-size-docked-chat)", src)
+        self.assertIn("resolveChatAnchor", src)
+        self.assertIn("agentFullscreen", src)
+        self.assertNotIn("addEventListener('scroll'", src)
+        self.assertNotIn('addEventListener("scroll"', src)
+        self.assertIn("ui.focusAgent()", ap_src)
