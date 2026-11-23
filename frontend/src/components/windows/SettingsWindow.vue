@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { fetchBranches } from '../../api/branches';
 import { useModulesStore } from '../../stores/modules';
-import { PET_VISIBLE_STORAGE_KEY, usePetStore } from '../../stores/pet';
+import { PET_MOTION_STORAGE_KEY, PET_VISIBLE_STORAGE_KEY, usePetStore } from '../../stores/pet';
 import { useSessionStore } from '../../stores/session';
 import type { ClientStaffUser, HandoffMode, SettingsBrand, SettingsTabId, SettingsTheme } from '../../types';
 import { formatNumber } from '../../utils/format';
@@ -1009,6 +1009,24 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
                 <span class="detector-toggle-knob" />
               </button>
             </div>
+
+            <div class="detector-card-head">
+              <span class="detector-card-title">Gerakan halus</span>
+              <button
+                type="button"
+                class="detector-toggle"
+                role="switch"
+                :aria-checked="pet.motionEnabled"
+                aria-label="Gerakan halus"
+                :data-storage-key="PET_MOTION_STORAGE_KEY"
+                @click="pet.setMotionEnabled(!pet.motionEnabled)"
+              >
+                <span class="detector-toggle-knob" />
+              </button>
+            </div>
+            <p class="tg-info-text">
+              Matikan untuk menghentikan luncuran antar jangkar dan gerakan mengikuti kursor; napas idle Fino tetap berjalan.
+            </p>
           </section>
         </div>
 

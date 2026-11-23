@@ -43,6 +43,7 @@ export interface PetPosition {
 
 export const PET_VISIBLE_STORAGE_KEY = 'aios.desk.pet.visible';
 export const PET_POSITION_STORAGE_KEY = 'aios.desk.pet.position';
+export const PET_MOTION_STORAGE_KEY = 'aios.desk.pet.motion';
 export const DONE_DURATION_MS = 1500;
 export const ERROR_TO_FALLEN_MS = 1200;
 export const POKE_DURATION_MS = 550;
@@ -76,6 +77,17 @@ function readVisible(): boolean {
     return true;
   } catch (err) {
     console.warn('[pet] Gagal membaca visibilitas dari localStorage', err);
+    return true;
+  }
+}
+
+function readMotionEnabled(): boolean {
+  try {
+    const raw = globalThis.localStorage?.getItem(PET_MOTION_STORAGE_KEY);
+    if (raw === '0' || raw === 'false') return false;
+    return true;
+  } catch (err) {
+    console.warn('[pet] Gagal membaca pengaturan gerakan dari localStorage', err);
     return true;
   }
 }
@@ -119,6 +131,7 @@ export const usePetStore = defineStore('pet', () => {
   const wm = useWindowManager();
 
   const visible = ref<boolean>(readVisible());
+  const motionEnabled = ref<boolean>(readMotionEnabled());
   const position = ref<PetPosition | null>(readPosition());
   const transient = ref<'done' | 'error' | 'fallen' | null>(null);
   const poking = ref<boolean>(false);
@@ -438,6 +451,14 @@ export const usePetStore = defineStore('pet', () => {
     writeStorage(PET_VISIBLE_STORAGE_KEY, next ? '1' : '0');
   }
 
+  function setMotionEnabled(next: boolean) {
+    motionEnabled.value = next;
+    writeStorage(PET_MOTION_STORAGE_KEY, next ? '1' : '0');
+    if (!next) {
+      stopGlide();
+    }
+  }
+
   function setPosition(pos: PetPosition | null) {
     position.value = pos ? { x: Math.round(pos.x), y: Math.round(pos.y) } : null;
     writeStorage(
@@ -454,6 +475,7 @@ export const usePetStore = defineStore('pet', () => {
 
   return {
     visible,
+    motionEnabled,
     position,
     poking,
     state,
@@ -467,6 +489,7 @@ export const usePetStore = defineStore('pet', () => {
     pokeMood,
     clearPokeEscalation,
     setVisible,
+    setMotionEnabled,
     setPosition,
     setDragPosition,
     startGlide,

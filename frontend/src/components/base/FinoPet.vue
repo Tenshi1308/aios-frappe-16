@@ -24,6 +24,7 @@ const renderedScale = ref(1);
 const hasInitializedLayout = ref(false);
 const lookOffset = ref<PetPosition>({ x: 0, y: 0 });
 const reducedMotion = ref(false);
+const allowMotion = computed(() => pet.motionEnabled && !reducedMotion.value);
 
 const DRAG_THRESHOLD = 5;
 
@@ -329,7 +330,7 @@ function syncAnchorLayout(opts: { animate: boolean }) {
   const shouldAnimate =
     opts.animate &&
     hasInitializedLayout.value &&
-    !reducedMotion.value &&
+    allowMotion.value &&
     !wm.interacting.value &&
     metrics.moveDurMs > 0 &&
     (Math.hypot(dx, dy) > 2 || ds > 0.01);
@@ -371,7 +372,7 @@ const bodyStyle = computed<CSSProperties>(() => {
 });
 
 const lookStyle = computed<CSSProperties>(() => {
-  if (reducedMotion.value || isDragging.value || pet.state === 'fallen' || pet.state === 'error') {
+  if (!allowMotion.value || isDragging.value || pet.state === 'fallen' || pet.state === 'error') {
     return {};
   }
   const { x, y } = lookOffset.value;
@@ -470,7 +471,7 @@ function onKeyPoke(event: KeyboardEvent) {
 }
 
 function scheduleLookUpdate(event: PointerEvent) {
-  if (reducedMotion.value || isDragging.value) return;
+  if (!allowMotion.value || isDragging.value) return;
   pendingPointer = { clientX: event.clientX, clientY: event.clientY };
   if (lookRaf !== null) return;
   lookRaf = window.requestAnimationFrame(() => {
@@ -491,6 +492,13 @@ function scheduleLookUpdate(event: PointerEvent) {
 function updateMotionPreference() {
   reducedMotion.value = !!motionQuery?.matches;
 }
+
+watch(allowMotion, (enabled) => {
+  if (!enabled) {
+    lookOffset.value = { x: 0, y: 0 };
+    endGlide();
+  }
+});
 
 watch(
   () => [pet.currentAnchor.kind, pet.currentAnchor.targetId, pet.currentAnchor.size, pet.manualOverride] as const,
@@ -623,6 +631,7 @@ onUnmounted(() => {
           'is-narrow': narrow,
           'is-dragging': isDragging,
           'is-gliding': isGliding,
+          'is-motion-off': !pet.motionEnabled,
           'is-walking': pet.pose === 'walk-left' || pet.pose === 'walk-right',
           'is-poking': pet.poking,
         },
@@ -696,6 +705,10 @@ onUnmounted(() => {
 
 .fino-pet-body.is-gliding {
   transition: transform var(--pet-move-dur) ease-in-out;
+}
+
+.fino-pet-body.is-motion-off {
+  transition: none;
 }
 
 .fino-pet-body.is-dragging {

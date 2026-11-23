@@ -178,3 +178,17 @@ class TestPetFinoV2(unittest.TestCase):
         self.assertLess(pose_block.index("pokeMood"), pose_block.index("glidingDirection"))
         self.assertIn("event.repeat", comp_src)
         self.assertIn("onKeyPoke", comp_src)
+
+    def test_pet_settings_has_motion_switch(self) -> None:
+        settings_src = SETTINGS_WINDOW.read_text(encoding="utf-8")
+        pet_src = PET_STORE.read_text(encoding="utf-8")
+        comp_src = FINO_PET.read_text(encoding="utf-8")
+        self.assertIn("aios.desk.pet.motion", pet_src)
+        self.assertIn("motionEnabled", pet_src)
+        self.assertIn("setMotionEnabled", pet_src)
+        self.assertIn("Gerakan halus", settings_src)
+        self.assertIn("PET_MOTION_STORAGE_KEY", settings_src)
+        self.assertIn("setMotionEnabled", settings_src)
+        self.assertIn("allowMotion", comp_src)
+        self.assertIn("is-motion-off", comp_src)
+        self.assertNotIn("is-motion-off .fino-pet-breath", comp_src)
