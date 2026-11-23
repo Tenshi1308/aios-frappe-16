@@ -107,3 +107,11 @@ class TestPetFino(unittest.TestCase):
         for token in ("pointerdown", "pointermove", "pointerup", "--pet-size", "--pet-size-narrow", "--pet-z", "--pet-idle-dur"):
             self.assertIn(token, src, f"Missing {token} in FinoPet.vue")
         self.assertTrue("ResizeObserver" in src or "resize" in src, "Missing resize clamping in FinoPet.vue")
+
+    def test_pet_mounted_in_desktop_view(self) -> None:
+        desk = (FRONTEND_SRC / "views" / "DesktopView.vue").read_text(encoding="utf-8")
+        self.assertIn("FinoPet", desk)
+        self.assertIn("isFintoBrand", desk)
+        self.assertIn("<FinoPet", desk)
+        self.assertGreater(desk.index("<FinoPet"), desk.index("<WindowHost"))
+        self.assertLess(desk.index("<FinoPet"), desk.index("<Taskbar"))

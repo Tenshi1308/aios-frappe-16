@@ -14,6 +14,7 @@ import AgentPanel from '../components/agent/AgentPanel.vue';
 import AgentAvatar from '../components/base/AgentAvatar.vue';
 import AppIcon from '../components/base/AppIcon.vue';
 import ErrorState from '../components/base/ErrorState.vue';
+import FinoPet from '../components/base/FinoPet.vue';
 import Toasts from '../components/base/Toasts.vue';
 import SearchFlyout from '../components/shell/SearchFlyout.vue';
 import StartMenu from '../components/shell/StartMenu.vue';
@@ -212,6 +213,8 @@ function onKey(e: KeyboardEvent) {
       />
 
       <WindowHost ref="windowHost" :narrow="narrow" />
+
+      <FinoPet v-if="isFintoBrand" :narrow="narrow" />
 
       <Transition name="t-flyout">
         <StartMenu v-if="ui.flyout === 'start'" />
