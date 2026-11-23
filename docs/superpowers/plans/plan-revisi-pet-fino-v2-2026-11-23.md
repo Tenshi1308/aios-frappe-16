@@ -129,16 +129,16 @@ Tidak ada satu pun langkah Fase 0 yang mengubah kode, aset, atau data. Setiap tu
 - Consumes: tidak ada (tugas pertama).
 - Produces: peta sumber konteks aktif (nama store/komponen dan lokasi persis tiap sinyal: jendela aktif, jendela terakhir dibuka/diklik, Start terbuka/tutup, pencarian dibuka, pengguna mengetik di pencarian); dipakai Task 1.1 dan Task 1.3.
 
-- [ ] **Step 1: Petakan jendela aktif dan urutan terakhir**
+- [x] **Step 1: Petakan jendela aktif dan urutan terakhir**
 
   Tulis di laporan: di mana daftar jendela dan jendela aktif disimpan (store/komponen, nama dan lokasi persis), bagaimana "terakhir dibuka" dan "terakhir diklik" dibedakan, dan apakah ada sinyal saat jendela diminimalkan atau ditutup. Jika tidak ada sinyal minimasi/tutup, tulis apa yang harus ditambah di Fase 1.
-- [ ] **Step 2: Petakan Start**
+- [x] **Step 2: Petakan Start**
 
   Tulis di laporan: komponen Start yang dipakai, nama dan lokasi persis status buka/tutupnya, dan posisi serta ukuran Start saat terbuka (untuk jangkar kanan atas). Pertanyaan 5 sudah dijawab: Start adalah menu Start (flyout) yang sudah ada; langkah ini memverifikasi jawaban itu dengan bukti kode.
-- [ ] **Step 3: Petakan pencarian**
+- [x] **Step 3: Petakan pencarian**
 
   Tulis di laporan: komponen pencarian yang dipakai, nama dan lokasi persis status dibuka dan status pengguna mengetik, serta posisi dan ukuran jendela pencarian saat terbuka (untuk jangkar pojok kiri atas).
-- [ ] **Step 4: Petakan titik pasang jangkar**
+- [x] **Step 4: Petakan titik pasang jangkar**
 
   Tulis di laporan: di mana posisi jangkar bisa dihitung (koordinat jendela, judul jendela, panel chat) dan apakah ada utilitas posisi jendela yang sudah ada, atau harus dihitung baru dari DOM.
 
@@ -153,13 +153,13 @@ Tidak ada satu pun langkah Fase 0 yang mengubah kode, aset, atau data. Setiap tu
 - Consumes: tidak ada.
 - Produces: peta struktur chat (lokasi bubble balasan agent, cara bubble aktif ditentukan, perilaku scroll, status fullscreen) + peta tepi panel chat (posisi tepi panel untuk jangkar yang dikunci), dipakai Task 1.4.
 
-- [ ] **Step 1: Petakan bubble balasan agent**
+- [x] **Step 1: Petakan bubble balasan agent**
 
   Tulis di laporan: komponen dan kelas bubble balasan agent, bagaimana bubble balasan terakhir/aktif ditentukan, dan apakah bubble punya identitas stabil (id atau kunci) yang bisa dipakai jangkar.
-- [ ] **Step 2: Petakan scroll dan fullscreen**
+- [x] **Step 2: Petakan scroll dan fullscreen**
 
   Tulis di laporan: siapa yang mengendalikan scroll di panel chat (elemen scroll, perilaku saat teks baru masuk), bagaimana mode fullscreen chat dideteksi, dan apa yang berubah pada posisi bubble saat fullscreen.
-- [ ] **Step 3: Petakan tepi panel chat (jangkar dikunci)**
+- [x] **Step 3: Petakan tepi panel chat (jangkar dikunci)**
 
   Tulis di laporan: posisi tepi panel chat dan cara menentukan bubble balasan agent yang sedang aktif (untuk kesejajaran Fino di tepi panel), serta perilaku scroll (Fino diam di tepi panel, tidak ikut scroll). Jangkar chat sudah DIKUNCI ke tepi panel, jadi langkah ini memetakan geometrinya, bukan memilih antara bubble dan tepi panel.
 
@@ -175,13 +175,13 @@ Tidak ada satu pun langkah Fase 0 yang mengubah kode, aset, atau data. Setiap tu
 - Consumes: tidak ada.
 - Produces: daftar color token tiap bidang + nilai kontras tiap warna di Mode Terang dan Mode Gelap di atas tile glass, dipakai Task 1.7.
 
-- [ ] **Step 1: Catat color token tiap bidang**
+- [x] **Step 1: Catat color token tiap bidang**
 
   Tulis di laporan: daftar bidang, `d.icon`, dan `d.colorToken` tiap bidang dari `modules.domains`, serta nilai token warnanya di `tokens.css` untuk Mode Terang dan Mode Gelap.
-- [ ] **Step 2: Nilai kontras glyph berwarna di atas glass**
+- [x] **Step 2: Nilai kontras glyph berwarna di atas glass**
 
   Tulis di laporan untuk tiap bidang: apakah glyph dengan warna bidang terbaca di atas tile glass di Mode Terang dan di Mode Gelap. Bila satu warna tidak terbaca, tulis warna pengganti yang diusulkan (token yang sudah ada, bukan warna baru yang dikarang) dan tandai sebagai bahan keputusan.
-- [ ] **Step 3: Catat aturan CSS yang berlaku untuk glyph ikon**
+- [x] **Step 3: Catat aturan CSS yang berlaku untuk glyph ikon**
 
   Tulis di laporan: aturan `color` dan `currentColor` yang dipakai `AppIcon` dan tile saat ini, supaya Task 1.7 tahu persis apa yang diubah.
 
@@ -197,13 +197,13 @@ Tidak ada satu pun langkah Fase 0 yang mengubah kode, aset, atau data. Setiap tu
 - Consumes: peta jangkar dari Task 0.1 dan Task 0.2.
 - Produces: daftar token baru yang dibutuhkan + pola transisi yang dipakai repo + cara `prefers-reduced-motion` dideteksi, dipakai Task 1.1 dan Task 1.2.
 
-- [ ] **Step 1: Catat cara posisi dan ukuran pet diatur sekarang**
+- [x] **Step 1: Catat cara posisi dan ukuran pet diatur sekarang**
 
   Tulis di laporan: bagaimana `FinoPet.vue` dan `pet.ts` mengatur posisi (localStorage, jepit viewport) dan ukuran (`--pet-size`, `--pet-size-narrow`) saat ini, dan apa yang harus berubah supaya posisi bisa berasal dari jangkar.
-- [ ] **Step 2: Catat pola transisi dan reduced motion yang dipakai repo**
+- [x] **Step 2: Catat pola transisi dan reduced motion yang dipakai repo**
 
   Tulis di laporan: token durasi/easing yang sudah ada di `tokens.css`, dan apakah repo sudah memakai `prefers-reduced-motion` di tempat lain (nama file dan lokasi).
-- [ ] **Step 3: Usulkan token baru**
+- [x] **Step 3: Usulkan token baru**
 
   Tulis di laporan: token yang diusulkan (`--pet-size-docked-title`, `--pet-size-docked-chat`, `--pet-move-dur`) dengan nilai yang DIKUNCI 19:19 (sekitar 64px, sekitar 84px; dicoba pakai angka itu dulu), serta durasi luncuran dari aturan yang dikunci (ease-in-out sekitar 400ms, memakai `--pet-move-dur` yang sama untuk gerakan dan skala).
 
@@ -219,13 +219,13 @@ Tidak ada satu pun langkah Fase 0 yang mengubah kode, aset, atau data. Setiap tu
 - Consumes: tidak ada.
 - Produces: peta perilaku poke saat ini + struktur tab Pet Fino untuk sakelar gerakan, dipakai Task 1.8 dan Task 1.9.
 
-- [ ] **Step 1: Petakan perilaku poke saat ini**
+- [x] **Step 1: Petakan perilaku poke saat ini**
 
   Tulis di laporan: bagaimana `poke()` bekerja sekarang (apa yang terjadi pada poke 1x), apakah ada hitungan klik berurutan, dan di mana reaksi poke diputuskan (store atau komponen).
-- [ ] **Step 2: Petakan tab Pet Fino untuk sakelar gerakan**
+- [x] **Step 2: Petakan tab Pet Fino untuk sakelar gerakan**
 
   Tulis di laporan: struktur tab Pet Fino di `SettingsWindow.vue` (sakelar yang sudah ada, pola penambahan sakelar baru) dan kunci localStorage yang dipakai tab itu, serta kunci yang diusulkan untuk pengaturan gerakan (misalnya 'aios.desk.pet.motion' — usulan, bukan keputusan).
-- [ ] **Step 3: Petakan reduced motion dan transisi yang dipakai pet**
+- [x] **Step 3: Petakan reduced motion dan transisi yang dipakai pet**
 
   Tulis di laporan: di mana transisi gerakan pet diatur (`FinoPet.vue`, token durasi) dan bagaimana `prefers-reduced-motion` dideteksi, supaya Task 1.9 tahu persis apa yang dimatikan sakelar gerakan.
 
@@ -249,7 +249,7 @@ Setiap tugas mengikuti TDD: tulis tes yang gagal dulu, jalankan dan pastikan gag
 - Consumes: peta sumber konteks aktif dari Task 0.1; aturan drag yang dikunci; jawaban pertanyaan 6 yang dikunci 19:19 (pindah ke konteks berikutnya).
 - Produces: `PetAnchor` (tipe jangkar + posisi + ukuran) dan `currentAnchor` dari `usePetStore()`, dipakai Task 1.2, 1.3, 1.4, 1.5, 1.6.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```python
 def test_pet_anchor_follows_active_window():
@@ -263,18 +263,18 @@ def test_pet_anchor_priority_state_beats_position():
     assert "'fallen'" in src
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
   Run: `bench run-tests` (app aios_v1, modul test_pet_fino_v2, invokasi persis dari Task 0.1 v1)
   Expected: FAIL — mesin jangkar belum ada.
-- [ ] **Step 3: Implement mesin jangkar di `frontend/src/stores/pet.ts`**
+- [x] **Step 3: Implement mesin jangkar di `frontend/src/stores/pet.ts`**
 
   Tambah tipe `PetAnchor` dengan jenis jangkar (`default`, `start`, `window`, `chat`, `search`) beserta posisi dan ukuran docked. Store menghitung jangkar dari konteks aktif (Task 0.1): jendela/module terakhir dibuka atau diklik dari sisi client; Start terbuka; chat agent aktif; pencarian dibuka. Urutan jangkar mengikuti tabel jangkar desain revisi. Bila tidak ada konteks aktif, jangkar adalah pojok kanan bawah (default, perilaku v1). Bila Start ditutup atau jendela aktif diminimalkan, jangkar pindah ke konteks berikutnya (jendela aktif lain, atau default) sesuai jawaban pertanyaan 6 yang dikunci 19:19. Aturan drag mengikuti aturan yang dikunci: sesudah pengguna menggeser Fino, Fino diam di tempat hasil geseran sampai ada pemicu konteks berikutnya, baru kembali ke jangkarnya. Selama meluncur antar jangkar, store memilih pose berjalan (berjalan-kiri atau berjalan-kanan) dari arah gerakan. Prioritas keadaan v1 tidak diubah: error dan fallen mengalahkan perpindahan jangkar; fallen diam sampai diklik dan tidak teleport. Tanpa nilai literal; ukuran docked memakai token dari Task 1.2.
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
   Run: `bench run-tests` (app aios_v1, modul test_pet_fino_v2)
   Expected: PASS.
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add aios_v1/tests/test_pet_fino_v2.py frontend/src/stores/pet.ts
@@ -292,7 +292,7 @@ git commit -m "feat(pet): add context anchor machine to pet store"
 - Consumes: token yang diusulkan Task 0.4; jawaban pertanyaan 1 yang dikunci 19:19 (sekitar 64px judul, sekitar 84px bubble).
 - Produces: `--pet-size-docked-title`, `--pet-size-docked-chat`, `--pet-move-dur`; dipakai Task 1.3, 1.4, 1.5, 1.6.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```python
 def test_pet_docked_tokens_exist():
@@ -307,18 +307,18 @@ def test_pet_glide_uses_walk_pose_and_smooth_scale():
     assert "scale(" in src, "size change must use transform scale"
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
   Run: `bench run-tests` (app aios_v1, modul test_pet_fino_v2)
   Expected: FAIL — token belum ada.
-- [ ] **Step 3: Tambah token dan transisi**
+- [x] **Step 3: Tambah token dan transisi**
 
   Tambah `--pet-size-docked-title`, `--pet-size-docked-chat`, dan `--pet-move-dur` di `tokens.css` dengan nilai dari jawaban pertanyaan 1 yang dikunci 19:19 (sekitar 64px, sekitar 84px; dicoba pakai angka itu dulu) dan durasi luncuran dari aturan yang dikunci (ease-in-out sekitar 400ms). Di `FinoPet.vue`, posisi dan ukuran pet berpindah dengan transisi memakai `--pet-move-dur`; ukuran hanya berubah selama meluncur, tidak pernah saat diam; skala seragam via transform scale (bukan width/height), sinkron dengan gerakan meluncur; selama meluncur dipakai pose berjalan (berjalan-kiri atau berjalan-kanan sesuai arah gerakan). Larangan: tanpa transisi, easing linear, skala saat diam. Salin dua aset berjalan buatan Reviewer (`fino-pet-walk-left.png`, `fino-pet-walk-right.png`) dan verifikasi seperti Task 1.1 v1 (1024x1024, RGBA, sudut alpha 0, cocok dengan master); bila satu aset belum ada atau tidak cocok, STOP dan laporkan, jangan buat gambar sendiri. Bila `prefers-reduced-motion` aktif, pindah langsung tanpa animasi (transisi dimatikan). Tanpa nilai literal di komponen.
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
   Run: `bench run-tests` (app aios_v1, modul test_pet_fino_v2)
   Expected: PASS.
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add aios_v1/tests/test_pet_fino_v2.py frontend/src/styles/tokens.css frontend/src/components/base/FinoPet.vue frontend/src/assets/branding/fino-pet-walk-*.png
@@ -336,7 +336,7 @@ git commit -m "feat(pet): add docked sizes and smooth anchor transitions"
 - Consumes: mesin jangkar dari Task 1.1; token docked dari Task 1.2.
 - Produces: Fino di samping judul jendela/module aktif; dipakai Task 1.10 untuk cek visual live.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```python
 def test_pet_docks_beside_active_window_title():
@@ -345,18 +345,18 @@ def test_pet_docks_beside_active_window_title():
     assert "var(--pet-size-docked-title)" in src
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
   Run: `bench run-tests` (app aios_v1, modul test_pet_fino_v2)
   Expected: FAIL — jangkar judul belum ada.
-- [ ] **Step 3: Implement jangkar judul jendela**
+- [x] **Step 3: Implement jangkar judul jendela**
 
   Saat satu jendela/module bidang aktif, Fino tampil di samping judul jendela/module itu dengan ukuran `var(--pet-size-docked-title)`, tidak menutupi teks judul atau tombol jendela. Saat beberapa jendela terbuka, Fino mengikuti jendela/module terakhir yang dibuka atau terakhir diklik pengguna dari sisi client; mengklik jendela lain memindahkan Fino dengan mulus ke jendela itu. Bila jendela aktif diminimalkan atau ditutup, Fino pindah ke konteks berikutnya sesuai jawaban pertanyaan 6 yang dikunci 19:19. Tanpa mengubah perilaku jendela; tanpa nilai literal.
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
   Run: `bench run-tests` (app aios_v1, modul test_pet_fino_v2)
   Expected: PASS.
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add aios_v1/tests/test_pet_fino_v2.py frontend/src/components/base/FinoPet.vue frontend/src/views/DesktopView.vue
@@ -374,7 +374,7 @@ git commit -m "feat(pet): dock Fino beside active window title"
 - Consumes: peta struktur chat dari Task 0.2; jangkar chat yang dikunci (tepi panel chat).
 - Produces: Fino di tepi panel chat sejajar bubble balasan agent; dipakai Task 1.10 untuk cek visual live.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```python
 def test_pet_docks_beside_agent_reply():
@@ -382,18 +382,18 @@ def test_pet_docks_beside_agent_reply():
     assert "var(--pet-size-docked-chat)" in src
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
   Run: `bench run-tests` (app aios_v1, modul test_pet_fino_v2)
   Expected: FAIL — jangkar chat belum ada.
-- [ ] **Step 3: Implement jangkar chat**
+- [x] **Step 3: Implement jangkar chat**
 
   Saat chat AI Agents dibuka, Fino tampil di tepi panel chat, sejajar bubble balasan agent yang sedang aktif, dengan ukuran `var(--pet-size-docked-chat)`, dan menetap di sana selama agent memberikan teks. Fino diam di tepi panel dan tidak ikut naik-turun saat chat di-scroll. Saat chat AI Agents mode fullscreen, Fino tetap di tepi panel chat sejajar bubble balasan agent. Fino tidak menutupi teks bubble atau kolom ketik. Tanpa nilai literal.
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
   Run: `bench run-tests` (app aios_v1, modul test_pet_fino_v2)
   Expected: PASS.
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add aios_v1/tests/test_pet_fino_v2.py frontend/src/components/base/FinoPet.vue frontend/src/components/agent/AgentPanel.vue
@@ -410,7 +410,7 @@ git commit -m "feat(pet): dock Fino at chat panel edge beside agent reply"
 - Consumes: peta Start dari Task 0.1 (Start = menu Start yang sudah ada, DIKUNCI 19:19); mesin jangkar dari Task 1.1.
 - Produces: Fino di kanan atas Start; dipakai Task 1.10 untuk cek visual live.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```python
 def test_pet_docks_at_start():
@@ -418,18 +418,18 @@ def test_pet_docks_at_start():
     assert "'start'" in src or '"start"' in src
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
   Run: `bench run-tests` (app aios_v1, modul test_pet_fino_v2)
   Expected: FAIL — jangkar Start belum ada.
-- [ ] **Step 3: Implement jangkar Start**
+- [x] **Step 3: Implement jangkar Start**
 
   Saat Start dibuka, Fino tampil di kanan atas Start. Saat Start ditutup, Fino pindah ke konteks berikutnya (jendela aktif lain, atau pojok default bila tidak ada). Tanpa mengubah perilaku Start; tanpa nilai literal.
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
   Run: `bench run-tests` (app aios_v1, modul test_pet_fino_v2)
   Expected: PASS.
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add aios_v1/tests/test_pet_fino_v2.py frontend/src/components/base/FinoPet.vue
@@ -447,7 +447,7 @@ git commit -m "feat(pet): dock Fino at Start"
 - Consumes: peta pencarian dari Task 0.1; jawaban pertanyaan 4 yang dikunci 19:19 (pakai ulang: siap = idle, sedang mencari = thinking; tidak ada aset baru).
 - Produces: Fino di pojok kiri atas jendela pencarian dengan pose siap/mencari; dipakai Task 1.10 untuk cek visual live.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```python
 def test_pet_docks_at_search_with_search_poses():
@@ -455,18 +455,18 @@ def test_pet_docks_at_search_with_search_poses():
     assert "'search'" in src or '"search"' in src
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
   Run: `bench run-tests` (app aios_v1, modul test_pet_fino_v2)
   Expected: FAIL — jangkar pencarian belum ada.
-- [ ] **Step 3: Implement jangkar pencarian**
+- [x] **Step 3: Implement jangkar pencarian**
 
   Saat pencarian dibuka, Fino tampil di pojok kiri atas jendela pencarian dengan pose siap mencari. Saat pengguna mengetik di pencarian, Fino berpose sedang mencarikan sesuatu. Diputuskan pakai ulang (DIKUNCI 19:19): pose siap memakai `PET_ASSETS['idle']` dan pose sedang mencari memakai `PET_ASSETS['thinking']`, tanpa aset baru.
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
   Run: `bench run-tests` (app aios_v1, modul test_pet_fino_v2)
   Expected: PASS.
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add aios_v1/tests/test_pet_fino_v2.py frontend/src/components/base/FinoPet.vue
@@ -484,7 +484,7 @@ git commit -m "feat(pet): dock Fino at search with search poses"
 - Consumes: daftar color token dan nilai kontras dari Task 0.3; jawaban pertanyaan 8 yang dikunci 19:19 (color token yang sudah ada, disamakan dengan ikon kecil di module/window).
 - Produces: glyph ikon bidang berwarna di atas tile glass Finto; dipakai Task 1.10 untuk cek visual live.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```python
 def test_desktop_icon_glyph_uses_domain_color():
@@ -499,18 +499,18 @@ def test_desktop_icon_colors_readable_both_themes():
     assert "[data-brand='finto']" in css, "domain color must be scoped to Finto brand"
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
   Run: `bench run-tests` (app aios_v1, modul test_pet_fino_v2)
   Expected: FAIL — glyph masih memakai warna tile, bukan warna bidang.
-- [ ] **Step 3: Terapkan warna bidang ke glyph**
+- [x] **Step 3: Terapkan warna bidang ke glyph**
 
   Terapkan warna bidang (`d.colorToken` yang sudah ada, disamakan dengan warna ikon kecil di dalam module/window tiap bidang) ke glyph `AppIcon` tiap ikon bidang di brand Finto; tile tetap glass (latar `var(--glass)`, blur `var(--glass-blur-sm)`, garis `var(--glass-line)`). Di brand Ekasa tidak ada perubahan (tile tetap solid seperti sekarang). Bila satu warna bidang tidak terbaca di satu tema menurut Task 0.3, pakai warna pengganti dari token yang sudah ada yang ditulis di laporan Task 0.3, dan tulis alasannya; jangan mengarang warna baru. Label, seleksi, dan klik ganda tidak berubah. Tanpa nilai literal.
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
   Run: `bench run-tests` (app aios_v1, modul test_pet_fino_v2)
   Expected: PASS.
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add aios_v1/tests/test_pet_fino_v2.py frontend/src/views/DesktopView.vue frontend/src/styles/base.css
@@ -529,7 +529,7 @@ git commit -m "feat(desk): color desktop icon glyphs by domain on glass tile"
 - Consumes: peta perilaku poke dari Task 0.5; eskalasi poke yang dikunci 19:19 (jendela waktu 3 detik, durasi marah sekitar 2 detik).
 - Produces: reaksi poke berjenjang (normal, bete, marah); dipakai Task 1.10 untuk cek visual live.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```python
 def test_pet_poke_escalates_then_recovers():
@@ -538,18 +538,18 @@ def test_pet_poke_escalates_then_recovers():
     assert "angry" in src
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
   Run: `bench run-tests` (app aios_v1, modul test_pet_fino_v2)
   Expected: FAIL — eskalasi poke belum ada.
-- [ ] **Step 3: Implement eskalasi poke**
+- [x] **Step 3: Implement eskalasi poke**
 
   Hitung poke berurutan dalam jendela waktu 3 detik tanpa poke (hitungan reset). Poke 1–3x reaksi normal seperti sekarang; poke 4–6x pose bete; poke 7x pose marah sebentar (sekitar 2 detik) lalu kembali idle. Salin dua aset buatan Reviewer (`fino-pet-annoyed.png`, `fino-pet-angry.png`) dan verifikasi seperti Task 1.1 v1; bila satu aset belum ada atau tidak cocok, STOP dan laporkan, jangan buat gambar sendiri. Tanpa nilai literal; angka jendela waktu (3 detik) dan durasi marah (sekitar 2 detik) sudah dikunci 19:19.
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
   Run: `bench run-tests` (app aios_v1, modul test_pet_fino_v2)
   Expected: PASS.
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add aios_v1/tests/test_pet_fino_v2.py frontend/src/stores/pet.ts frontend/src/components/base/FinoPet.vue frontend/src/assets/branding/fino-pet-annoyed.png frontend/src/assets/branding/fino-pet-angry.png
@@ -568,7 +568,7 @@ git commit -m "feat(pet): escalate poke reactions to annoyed then angry"
 - Consumes: peta tab Pet Fino dari Task 0.5; kebutuhan sakelar gerakan yang dikunci.
 - Produces: pengaturan gerakan yang tersimpan dan dihormati pet; dipakai Task 1.10 untuk cek visual live.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```python
 def test_pet_settings_has_motion_switch():
@@ -576,18 +576,18 @@ def test_pet_settings_has_motion_switch():
     assert "Gerakan halus" in src or "motion" in src.lower()
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
   Run: `bench run-tests` (app aios_v1, modul test_pet_fino_v2)
   Expected: FAIL — sakelar gerakan belum ada.
-- [ ] **Step 3: Implement sakelar gerakan**
+- [x] **Step 3: Implement sakelar gerakan**
 
   Tambah sakelar gerakan di tab Pet Fino (nama diusulkan "Gerakan halus"), mengikuti pola sakelar visibilitas yang sudah ada; pengaturan disimpan di localStorage. Saat gerakan dimatikan, Fino pindah langsung tanpa luncuran halus antar jangkar. Ruang lingkup DIKUNCI 19:20: sakelar mematikan SEMUA gerakan — luncuran antar jangkar DAN parallax kursor; saat dimatikan, Fino tidak lagi mengikuti kursor. Napas idle tetap jalan. Tanpa nilai literal.
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
   Run: `bench run-tests` (app aios_v1, modul test_pet_fino_v2)
   Expected: PASS.
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add aios_v1/tests/test_pet_fino_v2.py frontend/src/components/windows/SettingsWindow.vue frontend/src/stores/pet.ts frontend/src/components/base/FinoPet.vue
@@ -604,19 +604,19 @@ git commit -m "feat(pet): add motion switch to pet settings tab"
 - Consumes: seluruh deliverable Task 1.1–1.9.
 - Produces: kerja yang terverifikasi dan siap direview; tanpa push.
 
-- [ ] **Step 1: Jalankan suite penuh dan build frontend**
+- [x] **Step 1: Jalankan suite penuh dan build frontend**
 
   Run: `bench run-tests` (suite penuh)
   Expected: semua tes lolos, termasuk suite v1 (`test_pet_fino.py`) dan tes larangan hardcode yang sudah ada.
   Lalu jalankan build frontend (perintah build dari Task 0.1 v1).
   Expected: build lolos tanpa error.
-- [ ] **Step 2: Verifikasi visual live di Finto Desk**
+- [x] **Step 2: Verifikasi visual live di Finto Desk**
 
   Cek langsung di desktop yang berjalan, Mode Terang dan Mode Gelap: Fino di pojok kanan bawah saat tidak ada jendela; buka Start, Fino pindah halus ke kanan atas Start; tutup Start, Fino kembali ke konteks berikutnya; buka chat AI Agents, Fino di tepi panel chat sejajar bubble balasan agent selama agent memberikan teks, juga saat fullscreen; scroll chat dan pastikan Fino diam di tepi panel, tidak ikut naik-turun; buka jendela Finance lalu AI Agents lalu Tentang Finto OS, Fino mengikuti jendela terakhir yang dibuka, lalu klik jendela AI Agents dan Fino berpindah mulus ke sana dengan pose berjalan sesuai arah gerakan dan ukuran hanya berubah selama meluncur; buka pencarian, Fino di pojok kiri atas jendela pencarian dengan pose siap mencari, lalu ketik dan Fino berpose sedang mencari; geser Fino secara manual lalu buka jendela lain dan pastikan Fino kembali ke jangkarnya; matikan sakelar gerakan di tab Pet Fino lalu pindah jendela dan pastikan Fino pindah langsung tanpa luncuran, lalu nyalakan lagi; poke Fino 1–3x (reaksi normal), 4–6x (pose bete), 7x (pose marah sebentar lalu kembali idle); pet menampilkan Celebration 1,5 detik sesudah jalan berhasil lalu kembali diam; pet menampilkan pose error lalu fallen tengkurep sampai diklik dan tidak teleport; ikon desktop tiap bidang berwarna di atas tile glass dan terbaca di kedua mode warna; pet tetap tampil di mode narrow dengan ukuran lebih kecil dan tidak terpotong sesudah resize; tab Pet hanya muncul saat brand Finto.
-- [ ] **Step 3: Verifikasi brand Ekasa**
+- [x] **Step 3: Verifikasi brand Ekasa**
 
   Cek di brand Ekasa: pet tidak tampil, ikon desktop tetap seperti sekarang, dan tidak ada regresi pada panel agent.
-- [ ] **Step 4: Perbarui dokumen bila perlu dan commit**
+- [x] **Step 4: Perbarui dokumen bila perlu dan commit**
 
   Bila `docs/08-desain-ekasa-desk.md` masih memuat aturan ikon desktop Fino atau acuan desain Fino yang lama, perbarui bagian itu saja supaya sesuai dengan desain ini. Lalu commit lokal (tanpa push, hanya berkas yang diubah tugas ini):
 
@@ -645,3 +645,10 @@ Plan complete and saved to `design-revisi-pet-fino-v2-2026-11-23.md` (desain) da
 For this plan I recommend Subagent-driven, because the anchor state machine, the chat docking, and the domain color change touch three surfaces whose mistakes are visible on every desktop, and each task's interface feeds the next.
 
 Does the plan capture what you want, and which approach should we use?
+
+## Catatan pasca-verifikasi manual (23 November 2026)
+
+- Seluruh langkah Fase 0 (Task 0.1-0.5) dan Fase 1 (Task 1.1-1.10) selesai dan terverifikasi; seluruh checkbox dicentang 23 November 2026.
+- Verifikasi manual menemukan 1 kekurangan: saat tidak ada jendela terbuka lalu jendela pertama dibuka, Fino langsung berada di lokasi tanpa luncuran halus. Akar penyebab: watcher geometri jendela aktif (FinoPet.vue) menjepret posisi dengan animate false sebelum giliran luncuran watcher jangkar tiba; cacat yang sama juga kena pindah antar jendela dan minimize ke jendela lain.
+- Perbaikan: commit 2d0a4ec (fix(pet): glide smoothly when window anchor target changes) — watcher geometri kini memantau id jendela dan melewatkan sinkronisasi bila target jangkar berubah, sehingga perpindahan jangkar ditangani watcher jangkar dengan luncuran 400ms dan pose berjalan; jendela aktif yang digeser tetap diikuti instan, maximize tetap meluncur.
+- Verifikasi perbaikan: tes 15/15 + 11/11 + 25/25, build frontend hijau, full suite 791 + 242 OK, verifikasi visual live lulus, dan verifikasi manual Pengambil Keputusan lolos 23 November 2026.
