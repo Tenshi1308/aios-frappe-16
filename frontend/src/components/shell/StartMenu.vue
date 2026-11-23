@@ -44,7 +44,7 @@ function openSettings() {
 </script>
 
 <template>
-  <div class="flyout" role="dialog" aria-label="Menu mulai">
+  <div class="flyout" data-flyout="start" role="dialog" aria-label="Menu mulai">
     <div class="fl-scroll">
       <button class="fl-search" @click="ui.openSearch()">
         <AppIcon name="search" :size="17" />

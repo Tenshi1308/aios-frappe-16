@@ -119,3 +119,11 @@ class TestPetFinoV2(unittest.TestCase):
         self.assertNotIn("addEventListener('scroll'", src)
         self.assertNotIn('addEventListener("scroll"', src)
         self.assertIn("ui.focusAgent()", ap_src)
+
+    def test_pet_docks_at_start(self) -> None:
+        src = FINO_PET.read_text(encoding="utf-8")
+        start_src = START_MENU.read_text(encoding="utf-8")
+        self.assertIn("'start'", src)
+        self.assertIn("resolveStartAnchor", src)
+        self.assertIn('data-flyout="start"', start_src)
+        self.assertIn('data-flyout="start"', src)

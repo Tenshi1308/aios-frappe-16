@@ -61,6 +61,7 @@ interface PetMetrics {
 
 let dragSession: DragSession | null = null;
 let resizeObserver: ResizeObserver | null = null;
+let flyoutObserver: ResizeObserver | null = null;
 let motionQuery: MediaQueryList | null = null;
 let lookRaf: number | null = null;
 let glideEndTimer: ReturnType<typeof setTimeout> | null = null;
@@ -220,6 +221,29 @@ function resolveChatAnchor(scale: number, metrics: PetMetrics): PetPosition | nu
   };
 }
 
+function resolveStartAnchor(scale: number, metrics: PetMetrics): PetPosition | null {
+  const layer = layerEl.value;
+  const desk = layer?.parentElement;
+  if (!layer || !desk) return null;
+  const startEl = desk.querySelector<HTMLElement>('.flyout[data-flyout="start"]');
+  if (!startEl) return null;
+
+  const { w: effW, h: effH } = effectiveSize(scale, metrics);
+  const flRight = startEl.offsetLeft + startEl.offsetWidth / 2;
+  const flTop = startEl.offsetTop;
+
+  if (flRight + metrics.gap + effW <= layer.clientWidth) {
+    return {
+      x: flRight + metrics.gap,
+      y: flTop,
+    };
+  }
+  return {
+    x: flRight - effW - metrics.gap,
+    y: Math.max(0, flTop - effH + metrics.gap),
+  };
+}
+
 function computeAnchorTarget(anchor: PetAnchor): { pos: PetPosition; scale: number } {
   const metrics = readMetrics();
   const scale = scaleForAnchor(anchor, metrics);
@@ -228,6 +252,8 @@ function computeAnchorTarget(anchor: PetAnchor): { pos: PetPosition; scale: numb
     pos = resolveWindowAnchor(anchor.targetId, scale, metrics);
   } else if (anchor.kind === 'chat') {
     pos = resolveChatAnchor(scale, metrics);
+  } else if (anchor.kind === 'start') {
+    pos = resolveStartAnchor(scale, metrics);
   }
   if (!pos) {
     pos = defaultCornerPosition(scale, metrics);
@@ -490,6 +516,29 @@ watch(
   },
 );
 
+function observeActiveFlyout() {
+  flyoutObserver?.disconnect();
+  flyoutObserver = null;
+  const desk = layerEl.value?.parentElement;
+  if (!desk || typeof ResizeObserver === 'undefined' || !ui.flyout) return;
+  const selector = ui.flyout === 'start' ? '.flyout[data-flyout="start"]' : '.flyout[data-flyout="search"]';
+  const flyoutEl = desk.querySelector<HTMLElement>(selector);
+  if (!flyoutEl) return;
+  flyoutObserver = new ResizeObserver(() => {
+    if (pet.currentAnchor.kind === 'start' || pet.currentAnchor.kind === 'search') {
+      syncAnchorLayout({ animate: false });
+    }
+  });
+  flyoutObserver.observe(flyoutEl);
+}
+
+watch(
+  () => ui.flyout,
+  () => {
+    void nextTick(() => observeActiveFlyout());
+  },
+);
+
 watch(
   () => props.narrow,
   () => {
@@ -523,6 +572,8 @@ onUnmounted(() => {
   }
   resizeObserver?.disconnect();
   resizeObserver = null;
+  flyoutObserver?.disconnect();
+  flyoutObserver = null;
 });
 </script>
 
