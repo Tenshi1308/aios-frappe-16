@@ -2751,7 +2751,7 @@ textarea {
 }
 .domain-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   gap: var(--space-12);
   align-items: stretch;
 }
@@ -2846,18 +2846,18 @@ textarea {
 }
 .domain-card-breakdown {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-6);
+  gap: var(--space-3) var(--space-8);
   padding-top: var(--space-6);
   border-top: 1px solid var(--line);
   font-size: var(--fs-10-5);
+  line-height: 1.35;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+.domain-card-breakdown > span {
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .domain-card-breakdown b {
   color: var(--fg);

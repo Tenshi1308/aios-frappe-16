@@ -456,6 +456,7 @@ onMounted(() => {
   border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: middle;
+  white-space: nowrap;
 }
 .pd-table th {
   position: sticky;
