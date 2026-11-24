@@ -14,11 +14,14 @@ COMMAND_CENTER_CACHE_TTL_SECONDS = 180
 DAILY_RULE_KEYS = frozenset({"quotation_followup", "so_fulfillment", "delivered_unbilled"})
 
 _MONTH_ABBR = ("", "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
-_REF_DOCTYPE_TO_MODULE = {
+_TRANSACTION_DOCTYPE_TO_MODULE = {
     "Quotation": "quotation",
     "Sales Order": "sales_order",
-    "Delivery Note": "delivery_note",
     "Sales Invoice": "sales_invoice",
+}
+_REF_DOCTYPE_TO_MODULE = {
+    **_TRANSACTION_DOCTYPE_TO_MODULE,
+    "Delivery Note": "delivery_note",
     "Customer": "customer",
 }
 
@@ -242,8 +245,8 @@ def compute_quotation_conversion(company_id: str, today: date | None = None) -> 
     }
 
 
-def _command_center_cache_key(company_id: str) -> str:
-    return f"aios:sales_command_center:{company_id}"
+def _command_center_cache_key(company_id: str, currency: str) -> str:
+    return f"aios:sales_command_center:{company_id}:{currency.strip().upper()}"
 
 
 def _finding_amount(finding: dict) -> float:
@@ -316,14 +319,20 @@ def _resolve_action_target(finding: dict) -> dict:
     ref_name = str(finding.get("reference_name") or finding.get("name") or "").strip()
 
     if "::" in ref_name:
-        customer, _item = ref_name.split("::", 1)
-        customer = customer.strip()
-        if not customer:
+        left, _right = ref_name.split("::", 1)
+        left = left.strip()
+        if not left:
             raise ValueError(f"Composite reference_name tidak valid: {ref_name!r}")
+        if rule_key == "pricing_discount_anomaly" and ref_doctype in _TRANSACTION_DOCTYPE_TO_MODULE:
+            return {
+                "kind": "document",
+                "module": _TRANSACTION_DOCTYPE_TO_MODULE[ref_doctype],
+                "name": left,
+            }
         return {
             "kind": "module_filter",
-            "module": "sales_invoice" if rule_key == "pricing_discount_anomaly" else "customer",
-            "filters": {"party": customer},
+            "module": "sales_invoice",
+            "filters": {"party": left},
         }
 
     module_key = _REF_DOCTYPE_TO_MODULE.get(ref_doctype)
@@ -519,10 +528,12 @@ def get_sales_command_center_payload(
 
     from aios_v1.lib import sales_proactive
 
-    cache_key = _command_center_cache_key(company_id)
-    if not force_refresh:
+    currency_norm = currency.strip().upper()
+    use_cache = today is None
+    cache_key = _command_center_cache_key(company_id, currency_norm)
+    if use_cache and not force_refresh:
         cached = frappe.cache.get_value(cache_key)
-        if isinstance(cached, dict):
+        if isinstance(cached, dict) and cached.get("company", {}).get("currency") == currency_norm:
             result = copy.deepcopy(cached)
             result["cached"] = True
             if company_name:
@@ -533,7 +544,7 @@ def get_sales_command_center_payload(
     monthly_sales = build_monthly_sales_series(company_id, months=12, today=ref_today)
     findings = sales_proactive.scan_all_sales_detectors(company=company_id, today=ref_today)
     actions = _build_action_items(findings)
-    briefing = _build_deterministic_briefing(findings, monthly_sales, currency=currency)
+    briefing = _build_deterministic_briefing(findings, monthly_sales, currency=currency_norm)
     resolved_name = (
         company_name
         or frappe.db.get_value("Company", company_id, "company_name")
@@ -541,7 +552,7 @@ def get_sales_command_center_payload(
     )
 
     payload = {
-        "company": {"id": company_id, "name": resolved_name, "currency": currency},
+        "company": {"id": company_id, "name": resolved_name, "currency": currency_norm},
         "generated_at": now_datetime().isoformat(),
         "cached": False,
         "last_proactive_scan_at": _latest_proactive_scan_at(),
@@ -549,9 +560,10 @@ def get_sales_command_center_payload(
         "briefing": briefing,
         "actions": actions,
     }
-    frappe.cache.set_value(
-        cache_key,
-        copy.deepcopy(payload),
-        expires_in_sec=COMMAND_CENTER_CACHE_TTL_SECONDS,
-    )
+    if use_cache:
+        frappe.cache.set_value(
+            cache_key,
+            copy.deepcopy(payload),
+            expires_in_sec=COMMAND_CENTER_CACHE_TTL_SECONDS,
+        )
     return payload

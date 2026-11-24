@@ -98,12 +98,13 @@ class _SalesCommandCenterTestBase(IntegrationTestCase):
             "Warehouse", {"company": self.company, "is_group": 0, "disabled": 0}, "name"
         )
 
-        frappe.cache.delete_value(self._command_center_cache_key())
+        frappe.cache.delete_keys(f"aios:sales_command_center:{self.company}*")
         frappe.set_user(self.user.name)
         frappe.local.session_obj = object()
 
-    def _command_center_cache_key(self) -> str:
-        return f"aios:sales_command_center:{self.company}"
+    def _command_center_cache_key(self, currency: str | None = None) -> str:
+        curr = (currency or self.currency).strip().upper()
+        return f"aios:sales_command_center:{self.company}:{curr}"
 
     def _set_active_branches(self, keys: set[str]):
         from aios_v1.lib import branch_activation
@@ -126,7 +127,7 @@ class _SalesCommandCenterTestBase(IntegrationTestCase):
         if hasattr(self, "_orig_aios_company"):
             frappe.db.set_single_value("AIOS Setting", "default_company", self._orig_aios_company)
         if hasattr(self, "company"):
-            frappe.cache.delete_value(self._command_center_cache_key())
+            frappe.cache.delete_keys(f"aios:sales_command_center:{self.company}*")
         frappe.db.commit = self._orig_commit
         frappe.db.rollback()
         frappe.db.value_cache.clear()
@@ -609,6 +610,9 @@ class TestSalesCommandCenterPayload(_SalesCommandCenterTestBase):
 
     def test_briefing_and_actions_are_read_only_zero_llm_and_map_composite_keys(self):
         import aios_v1.api.desktop as desktop_api
+        from aios_v1.lib.sales_command_center import _resolve_action_target
+
+        si_real = self._make_sales_invoice(getdate(nowdate()), qty=1, rate=150_000.0)
 
         insight_before = frappe.db.count("AIOS Proactive Insight Log")
         conv_before = frappe.db.count("AIOS Conversation")
@@ -618,36 +622,49 @@ class TestSalesCommandCenterPayload(_SalesCommandCenterTestBase):
         mock_findings = [
             {
                 "rule_key": "pricing_discount_anomaly",
-                "reference_doctype": "Sales Invoice",
-                "name": "CUST-001::ITEM-001",
+                "reference_doctype": "Quotation",
+                "name": "SAL-QTN-001::ITEM-001",
+                "parent": "SAL-QTN-001",
                 "customer_name": "PT Diskon Besar",
                 "deviation_percent": -35.0,
                 "base_grand_total": 2_000_000.0,
                 "severity": "discount",
                 "is_demo": True,
-                "summary": "[DEMO] Anomali Harga CUST-001::ITEM-001",
+                "summary": "[DEMO] Anomali Harga SAL-QTN-001::ITEM-001",
+            },
+            {
+                "rule_key": "pricing_discount_anomaly",
+                "reference_doctype": "Sales Invoice",
+                "name": f"{si_real.name}::ITEM-001",
+                "parent": si_real.name,
+                "customer_name": self.CUSTOMER,
+                "deviation_percent": 40.0,
+                "base_grand_total": 2_500_000.0,
+                "severity": "overprice",
+                "is_demo": False,
+                "summary": f"Anomali Harga {si_real.name}::ITEM-001",
             },
             {
                 "rule_key": "purchase_pattern_reorder",
                 "reference_doctype": "Customer",
-                "name": "CUST-002::ITEM-002",
-                "customer_name": "PT Pola Beli",
+                "name": f"{self.CUSTOMER}::ITEM-002",
+                "customer_name": self.CUSTOMER,
                 "median_interval_days": 14,
                 "base_grand_total": 3_000_000.0,
                 "severity": "reorder_due",
                 "is_demo": False,
-                "summary": "Pola Pembelian PT Pola Beli",
+                "summary": f"Pola Pembelian {self.CUSTOMER}",
             },
             {
                 "rule_key": "quotation_followup",
                 "reference_doctype": "Quotation",
-                "name": "SAL-QTN-001",
+                "name": "SAL-QTN-002",
                 "customer_name": "PT Penawaran Aktif",
                 "days_delta": 2,
                 "base_grand_total": 1_500_000.0,
                 "severity": "expiring_soon",
                 "is_demo": False,
-                "summary": "Follow-up Penawaran SAL-QTN-001",
+                "summary": "Follow-up Penawaran SAL-QTN-002",
             },
         ]
 
@@ -681,32 +698,67 @@ class TestSalesCommandCenterPayload(_SalesCommandCenterTestBase):
         self.assertIn("draf", briefing["note"].lower())
         self.assertIn("otomatis", briefing["note"].lower())
         counts_by_rule = {c["rule_key"]: c for c in briefing["detector_counts"]}
-        self.assertEqual(counts_by_rule["pricing_discount_anomaly"]["count"], 1)
-        self.assertEqual(counts_by_rule["pricing_discount_anomaly"]["total_value"], 2_000_000.0)
+        self.assertEqual(counts_by_rule["pricing_discount_anomaly"]["count"], 2)
+        self.assertEqual(counts_by_rule["pricing_discount_anomaly"]["total_value"], 4_500_000.0)
 
         actions = payload["actions"]
-        self.assertEqual(len(actions), 3)
+        self.assertEqual(len(actions), 4)
         # Daily group first, then analytic sorted descending by amount
         self.assertEqual(
             [a["rule_key"] for a in actions],
-            ["quotation_followup", "purchase_pattern_reorder", "pricing_discount_anomaly"],
+            [
+                "quotation_followup",
+                "purchase_pattern_reorder",
+                "pricing_discount_anomaly",
+                "pricing_discount_anomaly",
+            ],
         )
         self.assertEqual(actions[0]["priority_group"], "daily")
         self.assertEqual(
             actions[0]["target"],
-            {"kind": "document", "module": "quotation", "name": "SAL-QTN-001"},
+            {"kind": "document", "module": "quotation", "name": "SAL-QTN-002"},
         )
         self.assertEqual(actions[1]["priority_group"], "analytic")
         self.assertEqual(
             actions[1]["target"],
-            {"kind": "module_filter", "module": "customer", "filters": {"party": "CUST-002"}},
+            {
+                "kind": "module_filter",
+                "module": "sales_invoice",
+                "filters": {"party": self.CUSTOMER},
+            },
         )
         self.assertEqual(actions[2]["priority_group"], "analytic")
         self.assertEqual(
             actions[2]["target"],
+            {"kind": "document", "module": "sales_invoice", "name": si_real.name},
+        )
+        self.assertEqual(actions[3]["priority_group"], "analytic")
+        self.assertEqual(
+            actions[3]["target"],
+            {"kind": "document", "module": "quotation", "name": "SAL-QTN-001"},
+        )
+        self.assertTrue(actions[3]["is_demo"])
+
+        # Fallback composite key with non-transaction doctype maps to sales_invoice party filter
+        self.assertEqual(
+            _resolve_action_target(
+                {
+                    "rule_key": "pricing_discount_anomaly",
+                    "reference_doctype": "Customer",
+                    "name": "CUST-001::ITEM-001",
+                }
+            ),
             {"kind": "module_filter", "module": "sales_invoice", "filters": {"party": "CUST-001"}},
         )
-        self.assertTrue(actions[2]["is_demo"])
+
+        # Actually invoke desktop.module with the emitted module_filter target to verify no ValidationError
+        reorder_target = actions[1]["target"]
+        mod_res = frappe.call(
+            desktop_api.module,
+            module=reorder_target["module"],
+            filters=reorder_target["filters"],
+        )
+        self.assertIn(si_real.name, [row["name"] for row in mod_res["rows"]])
 
     def test_branch_gate_blocks_before_reading_warm_redis_cache(self):
         import aios_v1.api.desktop as desktop_api
@@ -733,7 +785,7 @@ class TestSalesCommandCenterPayload(_SalesCommandCenterTestBase):
                 frappe.call(desktop_api.sales_command_center)
 
         self.assertIn("tidak aktif", str(raised.exception).lower())
-        self.assertNotIn(self._command_center_cache_key(), checked_keys)
+        self.assertFalse(any(str(k).startswith("aios:sales_command_center:") for k in checked_keys))
 
     def test_force_refresh_bypasses_cache(self):
         import aios_v1.api.desktop as desktop_api
@@ -747,3 +799,28 @@ class TestSalesCommandCenterPayload(_SalesCommandCenterTestBase):
         self.assertTrue(second["cached"])
         self.assertFalse(third["cached"])
         self.assertEqual(scan_mock.call_count, 2)
+
+    def test_currency_change_and_custom_today_bypass_stale_cache(self):
+        from aios_v1.lib.sales_command_center import get_sales_command_center_payload
+
+        with patch("aios_v1.lib.sales_proactive.scan_all_sales_detectors", return_value=[]) as scan_mock:
+            first_base = get_sales_command_center_payload(self.company, self.currency)
+            hit_base = get_sales_command_center_payload(self.company, self.currency)
+            other_curr = get_sales_command_center_payload(self.company, "USD")
+            custom_today = get_sales_command_center_payload(
+                self.company,
+                self.currency,
+                today=date(2025, 6, 15),
+            )
+            after_custom = get_sales_command_center_payload(self.company, self.currency)
+
+        self.assertFalse(first_base["cached"])
+        self.assertEqual(first_base["company"]["currency"], self.currency)
+        self.assertTrue(hit_base["cached"])
+        self.assertFalse(other_curr["cached"])
+        self.assertEqual(other_curr["company"]["currency"], "USD")
+        self.assertFalse(custom_today["cached"])
+        self.assertEqual(custom_today["monthly_sales"][-1]["month"], "2025-06")
+        self.assertTrue(after_custom["cached"])
+        self.assertEqual(after_custom["monthly_sales"][-1]["month"], getdate(nowdate()).strftime("%Y-%m"))
+        self.assertEqual(scan_mock.call_count, 3)
