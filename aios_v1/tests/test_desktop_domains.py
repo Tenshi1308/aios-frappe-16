@@ -192,6 +192,13 @@ class TestDesktopDomains(IntegrationTestCase):
             and (domain["key"] not in DOMAIN_BRANCH_MAP or DOMAIN_BRANCH_MAP[domain["key"]] in active)
         ]
         self.assertEqual([item["key"] for item in catalog], expected)
+        for item in catalog:
+            self.assertEqual(
+                set(item.keys()),
+                {"key", "label", "icon", "color_token", "module_count"},
+            )
+            self.assertTrue(item["color_token"].startswith("domain-"))
+            self.assertNotIn("#", item["color_token"])
 
     def test_domain_disappears_when_its_branch_is_disabled(self):
         """D8: domain ikut cabangnya — Sales mati berarti domain sales hilang."""
@@ -206,24 +213,6 @@ class TestDesktopDomains(IntegrationTestCase):
         self.assertNotIn("sales", [d["key"] for d in get_domain_catalog()])
         self.assertIn("finance", get_domain_keys())
         self.assertTrue(DOMAIN_BRANCH_MAP)
-
-    def _set_active_branches(self, keys: set):
-        from aios_v1.lib import branch_activation
-
-        doc = frappe.get_single(branch_activation.DOCTYPE)
-        doc.set("branches", [])
-        for key in sorted(keys):
-            doc.append("branches", {"branch_key": key, "enabled": 1})
-        doc.seeded = 1
-        doc.save(ignore_permissions=True)
-        branch_activation.clear_cache()
-        for item in catalog:
-            self.assertEqual(
-                set(item.keys()),
-                {"key", "label", "icon", "color_token", "module_count"},
-            )
-            self.assertTrue(item["color_token"].startswith("domain-"))
-            self.assertNotIn("#", item["color_token"])
 
     def test_catalog_modules_and_card_doctypes_match_allowlists(self):
         known_modules = set(get_module_keys())
@@ -271,6 +260,52 @@ class TestDesktopDomains(IntegrationTestCase):
                     },
                 )
             )
+        for bad_card in (
+            {
+                "key": "c_fmt",
+                "label": "Bad Format",
+                "aggregate": "count",
+                "doctype": "Sales Invoice",
+                "field": "name",
+                "format": "ratio",
+                "filters": {},
+            },
+            {
+                "key": "c_df",
+                "label": "Empty Date Field",
+                "aggregate": "sum",
+                "doctype": "Sales Invoice",
+                "field": "base_grand_total",
+                "format": "currency",
+                "filters": {},
+                "date_field": "",
+            },
+            {
+                "key": "c_per",
+                "label": "Bad Period",
+                "aggregate": "sum",
+                "doctype": "Sales Invoice",
+                "field": "base_grand_total",
+                "format": "currency",
+                "filters": {},
+                "date_field": "posting_date",
+                "period": "yearly",
+            },
+        ):
+            with self.assertRaises(RuntimeError):
+                _validate_domain_catalog(
+                    (
+                        {
+                            "key": "bad_card",
+                            "label": "Bad",
+                            "icon": "tag",
+                            "color_token": "domain-bad-card",
+                            "status": "active",
+                            "modules": (),
+                            "cards": (bad_card,),
+                        },
+                    )
+                )
 
     def test_domain_module_branch_mapping_is_consistent(self):
         """Batch B: peta modul->cabang wajib konsisten dengan domain->cabang (D8)."""
@@ -342,7 +377,7 @@ class TestDesktopDomains(IntegrationTestCase):
     def test_domain_sales_and_finance_shape_kpi_and_no_mutation(self):
         before = self._snapshot_counts()
 
-        for domain_key, expected_cards in (("sales", 4), ("finance", 4), ("accounting", 4), ("purchasing", 6)):
+        for domain_key, expected_cards in (("sales", 6), ("finance", 4), ("accounting", 4), ("purchasing", 6)):
             with self.subTest(domain=domain_key):
                 definition = get_domain_definition(domain_key)
                 result = frappe.call(desktop_api.domain, domain=domain_key)
@@ -360,26 +395,46 @@ class TestDesktopDomains(IntegrationTestCase):
                 self.assertEqual(result["company"]["currency"], self.currency)
                 self.assertEqual(len(result["cards"]), expected_cards)
 
+                from aios_v1.lib.sales_command_center import (
+                    compute_quotation_conversion,
+                    resolve_period_bounds,
+                )
+
                 for card_def, card_out in zip(definition["cards"], result["cards"], strict=True):
-                    expected_filters = dict(card_def["filters"])
-                    if frappe.get_meta(card_def["doctype"]).has_field("company"):
-                        expected_filters["company"] = self.company
-                    agg = card_def["aggregate"].upper()
-                    rows = frappe.get_list(
-                        card_def["doctype"],
-                        fields=[{agg: card_def["field"], "as": "value"}],
-                        filters=expected_filters,
-                        limit_page_length=1,
-                    )
-                    expected_val = (rows[0].get("value") if rows else 0) or 0
                     self.assertEqual(card_out["key"], card_def["key"])
                     self.assertEqual(card_out["label"], card_def["label"])
                     self.assertEqual(card_out["format"], card_def["format"])
-                    self.assertEqual(card_out["value"], expected_val)
+                    if card_def.get("calculator") == "quotation_conversion_90d":
+                        conv = compute_quotation_conversion(self.company)
+                        self.assertEqual(card_out["value"], conv["value"])
+                        self.assertEqual(card_out["previous_value"], conv["previous_value"])
+                        self.assertEqual(card_out["delta_percent"], conv["delta_percent"])
+                        self.assertEqual(card_out["breakdown"], conv["breakdown"])
+                    else:
+                        expected_filters = dict(card_def["filters"])
+                        if frappe.get_meta(card_def["doctype"]).has_field("company"):
+                            expected_filters["company"] = self.company
+                        if card_def.get("period") and card_def.get("date_field"):
+                            start_dt, end_dt = resolve_period_bounds(card_def["period"])
+                            expected_filters[card_def["date_field"]] = [
+                                "between",
+                                [str(start_dt), str(end_dt)],
+                            ]
+                        agg = card_def["aggregate"].upper()
+                        rows = frappe.get_list(
+                            card_def["doctype"],
+                            fields=[{agg: card_def["field"], "as": "value"}],
+                            filters=expected_filters,
+                            limit_page_length=1,
+                        )
+                        expected_val = (rows[0].get("value") if rows else 0) or 0
+                        self.assertEqual(card_out["value"], expected_val)
                     if card_def["format"] == "currency":
                         self.assertEqual(card_out["currency"], self.currency)
                     else:
                         self.assertNotIn("currency", card_out)
+                    if card_def.get("action"):
+                        self.assertEqual(card_out.get("action"), card_def["action"])
 
                 self.assertEqual(
                     [m["key"] for m in result["modules"]],
@@ -530,8 +585,7 @@ class TestDesktopDomains(IntegrationTestCase):
 
     def test_open_domain_rejects_domain_whose_branch_is_disabled(self):
         """D9: enum tetap, tetapi eksekusi menolak domain yang cabangnya mati."""
-        from aios_v1.lib import ai_manager_tools
-        from aios_v1.lib import branch_activation
+        from aios_v1.lib import ai_manager_tools, branch_activation
 
         original = set(branch_activation.get_active_branches())
         self.addCleanup(self._set_active_branches, original)

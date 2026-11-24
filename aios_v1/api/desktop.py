@@ -23,6 +23,11 @@ from aios_v1.lib.desktop_modules import (
     get_module_definition,
 )
 from aios_v1.lib.error_utils import log_exception, sanitize_text
+from aios_v1.lib.sales_command_center import (
+    compute_delta_percent,
+    compute_quotation_conversion,
+    resolve_period_bounds,
+)
 from aios_v1.lib.tool_registry import _resolve_allowed_company
 from aios_v1.permissions import ERP_CLIENT_DOCTYPES
 from aios_v1.plugin_manager.registry import get_public_branches
@@ -361,6 +366,8 @@ def _domain_definition(domain_key: str) -> dict:
         meta = frappe.get_meta(doctype)
         allowed_fields = set(meta.get_valid_columns())
         card_fields = {card["field"], *card["filters"]}
+        if card.get("date_field"):
+            card_fields.add(card["date_field"])
         if not card_fields.issubset(allowed_fields):
             log_exception(
                 "AIOS Desktop Catalog",
@@ -370,33 +377,73 @@ def _domain_definition(domain_key: str) -> dict:
     return definition
 
 
-def _domain_card_value(card: dict, company_id: str, currency: str) -> dict:
-    doctype = card["doctype"]
-    filters = dict(card["filters"])
-    meta = frappe.get_meta(doctype)
-    if meta.has_field("company"):
-        filters["company"] = company_id
-    elif doctype not in {"Customer", "Supplier", "Item"}:
-        log_exception("AIOS Desktop Company", context=f"DocType {doctype} tanpa field company.")
-        frappe.throw("Cakupan company tidak dapat dipastikan.", frappe.ValidationError)
-
-    aggregate = card["aggregate"].upper()
-    field = card["field"]
+def _query_domain_card_aggregate(doctype: str, aggregate: str, field: str, filters: dict):
     rows = frappe.get_list(
         doctype,
         fields=[{aggregate: field, "as": "value"}],
         filters=filters,
-        limit_page_length=1,
+        limit=1,
     )
-    value = (rows[0].get("value") if rows else 0) or 0
+    return (rows[0].get("value") if rows else 0) or 0
+
+
+def _domain_card_value(card: dict, company_id: str, currency: str) -> dict:
+    doctype = card["doctype"]
+    base_filters = dict(card["filters"])
+    meta = frappe.get_meta(doctype)
+    if meta.has_field("company"):
+        base_filters["company"] = company_id
+    elif doctype not in {"Customer", "Supplier", "Item", "Item Price"}:
+        log_exception("AIOS Desktop Company", context=f"DocType {doctype} tanpa field company.")
+        frappe.throw("Cakupan company tidak dapat dipastikan.", frappe.ValidationError)
+
+    calculator = card.get("calculator")
+    if calculator == "quotation_conversion_90d":
+        conv = compute_quotation_conversion(company_id)
+        item = {
+            "key": card["key"],
+            "label": card["label"],
+            "value": conv["value"],
+            "format": card["format"],
+            "delta_percent": conv["delta_percent"],
+            "previous_value": conv["previous_value"],
+            "breakdown": conv["breakdown"],
+        }
+        if card.get("action"):
+            item["action"] = dict(card["action"])
+        return item
+    if calculator:
+        log_exception("AIOS Desktop Catalog", context=f"Calculator kartu tidak dikenal: {calculator}.")
+        frappe.throw("Bidang tidak tersedia.", frappe.ValidationError)
+
+    filters = dict(base_filters)
+    date_field = card.get("date_field")
+    period = card.get("period")
+    if period and date_field:
+        start_dt, end_dt = resolve_period_bounds(period)
+        filters[date_field] = ["between", [str(start_dt), str(end_dt)]]
+
+    aggregate = card["aggregate"].upper()
+    field = card["field"]
+    value = _query_domain_card_aggregate(doctype, aggregate, field, filters)
     item = {
         "key": card["key"],
         "label": card["label"],
         "value": value,
         "format": card["format"],
     }
+    compare_period = card.get("compare_period")
+    if compare_period and date_field:
+        prev_start, prev_end = resolve_period_bounds(compare_period)
+        prev_filters = dict(base_filters)
+        prev_filters[date_field] = ["between", [str(prev_start), str(prev_end)]]
+        previous_value = float(_query_domain_card_aggregate(doctype, aggregate, field, prev_filters))
+        item["previous_value"] = previous_value
+        item["delta_percent"] = compute_delta_percent(float(value), previous_value)
     if card["format"] == "currency":
         item["currency"] = currency
+    if card.get("action"):
+        item["action"] = dict(card["action"])
     return item
 
 

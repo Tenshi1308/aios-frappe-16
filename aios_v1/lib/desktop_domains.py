@@ -3,7 +3,11 @@
 from copy import deepcopy
 
 from aios_v1.lib.desktop_modules import MODULE_BRANCH_MAP, get_module_keys
+from aios_v1.lib.sales_command_center import SUPPORTED_CARD_CALCULATORS, SUPPORTED_CARD_PERIODS
 from aios_v1.permissions import ERP_CLIENT_DOCTYPES
+
+_ALLOWED_CARD_FORMATS = frozenset({"number", "currency", "percent"})
+_ALLOWED_CARD_AGGREGATES = frozenset({"sum", "count"})
 
 _DOMAINS = (
     {
@@ -22,6 +26,20 @@ _DOMAINS = (
                 "field": "base_grand_total",
                 "format": "currency",
                 "filters": {"docstatus": 1},
+                "date_field": "posting_date",
+                "period": "current_month",
+                "compare_period": "previous_month",
+                "action": {"module": "sales_invoice", "preset": "current_month"},
+            },
+            {
+                "key": "quotation_conversion",
+                "label": "Konversi penawaran",
+                "calculator": "quotation_conversion_90d",
+                "doctype": "Quotation",
+                "field": "name",
+                "format": "percent",
+                "filters": {"docstatus": 1},
+                "action": {"module": "quotation", "preset": "converted_90d"},
             },
             {
                 "key": "open_orders",
@@ -34,6 +52,36 @@ _DOMAINS = (
                     "docstatus": 1,
                     "status": ["not in", ["Closed", "Completed"]],
                 },
+                "action": {"module": "sales_order", "preset": "open_orders"},
+            },
+            {
+                "key": "pending_delivery",
+                "label": "Pending kirim",
+                "aggregate": "count",
+                "doctype": "Sales Order",
+                "field": "name",
+                "format": "number",
+                "filters": {
+                    "docstatus": 1,
+                    "per_delivered": ["<", 100],
+                    "status": ["in", ["To Deliver and Bill", "To Deliver"]],
+                },
+                "action": {"module": "sales_order", "preset": "pending_delivery"},
+            },
+            {
+                "key": "pending_billing",
+                "label": "Pending tagih",
+                "aggregate": "count",
+                "doctype": "Delivery Note",
+                "field": "name",
+                "format": "number",
+                "filters": {
+                    "docstatus": 1,
+                    "is_return": 0,
+                    "per_billed": ["<", 100],
+                    "status": ["not in", ["Closed", "Completed", "Return", "Return Issued"]],
+                },
+                "action": {"module": "delivery_note", "preset": "pending_billing"},
             },
             {
                 "key": "receivable",
@@ -43,15 +91,7 @@ _DOMAINS = (
                 "field": "outstanding_amount",
                 "format": "currency",
                 "filters": {"docstatus": 1, "outstanding_amount": [">", 0]},
-            },
-            {
-                "key": "customers",
-                "label": "Customer aktif",
-                "aggregate": "count",
-                "doctype": "Customer",
-                "field": "name",
-                "format": "number",
-                "filters": {"disabled": 0},
+                "action": {"module": "sales_invoice", "preset": "unpaid"},
             },
         ),
     },
@@ -328,6 +368,45 @@ def _validate_domain_catalog(domains: tuple[dict, ...]) -> dict[str, dict]:
                 raise RuntimeError(
                     f"Desktop domain {key!r} card {card.get('key')!r} uses DocType "
                     f"{doctype!r} outside ERP_CLIENT_DOCTYPES"
+                )
+            card_format = card.get("format")
+            if card_format not in _ALLOWED_CARD_FORMATS:
+                raise RuntimeError(
+                    f"Desktop domain {key!r} card {card.get('key')!r} has invalid format {card_format!r}"
+                )
+            calculator = card.get("calculator")
+            if calculator is not None:
+                if calculator not in SUPPORTED_CARD_CALCULATORS:
+                    raise RuntimeError(
+                        f"Desktop domain {key!r} card {card.get('key')!r} uses unknown calculator {calculator!r}"
+                    )
+            elif card.get("aggregate") not in _ALLOWED_CARD_AGGREGATES:
+                raise RuntimeError(
+                    f"Desktop domain {key!r} card {card.get('key')!r} has invalid aggregate {card.get('aggregate')!r}"
+                )
+            date_field = card.get("date_field")
+            if "date_field" in card and (not isinstance(date_field, str) or not date_field.strip()):
+                raise RuntimeError(
+                    f"Desktop domain {key!r} card {card.get('key')!r} has invalid date_field {date_field!r}"
+                )
+            period = card.get("period")
+            if period is not None and (period not in SUPPORTED_CARD_PERIODS or not date_field):
+                raise RuntimeError(
+                    f"Desktop domain {key!r} card {card.get('key')!r} has invalid period config {period!r}"
+                )
+            compare_period = card.get("compare_period")
+            if compare_period is not None and (
+                compare_period not in SUPPORTED_CARD_PERIODS or not date_field or not period
+            ):
+                raise RuntimeError(
+                    f"Desktop domain {key!r} card {card.get('key')!r} has invalid compare_period config {compare_period!r}"
+                )
+            action = card.get("action")
+            if action is not None and (
+                not isinstance(action, dict) or action.get("module") not in known_modules
+            ):
+                raise RuntimeError(
+                    f"Desktop domain {key!r} card {card.get('key')!r} has invalid action {action!r}"
                 )
         seen_keys.add(key)
         seen_tokens.add(color_token)
