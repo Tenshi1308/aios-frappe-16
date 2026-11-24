@@ -1824,6 +1824,72 @@ class TestDesktopModules(IntegrationTestCase):
             )
         self.assertIn("tidak aktif", str(ctx.exception))
 
+    def test_preset_rejects_conflicting_manual_filters_and_allows_non_colliding_filters(self):
+        from aios_v1.lib.sales_command_center import resolve_period_bounds
+
+        # 1. Conflicting manual filters (date_from/date_to when preset sets date_field, or status when preset sets status) fail loudly
+        with self.assertRaises(frappe.ValidationError):
+            frappe.call(
+                desktop_api.list,
+                module="sales_invoice",
+                doctype="Sales Invoice",
+                filters=json.dumps({"preset": "current_month", "date_from": "2026-11-10"}),
+            )
+        with self.assertRaises(frappe.ValidationError):
+            frappe.call(
+                desktop_api.list,
+                module="sales_invoice",
+                doctype="Sales Invoice",
+                filters=json.dumps({"preset": "current_month", "date_to": "2026-11-20"}),
+            )
+        with self.assertRaises(frappe.ValidationError):
+            frappe.call(
+                desktop_api.list,
+                module="sales_order",
+                doctype="Sales Order",
+                filters=json.dumps({"preset": "pending_delivery", "status": "Closed"}),
+            )
+        with self.assertRaises(frappe.ValidationError):
+            frappe.call(
+                desktop_api.list,
+                module="quotation",
+                doctype="Quotation",
+                filters=json.dumps({"preset": "converted_90d", "date_from": "2026-11-01"}),
+            )
+
+        # 2. Non-colliding combinations (preset + party, preset + name) combine cleanly
+        captured = []
+
+        def fake_get_list(doctype, fields=None, filters=None, **kwargs):
+            captured.append((doctype, fields, dict(filters or {}), kwargs))
+            if fields and isinstance(fields[0], dict):
+                return [{"total": 0, "value": 0}]
+            return []
+
+        month_start, month_end = resolve_period_bounds("current_month")
+        with patch("aios_v1.api.desktop.frappe.get_list", side_effect=fake_get_list):
+            frappe.call(
+                desktop_api.list,
+                module="sales_order",
+                doctype="Sales Order",
+                filters=json.dumps({"preset": "pending_delivery", "party": "CUST"}),
+            )
+            so_call = next(c for c in captured if c[1] and not isinstance(c[1][0], dict))
+            self.assertEqual(so_call[2]["per_delivered"], ["<", 100])
+            self.assertEqual(so_call[2]["status"], ["in", ["To Deliver and Bill", "To Deliver"]])
+            self.assertEqual(so_call[2]["customer"], ["like", "%CUST%"])
+
+            captured.clear()
+            frappe.call(
+                desktop_api.list,
+                module="sales_invoice",
+                doctype="Sales Invoice",
+                filters=json.dumps({"preset": "current_month", "name": "SINV"}),
+            )
+            si_call = next(c for c in captured if c[1] and not isinstance(c[1][0], dict))
+            self.assertEqual(si_call[2]["posting_date"], ["between", [str(month_start), str(month_end)]])
+            self.assertEqual(si_call[2]["name"], ["like", "%SINV%"])
+
     def test_name_filter_filters_exact_or_like_document_name(self):
         sales_modules = (
             "sales_invoice",

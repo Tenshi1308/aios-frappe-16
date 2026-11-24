@@ -246,6 +246,7 @@ def _read_filters(module: dict, value) -> dict:
                 start_dt, end_dt = resolve_period_bounds(preset_spec["period"])
                 filters[preset_spec["date_field"]] = ["between", [str(start_dt), str(end_dt)]]
 
+    preset_fields = frozenset(filters)
     allowed = module["filter_fields"]
     date_values = {}
 
@@ -260,6 +261,8 @@ def _read_filters(module: dict, value) -> dict:
             frappe.throw("Nilai filter tidak valid.", frappe.ValidationError)
 
         definition = allowed[key]
+        if definition["field"] in preset_fields:
+            frappe.throw("Filter tidak dapat digabung dengan preset aktif.", frappe.ValidationError)
         if key in {"date_from", "date_to"}:
             try:
                 parsed = date.fromisoformat(raw)
