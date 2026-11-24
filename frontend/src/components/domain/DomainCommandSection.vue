@@ -8,7 +8,12 @@ import type {
   CommandCenterDetectorCount,
   SalesCommandCenterData,
 } from '../../types';
-import { formatCurrency, formatDateTime, formatNumber } from '../../utils/format';
+import {
+  formatCompactCurrency,
+  formatCurrency,
+  formatDateTime,
+  formatNumber,
+} from '../../utils/format';
 import AppIcon from '../base/AppIcon.vue';
 import ErrorState from '../base/ErrorState.vue';
 import PaginationBar from '../base/PaginationBar.vue';
@@ -102,7 +107,7 @@ const emptyActionsMessage = computed(() => {
   return 'Belum ada temuan atau tindakan yang perlu ditindaklanjuti saat ini.';
 });
 
-function formatDetectorChip(det: CommandCenterDetectorCount): string {
+function formatDetectorChipFull(det: CommandCenterDetectorCount): string {
   const countText = formatNumber(det.count);
   if (det.total_value > 0) {
     return `${det.label}: ${countText} (${formatCurrency(det.total_value, currency.value)})`;
@@ -204,8 +209,12 @@ function onRetryActionsList() {
               v-for="det in props.data.briefing.detector_counts"
               :key="det.rule_key"
               class="domain-detector-chip"
+              :title="formatDetectorChipFull(det)"
             >
-              {{ formatDetectorChip(det) }}
+              <span class="domain-detector-label">{{ det.label }}</span>
+              <span class="domain-detector-val">
+                {{ formatNumber(det.count) }}<template v-if="det.total_value > 0"> · {{ formatCompactCurrency(det.total_value, currency) }}</template>
+              </span>
             </span>
           </div>
 
@@ -219,7 +228,7 @@ function onRetryActionsList() {
 
     <section
       v-if="showActions && props.data && !props.error"
-      class="domain-cmd-panel domain-cmd-actions-panel"
+      class="domain-cmd-actions-section"
       :aria-label="isFullMode ? 'Daftar semua tindakan' : 'Daftar tindakan prioritas'"
     >
       <header class="domain-cmd-head">
@@ -231,6 +240,9 @@ function onRetryActionsList() {
           <span class="domain-cmd-total-badge" aria-label="Total tindakan">
             {{ formatNumber(activeCounts.all) }}
           </span>
+          <span class="domain-cmd-meta">Baca saja</span>
+        </div>
+        <div class="domain-cmd-head-right">
           <button
             v-if="isFullMode"
             type="button"
@@ -248,7 +260,6 @@ function onRetryActionsList() {
             Lihat semua tindakan
           </button>
         </div>
-        <span class="domain-cmd-meta">Baca saja</span>
       </header>
 
       <div

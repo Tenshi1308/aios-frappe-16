@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useChatStore } from '../../stores/chat';
+import { useModulesStore } from '../../stores/modules';
 import { useWindowManager } from '../../composables/useWindowManager';
 import type { DraftListStatus, PendingDraft } from '../../types';
 import { formatDateTime } from '../../utils/format';
@@ -8,6 +9,7 @@ import AppIcon from '../base/AppIcon.vue';
 import ErrorState from '../base/ErrorState.vue';
 
 const chat = useChatStore();
+const modules = useModulesStore();
 const wm = useWindowManager();
 
 type HistorySubFilter = 'ALL' | 'APPROVED' | 'EXECUTED' | 'REJECTED';
@@ -49,10 +51,24 @@ function statusLabel(status: string): string {
   return STATUS_LABELS[status] ?? status;
 }
 
-function documentUrl(d: PendingDraft): string {
-  if (!d.document_doctype || !d.document_name) return '';
-  const slug = d.document_doctype.trim().toLowerCase().replace(/\s+/g, '-');
-  return `/app/${encodeURIComponent(slug)}/${encodeURIComponent(d.document_name)}`;
+async function openExecutedDocument(d: PendingDraft) {
+  if (!d.document_doctype || !d.document_name) return;
+  if (!modules.bootstrapped) {
+    await modules.loadBootstrap();
+  }
+  const targetDoctype = d.document_doctype.trim().toLowerCase();
+  const matched = modules.modules.find(
+    (mod) => mod.doctype.trim().toLowerCase() === targetDoctype,
+  );
+  if (matched?.has_detail) {
+    await modules.openDocument(matched.key, d.document_name);
+    return;
+  }
+  if (matched) {
+    await modules.openModule(matched.key, { filters: { name: d.document_name } });
+    return;
+  }
+  openCard(d.name);
 }
 
 function isRowExpired(d: PendingDraft): boolean {
@@ -263,17 +279,15 @@ onMounted(() => {
                   <span v-else class="pd-status-tag" :class="d.status.toLowerCase()">
                     {{ statusLabel(d.status) }}
                   </span>
-                  <a
+                  <button
                     v-if="d.status === 'EXECUTED' && d.document_doctype && d.document_name"
+                    type="button"
                     class="pd-doc-link"
-                    :href="documentUrl(d)"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    @click.stop
+                    @click.stop="openExecutedDocument(d)"
                   >
-                    <AppIcon name="external-link" :size="12" />
+                    <AppIcon name="file" :size="12" />
                     <span>{{ d.document_doctype }} · {{ d.document_name }}</span>
-                  </a>
+                  </button>
                   <div v-if="d.status === 'PENDING_APPROVAL' && isRowExpired(d)" class="pd-row-actions" @click.stop>
                     <Transition name="t-pop" mode="out-in">
                       <div v-if="confirmingCloseId === d.name" key="confirm" class="pd-row-actions">
@@ -412,10 +426,12 @@ onMounted(() => {
   border-radius: var(--radius-6);
   background: var(--surface);
   color: var(--fg);
+  font: inherit;
   font-size: var(--fs-11-5);
   font-weight: var(--fw-600);
   text-decoration: none;
   white-space: nowrap;
+  cursor: pointer;
   transition: background var(--dur-15) ease, transform var(--dur-12) ease;
 }
 .pd-doc-link:hover {

@@ -117,6 +117,41 @@ export function formatNumber(value: number | string | null | undefined): string 
   return num.toLocaleString('id-ID');
 }
 
+/** Format mata uang ringkas Indonesia (Rb, Jt, M, T) untuk chip/badge sempit. */
+export function formatCompactCurrency(
+  value: number | string | null | undefined,
+  currency?: string,
+): string {
+  if (value === null || value === undefined || value === '') return '—';
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num)) return String(value);
+  const abs = Math.abs(num);
+  if (abs < 1_000) {
+    return formatCurrency(num, currency);
+  }
+  const code = (currency || '').trim().toUpperCase();
+  const prefix = code === 'IDR' ? 'Rp' : code ? `${code} ` : '';
+  const sign = num < 0 ? '-' : '';
+  let divisor = 1_000;
+  let suffix = 'Rb';
+  if (abs >= 1_000_000_000_000) {
+    divisor = 1_000_000_000_000;
+    suffix = 'T';
+  } else if (abs >= 1_000_000_000) {
+    divisor = 1_000_000_000;
+    suffix = 'M';
+  } else if (abs >= 1_000_000) {
+    divisor = 1_000_000;
+    suffix = 'Jt';
+  }
+  const scaled = abs / divisor;
+  const formatted = scaled.toLocaleString('id-ID', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: scaled >= 100 ? 0 : 2,
+  });
+  return `${sign}${prefix}${formatted} ${suffix}`;
+}
+
 /** Format mata uang tampilan dari server currency (tanpa kalkulasi klien). */
 export function formatCurrency(
   value: number | string | null | undefined,

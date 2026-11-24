@@ -362,6 +362,10 @@ class TestSalesCommandCenterFrontendTask6(unittest.TestCase):
 		# Zero hardcoded colors in DocumentDetailWindow.vue & base.css
 		self.assertEqual(COLOR_LITERAL_RE.findall(doc_src), [])
 		self.assertIn(".doc-win", base_src)
+		self.assertIn('class="doc-body"', doc_src)
+		self.assertIn(".doc-body", base_src)
+		self.assertIn(".doc-table-wrap", base_src)
+		self.assertIn("min-height: 180px;", base_src)
 		self.assertEqual(COLOR_LITERAL_RE.findall(base_src), [])
 
 
@@ -589,14 +593,26 @@ class TestSalesCommandCenterPaginationContract(unittest.TestCase):
 		for action_name in ("openSalesActionsList", "closeSalesActionsList", "loadSalesActionsPage"):
 			self.assertIn(action_name, store_src, f"stores/modules.ts missing {action_name}")
 
-		# 4. UI: max 5 daily summary items, top-left Lihat semua / Kembali toggle + single total,
-		#    short 2-line action rows without inline summary, group filter tabs, shared PaginationBar
+		# 4. UI: max 5 daily summary items, top-right Lihat semua / Kembali toggle + top-left total badge,
+		#    short 2-line action rows without inline summary, cardless actions section, compact briefing chips, group filter tabs, shared PaginationBar
+		format_src = (FRONTEND_SRC / "utils" / "format.ts").read_text(encoding="utf-8")
+		self.assertIn("export function formatCompactCurrency", format_src)
+		self.assertIn("formatCompactCurrency", cmd_src)
+		self.assertIn("domain-detector-label", cmd_src)
 		self.assertIn("SUMMARY_DAILY_LIMIT = 5", cmd_src)
+		self.assertIn("domain-cmd-actions-section", cmd_src)
+		self.assertNotIn("domain-cmd-actions-panel", cmd_src)
 		self.assertIn("domain-cmd-head-left", cmd_src)
+		self.assertIn("domain-cmd-head-right", cmd_src)
+		self.assertLess(cmd_src.index("domain-cmd-head-left"), cmd_src.index("domain-cmd-head-right"))
 		self.assertIn("domain-cmd-total-badge", cmd_src)
 		self.assertIn("domain-actions-toggle-btn", cmd_src)
 		self.assertIn("Lihat semua tindakan", cmd_src)
 		self.assertIn("Kembali ke ringkasan", cmd_src)
+		self.assertGreater(
+			cmd_src.index("Lihat semua tindakan"),
+			cmd_src.index("domain-cmd-head-right"),
+		)
 		self.assertNotIn("domain-action-summary", cmd_src)
 		self.assertNotIn("domain-actions-more", cmd_src)
 		self.assertIn("summary: item.summary", cmd_src)
@@ -608,8 +624,20 @@ class TestSalesCommandCenterPaginationContract(unittest.TestCase):
 		self.assertIn("modules.salesActionsError", cmd_src)
 		self.assertIn(".domain-filter-tab", base_src)
 		self.assertIn(".domain-cmd-head-left", base_src)
+		self.assertIn(".domain-cmd-head-right", base_src)
+		self.assertIn(".domain-cmd-actions-section", base_src)
 		self.assertEqual(COLOR_LITERAL_RE.findall(cmd_src), [])
 		self.assertEqual(COLOR_LITERAL_RE.findall(base_src), [])
+
+		# Konversi Penawaran uses compact one-line breakdown labels without ellipsis clipping
+		win_src = DOMAIN_WINDOW_VUE.read_text(encoding="utf-8")
+		for compact_label in ("Seb.", "Gagal", "Tunggu"):
+			self.assertIn(compact_label, win_src)
+		bd_css = re.search(r"\.domain-card-breakdown\s*\{[^}]*\}", base_src)
+		self.assertIsNotNone(bd_css)
+		assert bd_css is not None
+		self.assertNotIn("ellipsis", bd_css.group(0))
+		self.assertIn("flex-wrap: wrap", bd_css.group(0))
 
 	def test_shared_pagination_bar_used_everywhere_and_start_menu_and_drafts_table(self) -> None:
 		# Shared PaginationBar format "< X / Y >"
@@ -640,13 +668,22 @@ class TestSalesCommandCenterPaginationContract(unittest.TestCase):
 		self.assertNotIn("AgentAvatar", bidang_section)
 		self.assertEqual(COLOR_LITERAL_RE.findall(start_src), [])
 
-		# PendingDraftsWindow uses table with required columns and keeps tabs & actions
+		# PendingDraftsWindow uses table with required columns and opens documents inside Desk (no /app/ redirect or target=_blank)
 		pd_src = PENDING_DRAFTS_WINDOW_VUE.read_text(encoding="utf-8")
 		self.assertIn("<table", pd_src)
 		for col in ("Tipe", "Nama", "Cabang", "Dibuat", "Kedaluwarsa", "Status"):
 			self.assertIn(f"<th>{col}</th>", pd_src, f"PendingDraftsWindow missing table header {col}")
 		self.assertIn("pd-table", pd_src)
+		self.assertIn("openExecutedDocument", pd_src)
+		self.assertIn("modules.openDocument(", pd_src)
+		self.assertNotIn("/app/", pd_src)
+		self.assertNotIn('target="_blank"', pd_src)
 		self.assertEqual(COLOR_LITERAL_RE.findall(pd_src), [])
+
+		# Repo-wide check: zero /app/ Desk document redirect links in frontend/src/components
+		for vue_path in (FRONTEND_SRC / "components").rglob("*.vue"):
+			content = vue_path.read_text(encoding="utf-8")
+			self.assertNotIn("/app/", content, f"Forbidden /app/ redirect found in {vue_path}")
 
 
 if __name__ == "__main__":

@@ -146,53 +146,55 @@ function onAskAgent() {
     <div v-else-if="loading && !detail" class="doc-state is-loading">Memuat rincian dokumen…</div>
 
     <template v-else-if="detail">
-      <section v-if="actionContext?.summary" class="doc-action-context" aria-label="Ringkasan temuan">
-        <div v-if="actionContext.ruleLabel || actionContext.timing" class="doc-action-context-head">
-          <strong v-if="actionContext.ruleLabel">{{ actionContext.ruleLabel }}</strong>
-          <span v-if="actionContext.timing">{{ actionContext.timing }}</span>
-        </div>
-        <p class="doc-action-context-summary">{{ actionContext.summary }}</p>
-      </section>
+      <div class="doc-body">
+        <section v-if="actionContext?.summary" class="doc-action-context" aria-label="Ringkasan temuan">
+          <div v-if="actionContext.ruleLabel || actionContext.timing" class="doc-action-context-head">
+            <strong v-if="actionContext.ruleLabel">{{ actionContext.ruleLabel }}</strong>
+            <span v-if="actionContext.timing">{{ actionContext.timing }}</span>
+          </div>
+          <p class="doc-action-context-summary">{{ actionContext.summary }}</p>
+        </section>
 
-      <section v-if="fields.length" class="doc-fields" aria-label="Ringkasan dokumen">
-        <div v-for="field in fields" :key="field.key" class="doc-field">
-          <span class="doc-field-label">{{ field.label }}</span>
-          <span class="doc-field-value" :class="{ num: isNumericFormat(field.format) }">
-            {{ formatValue(field.value, field.format) }}
-          </span>
-        </div>
-      </section>
+        <section v-if="fields.length" class="doc-fields" aria-label="Ringkasan dokumen">
+          <div v-for="field in fields" :key="field.key" class="doc-field">
+            <span class="doc-field-label">{{ field.label }}</span>
+            <span class="doc-field-value" :class="{ num: isNumericFormat(field.format) }">
+              {{ formatValue(field.value, field.format) }}
+            </span>
+          </div>
+        </section>
 
-      <section v-if="itemsColumns.length" class="doc-items" aria-label="Rincian item">
-        <h5 class="doc-sec">Item Dokumen</h5>
-        <div v-if="!items.length" class="doc-empty">Tidak ada baris item pada dokumen ini.</div>
-        <div v-else class="doc-table-wrap">
-          <table class="doc-table">
-            <thead>
-              <tr>
-                <th
-                  v-for="col in itemsColumns"
-                  :key="col.key"
-                  :class="{ num: isNumericFormat(col.format) }"
-                >
-                  {{ col.label }}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(item, idx) in items" :key="idx">
-                <td
-                  v-for="col in itemsColumns"
-                  :key="col.key"
-                  :class="{ num: isNumericFormat(col.format) }"
-                >
-                  {{ formatValue(item[col.field] ?? null, col.format) }}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
+        <section v-if="itemsColumns.length" class="doc-items" aria-label="Rincian item">
+          <h5 class="doc-sec">Item Dokumen</h5>
+          <div v-if="!items.length" class="doc-empty">Tidak ada baris item pada dokumen ini.</div>
+          <div v-else class="doc-table-wrap">
+            <table class="doc-table">
+              <thead>
+                <tr>
+                  <th
+                    v-for="col in itemsColumns"
+                    :key="col.key"
+                    :class="{ num: isNumericFormat(col.format) }"
+                  >
+                    {{ col.label }}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(item, idx) in items" :key="idx">
+                  <td
+                    v-for="col in itemsColumns"
+                    :key="col.key"
+                    :class="{ num: isNumericFormat(col.format) }"
+                  >
+                    {{ formatValue(item[col.field] ?? null, col.format) }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
 
       <footer class="doc-foot">
         <button class="btn ghost" type="button" @click="onOpenInList">

@@ -240,9 +240,9 @@ onMounted(() => {
               :title="breakdownTooltip(card)"
             >
               <span>Penuh <b>{{ formatNumber(card.breakdown.full_success) }}</b></span>
-              <span>Sebagian <b>{{ formatNumber(card.breakdown.partial_success) }}</b></span>
-              <span>Tidak konversi <b>{{ formatNumber(card.breakdown.no_conversion) }}</b></span>
-              <span>Menunggu <b>{{ formatNumber(card.breakdown.pending_count) }}</b></span>
+              <span>Seb. <b>{{ formatNumber(card.breakdown.partial_success) }}</b></span>
+              <span>Gagal <b>{{ formatNumber(card.breakdown.no_conversion) }}</b></span>
+              <span>Tunggu <b>{{ formatNumber(card.breakdown.pending_count) }}</b></span>
               <span v-if="card.breakdown.qty_conversion_percent !== null">
                 Qty <b>{{ formatNumber(card.breakdown.qty_conversion_percent) }}%</b>
               </span>
@@ -275,9 +275,9 @@ onMounted(() => {
               :title="breakdownTooltip(card)"
             >
               <span>Penuh <b>{{ formatNumber(card.breakdown.full_success) }}</b></span>
-              <span>Sebagian <b>{{ formatNumber(card.breakdown.partial_success) }}</b></span>
-              <span>Tidak konversi <b>{{ formatNumber(card.breakdown.no_conversion) }}</b></span>
-              <span>Menunggu <b>{{ formatNumber(card.breakdown.pending_count) }}</b></span>
+              <span>Seb. <b>{{ formatNumber(card.breakdown.partial_success) }}</b></span>
+              <span>Gagal <b>{{ formatNumber(card.breakdown.no_conversion) }}</b></span>
+              <span>Tunggu <b>{{ formatNumber(card.breakdown.pending_count) }}</b></span>
               <span v-if="card.breakdown.qty_conversion_percent !== null">
                 Qty <b>{{ formatNumber(card.breakdown.qty_conversion_percent) }}%</b>
               </span>
