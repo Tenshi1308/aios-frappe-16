@@ -39,6 +39,7 @@ import type {
   DetectorSchedule,
   DetectorSchedulesData,
   CreateClientStaffResponse,
+  DocumentActionContext,
   DocumentDetailData,
   DomainDetailData,
   DomainMeta,
@@ -77,6 +78,7 @@ export const useModulesStore = defineStore('modules', {
     salesActionsLoading: false,
     salesActionsError: '',
     documentData: {} as Record<string, DocumentDetailData>,
+    documentContextByKey: {} as Record<string, DocumentActionContext>,
     documentLoadingByKey: {} as Record<string, boolean>,
     documentErrorByKey: {} as Record<string, string>,
     modules: [] as ModuleMeta[],
@@ -134,6 +136,8 @@ export const useModulesStore = defineStore('modules', {
     domainErrorFor: (s) => (key: string) => s.domainErrorByKey[key] ?? '',
     documentFor: (s) => (moduleKey: string, docName: string) =>
       s.documentData[`${moduleKey}:${docName}`] ?? null,
+    documentContextFor: (s) => (moduleKey: string, docName: string) =>
+      s.documentContextByKey[`${moduleKey}:${docName}`] ?? null,
     isDocumentLoading: (s) => (moduleKey: string, docName: string) =>
       s.documentLoadingByKey[`${moduleKey}:${docName}`] ?? false,
     documentErrorFor: (s) => (moduleKey: string, docName: string) =>
@@ -409,8 +413,21 @@ export const useModulesStore = defineStore('modules', {
       }
     },
 
-    async openDocument(moduleKey: string, docName: string) {
+    async openDocument(moduleKey: string, docName: string, context?: DocumentActionContext) {
       if (!moduleKey || !docName) return;
+      const cacheKey = `${moduleKey}:${docName}`;
+      if (
+        context &&
+        (context.summary?.trim() || context.ruleLabel?.trim() || context.timing?.trim())
+      ) {
+        this.documentContextByKey[cacheKey] = {
+          ...(context.ruleLabel ? { ruleLabel: context.ruleLabel } : {}),
+          ...(context.timing ? { timing: context.timing } : {}),
+          ...(context.summary ? { summary: context.summary } : {}),
+        };
+      } else {
+        delete this.documentContextByKey[cacheKey];
+      }
       const meta = this.byKey(moduleKey) ?? this.dataFor(moduleKey)?.module;
       const initialTitle = meta?.label ? `${meta.label}: ${docName}` : docName;
       const win = useWindowManager().open(`doc:${moduleKey}:${docName}`, initialTitle, {

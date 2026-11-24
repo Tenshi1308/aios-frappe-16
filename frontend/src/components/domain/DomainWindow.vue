@@ -85,8 +85,26 @@ function deltaClass(delta: number): string {
 
 function onCardClick(card: DomainCard) {
   if (!card.action) return;
-  const filters = card.action.preset ? { preset: card.action.preset } : undefined;
-  void modules.openModule(card.action.module, filters ? { filters } : undefined);
+  const filters = card.action.filters;
+  void modules.openModule(
+    card.action.module,
+    filters && Object.keys(filters).length > 0 ? { filters } : undefined,
+  );
+}
+
+function breakdownTooltip(card: DomainCard): string | undefined {
+  const b = card.breakdown;
+  if (!b) return undefined;
+  const parts = [
+    `Penuh: ${formatNumber(b.full_success)}`,
+    `Sebagian: ${formatNumber(b.partial_success)}`,
+    `Tidak konversi: ${formatNumber(b.no_conversion)}`,
+    `Menunggu: ${formatNumber(b.pending_count)}`,
+  ];
+  if (b.qty_conversion_percent !== null) {
+    parts.push(`Qty: ${formatNumber(b.qty_conversion_percent)}%`);
+  }
+  return parts.join(' · ');
 }
 
 function loadDomain(key: string) {
@@ -216,13 +234,17 @@ onMounted(() => {
                 Periode lalu 0
               </span>
             </span>
-            <span v-if="card.breakdown" class="domain-card-breakdown">
-              <span>Penuh {{ formatNumber(card.breakdown.full_success) }}</span>
-              <span>Sebagian {{ formatNumber(card.breakdown.partial_success) }}</span>
-              <span>Tidak konversi {{ formatNumber(card.breakdown.no_conversion) }}</span>
-              <span>Menunggu {{ formatNumber(card.breakdown.pending_count) }}</span>
+            <span
+              v-if="card.breakdown"
+              class="domain-card-breakdown"
+              :title="breakdownTooltip(card)"
+            >
+              <span>Penuh <b>{{ formatNumber(card.breakdown.full_success) }}</b></span>
+              <span>Sebagian <b>{{ formatNumber(card.breakdown.partial_success) }}</b></span>
+              <span>Tidak konversi <b>{{ formatNumber(card.breakdown.no_conversion) }}</b></span>
+              <span>Menunggu <b>{{ formatNumber(card.breakdown.pending_count) }}</b></span>
               <span v-if="card.breakdown.qty_conversion_percent !== null">
-                Qty {{ formatNumber(card.breakdown.qty_conversion_percent) }}%
+                Qty <b>{{ formatNumber(card.breakdown.qty_conversion_percent) }}%</b>
               </span>
             </span>
           </button>
@@ -247,13 +269,17 @@ onMounted(() => {
                 Periode lalu 0
               </span>
             </span>
-            <span v-if="card.breakdown" class="domain-card-breakdown">
-              <span>Penuh {{ formatNumber(card.breakdown.full_success) }}</span>
-              <span>Sebagian {{ formatNumber(card.breakdown.partial_success) }}</span>
-              <span>Tidak konversi {{ formatNumber(card.breakdown.no_conversion) }}</span>
-              <span>Menunggu {{ formatNumber(card.breakdown.pending_count) }}</span>
+            <span
+              v-if="card.breakdown"
+              class="domain-card-breakdown"
+              :title="breakdownTooltip(card)"
+            >
+              <span>Penuh <b>{{ formatNumber(card.breakdown.full_success) }}</b></span>
+              <span>Sebagian <b>{{ formatNumber(card.breakdown.partial_success) }}</b></span>
+              <span>Tidak konversi <b>{{ formatNumber(card.breakdown.no_conversion) }}</b></span>
+              <span>Menunggu <b>{{ formatNumber(card.breakdown.pending_count) }}</b></span>
               <span v-if="card.breakdown.qty_conversion_percent !== null">
-                Qty {{ formatNumber(card.breakdown.qty_conversion_percent) }}%
+                Qty <b>{{ formatNumber(card.breakdown.qty_conversion_percent) }}%</b>
               </span>
             </span>
           </article>
@@ -266,6 +292,7 @@ onMounted(() => {
 
       <DomainCommandSection
         v-if="hasCommandCenter"
+        section="overview"
         :data="commandCenter"
         :loading="commandCenterLoading"
         :error="commandCenterError"
@@ -312,6 +339,15 @@ onMounted(() => {
           <span>Tanya agent</span>
         </button>
       </div>
+
+      <DomainCommandSection
+        v-if="hasCommandCenter"
+        section="actions"
+        :data="commandCenter"
+        :loading="commandCenterLoading"
+        :error="commandCenterError"
+        @retry="onRetryCommandCenter"
+      />
     </template>
   </div>
 </template>

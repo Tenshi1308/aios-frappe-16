@@ -17,6 +17,7 @@ const chat = useChatStore();
 const ui = useUiStore();
 
 const detail = computed(() => modules.documentFor(props.moduleKey, props.docName));
+const actionContext = computed(() => modules.documentContextFor(props.moduleKey, props.docName));
 const meta = computed(() => detail.value?.module ?? modules.byKey(props.moduleKey) ?? null);
 const loading = computed(() => modules.isDocumentLoading(props.moduleKey, props.docName));
 const error = computed(() => modules.documentErrorFor(props.moduleKey, props.docName));
@@ -145,6 +146,14 @@ function onAskAgent() {
     <div v-else-if="loading && !detail" class="doc-state is-loading">Memuat rincian dokumen…</div>
 
     <template v-else-if="detail">
+      <section v-if="actionContext?.summary" class="doc-action-context" aria-label="Ringkasan temuan">
+        <div v-if="actionContext.ruleLabel || actionContext.timing" class="doc-action-context-head">
+          <strong v-if="actionContext.ruleLabel">{{ actionContext.ruleLabel }}</strong>
+          <span v-if="actionContext.timing">{{ actionContext.timing }}</span>
+        </div>
+        <p class="doc-action-context-summary">{{ actionContext.summary }}</p>
+      </section>
+
       <section v-if="fields.length" class="doc-fields" aria-label="Ringkasan dokumen">
         <div v-for="field in fields" :key="field.key" class="doc-field">
           <span class="doc-field-label">{{ field.label }}</span>

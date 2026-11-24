@@ -213,6 +213,12 @@ function mapDomainAction(raw: unknown): DomainCardAction | undefined {
   if (typeof raw.preset === 'string' && raw.preset.trim()) {
     action.preset = raw.preset.trim();
   }
+  if (isRecord(raw.filters)) {
+    const cleaned = cleanFilters(raw.filters as ModuleFilters);
+    if (Object.keys(cleaned).length > 0) {
+      action.filters = cleaned;
+    }
+  }
   return action;
 }
 

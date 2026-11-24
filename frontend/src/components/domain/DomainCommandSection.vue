@@ -11,21 +11,31 @@ import type {
 import { formatCurrency, formatDateTime, formatNumber } from '../../utils/format';
 import AppIcon from '../base/AppIcon.vue';
 import ErrorState from '../base/ErrorState.vue';
+import PaginationBar from '../base/PaginationBar.vue';
 import SalesMonthlyChart from './SalesMonthlyChart.vue';
 
 const SUMMARY_DAILY_LIMIT = 5;
 
-const props = defineProps<{
-  data: SalesCommandCenterData | null;
-  loading: boolean;
-  error: string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    data: SalesCommandCenterData | null;
+    loading: boolean;
+    error: string;
+    section?: 'overview' | 'actions' | 'all';
+  }>(),
+  {
+    section: 'all',
+  },
+);
 
 const emit = defineEmits<{
   retry: [];
 }>();
 
 const modules = useModulesStore();
+
+const showOverview = computed(() => props.section === 'all' || props.section === 'overview');
+const showActions = computed(() => props.section === 'all' || props.section === 'actions');
 
 const currency = computed(() => props.data?.company.currency ?? '');
 
@@ -76,29 +86,11 @@ const currentPage = computed(() =>
 
 const totalPages = computed(() => fullData.value?.actions_total_pages ?? 0);
 
-const canPrev = computed(
-  () => !modules.salesActionsLoading && currentPage.value > 1,
-);
-
-const canNext = computed(
-  () => !modules.salesActionsLoading && currentPage.value < totalPages.value,
-);
-
 const filterOptions = computed(() => [
   { key: 'all' as const, label: 'Semua', count: activeCounts.value.all },
   { key: 'daily' as const, label: 'Harian', count: activeCounts.value.daily },
   { key: 'analytic' as const, label: 'Analitik', count: activeCounts.value.analytic },
 ]);
-
-const actionsHeaderMeta = computed(() => {
-  if (isFullMode.value) {
-    return `${formatNumber(activeTotal.value)} item · Baca saja`;
-  }
-  if (activeCounts.value.all > 0) {
-    return `Top ${formatNumber(summaryActions.value.length)} harian dari ${formatNumber(activeCounts.value.all)} · Baca saja`;
-  }
-  return '0 item · Baca saja';
-});
 
 const emptyActionsMessage = computed(() => {
   if (isFullMode.value) {
@@ -125,7 +117,11 @@ function formatActionAmount(amount: number): string {
 function onActionClick(item: CommandActionItem) {
   if (item.target.kind === 'document') {
     if (!item.target.name) return;
-    void modules.openDocument(item.target.module, item.target.name);
+    void modules.openDocument(item.target.module, item.target.name, {
+      summary: item.summary,
+      ruleLabel: item.rule_label,
+      timing: item.timing,
+    });
     return;
   }
   if (item.target.kind === 'module_filter') {
@@ -159,205 +155,185 @@ function onRetryActionsList() {
 </script>
 
 <template>
-  <section class="domain-cmd" aria-label="Pusat komando bidang">
-    <ErrorState
-      v-if="props.error"
-      :message="props.error"
-      :loading="props.loading"
-      container-class="domain-banner domain-error"
-      button-class="btn ghost"
-      @retry="emit('retry')"
-    />
+  <section class="domain-cmd" :aria-label="props.section === 'actions' ? 'Daftar tindakan sales' : 'Pusat komando bidang'">
+    <template v-if="showOverview">
+      <ErrorState
+        v-if="props.error"
+        :message="props.error"
+        :loading="props.loading"
+        container-class="domain-banner domain-error"
+        button-class="btn ghost"
+        @retry="emit('retry')"
+      />
 
-    <div v-else-if="props.loading && !props.data" class="domain-cmd-state is-loading">
-      Memuat grafik, briefing, dan daftar tindakan…
-    </div>
+      <div v-else-if="props.loading && !props.data" class="domain-cmd-state is-loading">
+        Memuat grafik dan briefing…
+      </div>
 
-    <div v-else-if="props.data" class="domain-command-grid">
-      <section class="domain-cmd-panel" aria-label="Grafik penjualan bulanan">
-        <header class="domain-cmd-head">
-          <h5 class="domain-cmd-title">
-            <AppIcon name="chart" :size="15" />
-            <span>Tren Penjualan 12 Bulan</span>
-          </h5>
-          <span v-if="chartMeta" class="domain-cmd-meta">{{ chartMeta }}</span>
-        </header>
-        <SalesMonthlyChart :points="props.data.monthly_sales" :currency="currency" />
-      </section>
+      <div v-else-if="props.data" class="domain-command-grid">
+        <section class="domain-cmd-panel domain-chart-panel" aria-label="Grafik penjualan bulanan">
+          <header class="domain-cmd-head">
+            <h5 class="domain-cmd-title">
+              <AppIcon name="chart" :size="15" />
+              <span>Tren Penjualan 12 Bulan</span>
+            </h5>
+            <span v-if="chartMeta" class="domain-cmd-meta">{{ chartMeta }}</span>
+          </header>
+          <SalesMonthlyChart :points="props.data.monthly_sales" :currency="currency" />
+        </section>
 
-      <section class="domain-cmd-panel domain-briefing-panel" aria-label="Briefing agent">
-        <header class="domain-cmd-head">
-          <h5 class="domain-cmd-title">
-            <AppIcon name="sparkle" :size="15" />
-            <span>Briefing Agent</span>
-          </h5>
-          <span v-if="scanMeta" class="domain-cmd-meta">{{ scanMeta }}</span>
-        </header>
+        <section class="domain-cmd-panel domain-briefing-panel" aria-label="Briefing agent">
+          <header class="domain-cmd-head">
+            <h5 class="domain-cmd-title">
+              <AppIcon name="sparkle" :size="15" />
+              <span>Briefing Agent</span>
+            </h5>
+            <span v-if="scanMeta" class="domain-cmd-meta">{{ scanMeta }}</span>
+          </header>
 
-        <p class="domain-briefing-headline">{{ props.data.briefing.headline }}</p>
+          <p class="domain-briefing-headline">{{ props.data.briefing.headline }}</p>
 
-        <ul v-if="props.data.briefing.highlights.length" class="domain-briefing-highlights">
-          <li v-for="(line, idx) in props.data.briefing.highlights" :key="idx">
-            {{ line }}
-          </li>
-        </ul>
+          <ul v-if="props.data.briefing.highlights.length" class="domain-briefing-highlights">
+            <li v-for="(line, idx) in props.data.briefing.highlights" :key="idx">
+              {{ line }}
+            </li>
+          </ul>
 
-        <div v-if="props.data.briefing.detector_counts.length" class="domain-briefing-detectors">
-          <span
-            v-for="det in props.data.briefing.detector_counts"
-            :key="det.rule_key"
-            class="domain-detector-chip"
-          >
-            {{ formatDetectorChip(det) }}
-          </span>
-        </div>
+          <div v-if="props.data.briefing.detector_counts.length" class="domain-briefing-detectors">
+            <span
+              v-for="det in props.data.briefing.detector_counts"
+              :key="det.rule_key"
+              class="domain-detector-chip"
+            >
+              {{ formatDetectorChip(det) }}
+            </span>
+          </div>
 
-        <p v-if="props.data.briefing.note" class="domain-briefing-note">
-          <AppIcon name="bell" :size="13" />
-          <span>{{ props.data.briefing.note }}</span>
-        </p>
-      </section>
+          <p v-if="props.data.briefing.note" class="domain-briefing-note">
+            <AppIcon name="bell" :size="13" />
+            <span>{{ props.data.briefing.note }}</span>
+          </p>
+        </section>
+      </div>
+    </template>
 
-      <section
-        class="domain-cmd-panel domain-cmd-actions-panel"
-        :aria-label="isFullMode ? 'Daftar semua tindakan' : 'Daftar tindakan prioritas'"
-      >
-        <header class="domain-cmd-head">
+    <section
+      v-if="showActions && props.data && !props.error"
+      class="domain-cmd-panel domain-cmd-actions-panel"
+      :aria-label="isFullMode ? 'Daftar semua tindakan' : 'Daftar tindakan prioritas'"
+    >
+      <header class="domain-cmd-head">
+        <div class="domain-cmd-head-left">
           <h5 class="domain-cmd-title">
             <AppIcon name="list" :size="15" />
             <span>{{ isFullMode ? 'Semua Tindakan' : 'Daftar Tindakan Prioritas' }}</span>
           </h5>
-          <div class="domain-cmd-head-side">
-            <span class="domain-cmd-meta">{{ actionsHeaderMeta }}</span>
-            <button
-              v-if="isFullMode"
-              type="button"
-              class="btn ghost domain-actions-back"
-              @click="onCloseAllActions"
-            >
-              Kembali ke ringkasan
-            </button>
-          </div>
-        </header>
-
-        <div
-          v-if="isFullMode"
-          class="domain-actions-filters"
-          role="group"
-          aria-label="Filter grup tindakan"
-        >
+          <span class="domain-cmd-total-badge" aria-label="Total tindakan">
+            {{ formatNumber(activeCounts.all) }}
+          </span>
           <button
-            v-for="opt in filterOptions"
-            :key="opt.key"
+            v-if="isFullMode"
             type="button"
-            class="domain-filter-tab"
-            :class="{ 'is-active': activeGroup === opt.key }"
-            :aria-pressed="activeGroup === opt.key"
-            :disabled="modules.salesActionsLoading"
-            @click="onSelectGroup(opt.key)"
+            class="btn ghost domain-actions-toggle-btn"
+            @click="onCloseAllActions"
           >
-            <span>{{ opt.label }}</span>
-            <span class="domain-filter-count">{{ formatNumber(opt.count) }}</span>
+            Kembali ke ringkasan
           </button>
-        </div>
-
-        <ErrorState
-          v-if="isFullMode && modules.salesActionsError"
-          :message="modules.salesActionsError"
-          :loading="modules.salesActionsLoading"
-          container-class="domain-banner domain-error"
-          button-class="btn ghost"
-          @retry="onRetryActionsList"
-        />
-
-        <div
-          v-else-if="isFullMode && modules.salesActionsLoading && !fullData"
-          class="domain-cmd-state is-loading"
-        >
-          Memuat daftar tindakan…
-        </div>
-
-        <div v-else-if="!visibleActions.length" class="domain-cmd-empty">
-          {{ emptyActionsMessage }}
-        </div>
-
-        <ul
-          v-else
-          class="domain-action-list"
-          :class="{ 'is-updating': isFullMode && modules.salesActionsLoading }"
-          role="list"
-        >
-          <li v-for="item in visibleActions" :key="item.id">
-            <button
-              type="button"
-              class="domain-action-row"
-              @click="onActionClick(item)"
-            >
-              <span class="domain-action-main">
-                <span class="domain-action-badges">
-                  <span
-                    class="domain-badge-rule"
-                    :class="item.priority_group === 'daily' ? 'is-daily' : 'is-analytic'"
-                  >
-                    {{ item.rule_label }}
-                  </span>
-                  <span v-if="item.is_demo" class="domain-badge-demo">[DEMO]</span>
-                  <span class="domain-action-customer">{{ item.customer_name }}</span>
-                </span>
-                <span class="domain-action-ref">
-                  {{ item.reference_doctype }} · {{ item.reference_name }}
-                </span>
-                <span v-if="item.summary" class="domain-action-summary">
-                  {{ item.summary }}
-                </span>
-              </span>
-              <span class="domain-action-side">
-                <span class="domain-action-amount">{{ formatActionAmount(item.amount) }}</span>
-                <span class="domain-action-timing">{{ item.timing || '—' }}</span>
-              </span>
-              <AppIcon name="chevron-right" :size="14" class="domain-action-chevron" />
-            </button>
-          </li>
-        </ul>
-
-        <div v-if="!isFullMode && activeCounts.all > 0" class="domain-actions-more">
           <button
+            v-else-if="activeCounts.all > 0"
             type="button"
-            class="btn ghost domain-actions-more-btn"
+            class="btn ghost domain-actions-toggle-btn"
             @click="onOpenAllActions"
           >
-            <span>Lihat semua tindakan ({{ formatNumber(activeCounts.all) }})</span>
-            <AppIcon name="chevron-right" :size="14" />
+            Lihat semua tindakan
           </button>
         </div>
+        <span class="domain-cmd-meta">Baca saja</span>
+      </header>
 
-        <footer v-if="isFullMode && fullData && !modules.salesActionsError" class="domain-actions-foot">
-          <span class="domain-actions-page-info">
-            Halaman {{ formatNumber(currentPage) }} dari {{ formatNumber(Math.max(1, totalPages)) }} ·
-            {{ formatNumber(activeTotal) }} item
-          </span>
-          <div class="domain-actions-pages">
-            <button
-              type="button"
-              class="btn ghost"
-              :disabled="!canPrev"
-              aria-label="Halaman sebelumnya"
-              @click="onGoToPage(currentPage - 1)"
-            >
-              Sebelumnya
-            </button>
-            <button
-              type="button"
-              class="btn ghost"
-              :disabled="!canNext"
-              aria-label="Halaman berikutnya"
-              @click="onGoToPage(currentPage + 1)"
-            >
-              Berikutnya
-            </button>
-          </div>
-        </footer>
-      </section>
-    </div>
+      <div
+        v-if="isFullMode"
+        class="domain-actions-filters"
+        role="group"
+        aria-label="Filter grup tindakan"
+      >
+        <button
+          v-for="opt in filterOptions"
+          :key="opt.key"
+          type="button"
+          class="domain-filter-tab"
+          :class="{ 'is-active': activeGroup === opt.key }"
+          :aria-pressed="activeGroup === opt.key"
+          :disabled="modules.salesActionsLoading"
+          @click="onSelectGroup(opt.key)"
+        >
+          <span>{{ opt.label }}</span>
+          <span class="domain-filter-count">{{ formatNumber(opt.count) }}</span>
+        </button>
+      </div>
+
+      <ErrorState
+        v-if="isFullMode && modules.salesActionsError"
+        :message="modules.salesActionsError"
+        :loading="modules.salesActionsLoading"
+        container-class="domain-banner domain-error"
+        button-class="btn ghost"
+        @retry="onRetryActionsList"
+      />
+
+      <div
+        v-else-if="isFullMode && modules.salesActionsLoading && !fullData"
+        class="domain-cmd-state is-loading"
+      >
+        Memuat daftar tindakan…
+      </div>
+
+      <div v-else-if="!visibleActions.length" class="domain-cmd-empty">
+        {{ emptyActionsMessage }}
+      </div>
+
+      <ul
+        v-else
+        class="domain-action-list"
+        :class="{ 'is-updating': isFullMode && modules.salesActionsLoading }"
+        role="list"
+      >
+        <li v-for="item in visibleActions" :key="item.id">
+          <button
+            type="button"
+            class="domain-action-row"
+            @click="onActionClick(item)"
+          >
+            <span class="domain-action-main">
+              <span class="domain-action-badges">
+                <span
+                  class="domain-badge-rule"
+                  :class="item.priority_group === 'daily' ? 'is-daily' : 'is-analytic'"
+                >
+                  {{ item.rule_label }}
+                </span>
+                <span v-if="item.is_demo" class="domain-badge-demo">[DEMO]</span>
+                <span class="domain-action-customer">{{ item.customer_name }}</span>
+                <span class="domain-action-ref">{{ item.reference_name }}</span>
+              </span>
+            </span>
+            <span class="domain-action-side">
+              <span class="domain-action-amount">{{ formatActionAmount(item.amount) }}</span>
+              <span class="domain-action-timing">{{ item.timing || '—' }}</span>
+            </span>
+            <AppIcon name="chevron-right" :size="14" class="domain-action-chevron" />
+          </button>
+        </li>
+      </ul>
+
+      <PaginationBar
+        v-if="isFullMode && fullData && !modules.salesActionsError && activeTotal > 0"
+        :page="currentPage"
+        :total-pages="totalPages"
+        :loading="modules.salesActionsLoading"
+        aria-label="Navigasi halaman tindakan"
+        @change="onGoToPage"
+      />
+    </section>
   </section>
 </template>

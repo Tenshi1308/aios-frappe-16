@@ -434,7 +434,14 @@ class TestDesktopDomains(IntegrationTestCase):
                     else:
                         self.assertNotIn("currency", card_out)
                     if card_def.get("action"):
-                        self.assertEqual(card_out.get("action"), card_def["action"])
+                        from aios_v1.lib.desktop_modules import resolve_preset_to_module_filters
+
+                        expected_action = dict(card_def["action"])
+                        if expected_action.get("preset"):
+                            expected_action["filters"] = resolve_preset_to_module_filters(
+                                expected_action["module"], expected_action["preset"]
+                            )
+                        self.assertEqual(card_out.get("action"), expected_action)
 
                 self.assertEqual(
                     [m["key"] for m in result["modules"]],
@@ -605,3 +612,72 @@ class TestDesktopDomains(IntegrationTestCase):
         doc.seeded = 1
         doc.save(ignore_permissions=True)
         branch_activation.clear_cache()
+
+    def test_sales_card_actions_resolve_to_regular_module_filters_and_execute(self):
+        from aios_v1.lib.sales_command_center import resolve_period_bounds
+
+        result = frappe.call(desktop_api.domain, domain="sales")
+        cards_by_key = {card["key"]: card for card in result["cards"]}
+        month_start, month_end = resolve_period_bounds("current_month")
+        roll_start, roll_end = resolve_period_bounds("rolling_90d")
+
+        expected_actions = {
+            "revenue_month": {
+                "module": "sales_invoice",
+                "preset": "current_month",
+                "filters": {"date_from": str(month_start), "date_to": str(month_end)},
+            },
+            "quotation_conversion": {
+                "module": "quotation",
+                "preset": "converted_90d",
+                "filters": {
+                    "date_from": str(roll_start),
+                    "date_to": str(roll_end),
+                    "status": "Ordered, Partially Ordered",
+                },
+            },
+            "open_orders": {
+                "module": "sales_order",
+                "preset": "open_orders",
+                "filters": {"status": "To Deliver and Bill, To Bill, To Deliver, On Hold"},
+            },
+            "pending_delivery": {
+                "module": "sales_order",
+                "preset": "pending_delivery",
+                "filters": {"status": "To Deliver and Bill, To Deliver"},
+            },
+            "pending_billing": {
+                "module": "delivery_note",
+                "preset": "pending_billing",
+                "filters": {"status": "To Bill"},
+            },
+            "receivable": {
+                "module": "sales_invoice",
+                "preset": "unpaid",
+                "filters": {"status": "Unpaid, Overdue, Partly Paid"},
+            },
+        }
+        self.assertEqual(set(cards_by_key.keys()), set(expected_actions.keys()))
+
+        for card_key, expected in expected_actions.items():
+            with self.subTest(card=card_key):
+                action = cards_by_key[card_key]["action"]
+                self.assertEqual(action, expected)
+                res = frappe.call(
+                    desktop_api.module,
+                    module=action["module"],
+                    filters=action["filters"],
+                )
+                self.assertIn("rows", res)
+                self.assertIn("pagination", res)
+                self.assertEqual(res["module"]["key"], action["module"])
+
+        # Editable & clearable via regular filters without preset
+        edited = frappe.call(
+            desktop_api.module,
+            module="sales_invoice",
+            filters={"date_from": str(month_start), "status": "Overdue"},
+        )
+        cleared = frappe.call(desktop_api.module, module="sales_invoice", filters={})
+        self.assertIn("rows", edited)
+        self.assertIn("rows", cleared)

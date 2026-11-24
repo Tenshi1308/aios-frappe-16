@@ -25,6 +25,7 @@ from aios_v1.lib.desktop_modules import (
     get_module_definition,
     get_module_detail_spec,
     get_module_presets,
+    resolve_preset_to_module_filters,
 )
 from aios_v1.lib.error_utils import log_exception, sanitize_text
 from aios_v1.lib.sales_command_center import (
@@ -274,6 +275,12 @@ def _read_filters(module: dict, value) -> dict:
             date_values[key] = (definition["field"], parsed.isoformat())
         elif definition["operator"] == "like":
             filters[definition["field"]] = ["like", f"%{raw}%"]
+        elif key == "status" and definition["operator"] == "=" and "," in raw:
+            parts = [part.strip() for part in raw.split(",") if part.strip()]
+            if len(parts) > 1:
+                filters[definition["field"]] = ["in", parts]
+            elif len(parts) == 1:
+                filters[definition["field"]] = [definition["operator"], parts[0]]
         else:
             filters[definition["field"]] = [definition["operator"], raw]
 
@@ -430,6 +437,17 @@ def _query_domain_card_aggregate(doctype: str, aggregate: str, field: str, filte
     return (rows[0].get("value") if rows else 0) or 0
 
 
+def _build_domain_card_action(action_spec: dict | None) -> dict | None:
+    if not action_spec:
+        return None
+    action = dict(action_spec)
+    preset_key = action.get("preset")
+    module_key = action.get("module")
+    if isinstance(module_key, str) and isinstance(preset_key, str) and preset_key.strip():
+        action["filters"] = resolve_preset_to_module_filters(module_key, preset_key.strip())
+    return action
+
+
 def _domain_card_value(card: dict, company_id: str, currency: str) -> dict:
     doctype = card["doctype"]
     base_filters = dict(card["filters"])
@@ -452,8 +470,9 @@ def _domain_card_value(card: dict, company_id: str, currency: str) -> dict:
             "previous_value": conv["previous_value"],
             "breakdown": conv["breakdown"],
         }
-        if card.get("action"):
-            item["action"] = dict(card["action"])
+        action = _build_domain_card_action(card.get("action"))
+        if action:
+            item["action"] = action
         return item
     if calculator:
         log_exception("AIOS Desktop Catalog", context=f"Calculator kartu tidak dikenal: {calculator}.")
@@ -485,8 +504,9 @@ def _domain_card_value(card: dict, company_id: str, currency: str) -> dict:
         item["delta_percent"] = compute_delta_percent(float(value), previous_value)
     if card["format"] == "currency":
         item["currency"] = currency
-    if card.get("action"):
-        item["action"] = dict(card["action"])
+    action = _build_domain_card_action(card.get("action"))
+    if action:
+        item["action"] = action
     return item
 
 

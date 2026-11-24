@@ -365,10 +365,19 @@ class TestSalesCards(_SalesCommandCenterTestBase):
         rev = cards_by_key["revenue_month"]
         self.assertEqual(rev["format"], "currency")
         self.assertEqual(rev["currency"], self.currency)
+        from aios_v1.lib.desktop_modules import resolve_preset_to_module_filters
+
         self.assertEqual(rev["value"], 800_000.0)
         self.assertEqual(rev["previous_value"], 500_000.0)
         self.assertEqual(rev["delta_percent"], 60.0)
-        self.assertEqual(rev["action"], {"module": "sales_invoice", "preset": "current_month"})
+        self.assertEqual(
+            rev["action"],
+            {
+                "module": "sales_invoice",
+                "preset": "current_month",
+                "filters": resolve_preset_to_module_filters("sales_invoice", "current_month"),
+            },
+        )
 
         # Cancel previous month invoice -> previous_value = 0.0 -> delta_percent is None (no ZeroDivisionError)
         frappe.set_user("Administrator")
@@ -476,10 +485,19 @@ class TestSalesCards(_SalesCommandCenterTestBase):
         conv_card = {c["key"]: c for c in domain_res["cards"]}["quotation_conversion"]
         self.assertEqual(conv_card["format"], "percent")
         self.assertEqual(conv_card["value"], 40.0)
+        from aios_v1.lib.desktop_modules import resolve_preset_to_module_filters
+
         self.assertEqual(conv_card["previous_value"], 100.0)
         self.assertEqual(conv_card["delta_percent"], -60.0)
         self.assertEqual(conv_card["breakdown"], res["breakdown"])
-        self.assertEqual(conv_card["action"], {"module": "quotation", "preset": "converted_90d"})
+        self.assertEqual(
+            conv_card["action"],
+            {
+                "module": "quotation",
+                "preset": "converted_90d",
+                "filters": resolve_preset_to_module_filters("quotation", "converted_90d"),
+            },
+        )
 
         # 8. Fallback branch: empty Sales Order Item.prevdoc_docname -> status_fallback (Ordered=100%, Partially Ordered=50%, others=0%)
         frappe.set_user("Administrator")
@@ -543,22 +561,46 @@ class TestSalesCards(_SalesCommandCenterTestBase):
         payload = frappe.call(desktop_api.domain, domain="sales")
         cards = {c["key"]: c for c in payload["cards"]}
 
+        from aios_v1.lib.desktop_modules import resolve_preset_to_module_filters
+
         self.assertEqual(cards["open_orders"]["value"], 1)
-        self.assertEqual(cards["open_orders"]["action"], {"module": "sales_order", "preset": "open_orders"})
+        self.assertEqual(
+            cards["open_orders"]["action"],
+            {
+                "module": "sales_order",
+                "preset": "open_orders",
+                "filters": resolve_preset_to_module_filters("sales_order", "open_orders"),
+            },
+        )
         self.assertEqual(cards["pending_delivery"]["value"], 1)
         self.assertEqual(cards["pending_delivery"]["format"], "number")
         self.assertEqual(
             cards["pending_delivery"]["action"],
-            {"module": "sales_order", "preset": "pending_delivery"},
+            {
+                "module": "sales_order",
+                "preset": "pending_delivery",
+                "filters": resolve_preset_to_module_filters("sales_order", "pending_delivery"),
+            },
         )
         self.assertEqual(cards["pending_billing"]["value"], 1)
         self.assertEqual(cards["pending_billing"]["format"], "number")
         self.assertEqual(
             cards["pending_billing"]["action"],
-            {"module": "delivery_note", "preset": "pending_billing"},
+            {
+                "module": "delivery_note",
+                "preset": "pending_billing",
+                "filters": resolve_preset_to_module_filters("delivery_note", "pending_billing"),
+            },
         )
         self.assertEqual(cards["receivable"]["value"], 200_000.0)
-        self.assertEqual(cards["receivable"]["action"], {"module": "sales_invoice", "preset": "unpaid"})
+        self.assertEqual(
+            cards["receivable"]["action"],
+            {
+                "module": "sales_invoice",
+                "preset": "unpaid",
+                "filters": resolve_preset_to_module_filters("sales_invoice", "unpaid"),
+            },
+        )
 
 
 class TestSalesCommandCenterPayload(_SalesCommandCenterTestBase):

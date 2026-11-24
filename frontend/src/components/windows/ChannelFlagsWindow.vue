@@ -14,6 +14,7 @@ import { reportClientError } from '../../api/client';
 import { formatDateTime } from '../../utils/format';
 import AppIcon from '../base/AppIcon.vue';
 import ErrorState from '../base/ErrorState.vue';
+import PaginationBar from '../base/PaginationBar.vue';
 
 const session = useSessionStore();
 const wm = useWindowManager();
@@ -219,27 +220,14 @@ onUnmounted(() => window.clearInterval(timer));
       </TransitionGroup>
 
       <!-- Order pagination controls below order list -->
-      <footer v-if="orderTotal > 0" class="cf-pagination">
-        <button
-          class="cf-btn cf-page-btn"
-          type="button"
-          aria-label="Halaman sebelumnya"
-          :disabled="orderPage <= 1 || loading"
-          @click="changeOrderPage(orderPage - 1)"
-        >
-          <AppIcon name="chevron-left" :size="14" />
-        </button>
-        <span class="cf-page-info">{{ orderPage }} / {{ orderTotalPages }}</span>
-        <button
-          class="cf-btn cf-page-btn"
-          type="button"
-          aria-label="Halaman berikutnya"
-          :disabled="orderPage >= orderTotalPages || loading"
-          @click="changeOrderPage(orderPage + 1)"
-        >
-          <AppIcon name="chevron-right" :size="14" />
-        </button>
-      </footer>
+      <PaginationBar
+        v-if="orderTotal > 0"
+        :page="orderPage"
+        :total-pages="orderTotalPages"
+        :loading="loading"
+        aria-label="Navigasi halaman notifikasi pesanan"
+        @change="changeOrderPage"
+      />
     </template>
   </div>
 </template>
@@ -427,33 +415,5 @@ onUnmounted(() => window.clearInterval(timer));
 .cf-close:disabled {
   opacity: 0.65;
   cursor: wait;
-}
-.cf-pagination {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-6) var(--space-10);
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-6);
-  background: var(--surface-1);
-  font-size: var(--fs-12);
-  flex-shrink: 0;
-  margin-top: auto;
-}
-.cf-page-info {
-  color: var(--muted);
-  font-weight: var(--fw-500);
-}
-.cf-page-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-4) var(--space-8);
-  min-width: 28px;
-  min-height: 28px;
-}
-.cf-page-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 </style>

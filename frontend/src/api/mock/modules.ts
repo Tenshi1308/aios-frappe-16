@@ -358,7 +358,11 @@ export async function fetchDomain(key: string): Promise<DomainDetailData> {
                 currency: 'IDR',
                 previous_value: 290000,
                 delta_percent: 25.17,
-                action: { module: 'sales_invoice', preset: 'current_month' },
+                action: {
+                  module: 'sales_invoice',
+                  preset: 'current_month',
+                  filters: { date_from: '2026-11-01', date_to: '2026-11-30' },
+                },
               },
               {
                 key: 'quotation_conversion',
@@ -375,28 +379,48 @@ export async function fetchDomain(key: string): Promise<DomainDetailData> {
                   qty_conversion_percent: 75,
                   qty_source: 'sales_order_item',
                 },
-                action: { module: 'quotation', preset: 'converted_90d' },
+                action: {
+                  module: 'quotation',
+                  preset: 'converted_90d',
+                  filters: {
+                    date_from: '2026-08-27',
+                    date_to: '2026-11-24',
+                    status: 'Ordered, Partially Ordered',
+                  },
+                },
               },
               {
                 key: 'open_orders',
                 label: 'Order terbuka',
                 value: 2,
                 format: 'number',
-                action: { module: 'sales_order', preset: 'open_orders' },
+                action: {
+                  module: 'sales_order',
+                  preset: 'open_orders',
+                  filters: { status: 'To Deliver and Bill, To Bill, To Deliver, On Hold' },
+                },
               },
               {
                 key: 'pending_delivery',
                 label: 'Pending kirim',
                 value: 1,
                 format: 'number',
-                action: { module: 'sales_order', preset: 'pending_delivery' },
+                action: {
+                  module: 'sales_order',
+                  preset: 'pending_delivery',
+                  filters: { status: 'To Deliver and Bill, To Deliver' },
+                },
               },
               {
                 key: 'pending_billing',
                 label: 'Pending tagih',
                 value: 1,
                 format: 'number',
-                action: { module: 'delivery_note', preset: 'pending_billing' },
+                action: {
+                  module: 'delivery_note',
+                  preset: 'pending_billing',
+                  filters: { status: 'To Bill' },
+                },
               },
               {
                 key: 'receivable',
@@ -404,7 +428,11 @@ export async function fetchDomain(key: string): Promise<DomainDetailData> {
                 value: 316000,
                 format: 'currency',
                 currency: 'IDR',
-                action: { module: 'sales_invoice', preset: 'unpaid' },
+                action: {
+                  module: 'sales_invoice',
+                  preset: 'unpaid',
+                  filters: { status: 'Unpaid, Overdue, Partly Paid' },
+                },
               },
             ],
     modules: isFinance

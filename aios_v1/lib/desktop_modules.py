@@ -1,8 +1,9 @@
 """Server-owned, read-only catalog for Ekasa Desk Sales and Finance modules."""
 
 from copy import deepcopy
+from datetime import date
 
-from aios_v1.lib.sales_command_center import SUPPORTED_CARD_PERIODS
+from aios_v1.lib.sales_command_center import SUPPORTED_CARD_PERIODS, resolve_period_bounds
 from aios_v1.permissions import ERP_CLIENT_DOCTYPES
 
 _MODULES = (
@@ -819,6 +820,7 @@ MODULE_PRESET_FILTERS = {
         "unpaid": {
             "label": "Belum dibayar",
             "filters": {"outstanding_amount": [">", 0]},
+            "ui_status": ("Unpaid", "Overdue", "Partly Paid"),
         },
     },
     "quotation": {
@@ -837,6 +839,7 @@ MODULE_PRESET_FILTERS = {
         "open_orders": {
             "label": "Order aktif",
             "filters": {"status": ["not in", ["Closed", "Completed"]]},
+            "ui_status": ("To Deliver and Bill", "To Bill", "To Deliver", "On Hold"),
         },
         "pending_delivery": {
             "label": "Pending kirim",
@@ -854,6 +857,7 @@ MODULE_PRESET_FILTERS = {
                 "per_billed": ["<", 100],
                 "status": ["not in", ["Closed", "Completed", "Return", "Return Issued"]],
             },
+            "ui_status": ("To Bill",),
         },
     },
 }
@@ -1144,6 +1148,39 @@ def get_module_presets(module_key: str) -> dict:
     if not get_module_definition(module_key):
         return {}
     return deepcopy(MODULE_PRESET_FILTERS.get(module_key, {}))
+
+
+def resolve_preset_to_module_filters(
+    module_key: str,
+    preset_key: str,
+    today: date | None = None,
+) -> dict[str, str]:
+    """Convert a server-owned preset definition into regular UI module filters (`date_from`, `date_to`, `status`)."""
+    presets = get_module_presets(module_key)
+    preset_spec = presets.get(preset_key)
+    if not preset_spec:
+        raise ValueError(f"Preset {preset_key!r} tidak tersedia untuk modul {module_key!r}.")
+
+    resolved: dict[str, str] = {}
+    if preset_spec.get("period") and preset_spec.get("date_field"):
+        start_dt, end_dt = resolve_period_bounds(preset_spec["period"], today=today)
+        resolved["date_from"] = str(start_dt)
+        resolved["date_to"] = str(end_dt)
+
+    ui_status = preset_spec.get("ui_status")
+    if ui_status:
+        resolved["status"] = ", ".join(str(s) for s in ui_status if str(s).strip())
+        return resolved
+
+    raw_status = (preset_spec.get("filters") or {}).get("status")
+    if isinstance(raw_status, (list, tuple)) and len(raw_status) == 2:
+        op, target = raw_status
+        if str(op).strip().lower() == "in" and isinstance(target, (list, tuple)):
+            resolved["status"] = ", ".join(str(s) for s in target if str(s).strip())
+    elif isinstance(raw_status, str) and raw_status.strip():
+        resolved["status"] = raw_status.strip()
+
+    return resolved
 
 
 def get_module_detail_spec(module_key: str) -> dict | None:

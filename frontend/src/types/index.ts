@@ -263,6 +263,13 @@ export interface QuotationConversionBreakdown {
 export interface DomainCardAction {
   module: string;
   preset?: string;
+  filters?: ModuleFilters;
+}
+
+export interface DocumentActionContext {
+  summary?: string;
+  ruleLabel?: string;
+  timing?: string;
 }
 
 export interface DomainCard {

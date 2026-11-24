@@ -64,14 +64,18 @@ function openSettings() {
           type="button"
           @click="openDomain(d.key)"
         >
-          <span class="tile lg" :style="{ background: `var(--${d.color_token})` }">
-            <AgentAvatar
-              v-if="isFintoBrand && d.key"
-              :branch-key="d.key"
-              :name="d.label"
-              size="lg"
-            />
-            <AppIcon v-else :name="d.icon || 'tag'" :size="20" />
+          <span
+            class="tile lg"
+            :data-domain-key="d.key || undefined"
+            :style="
+              !isFintoBrand && d.color_token
+                ? { background: `var(--${d.color_token})` }
+                : isFintoBrand && d.color_token
+                  ? { '--tile-glyph': `var(--${d.color_token})` }
+                  : undefined
+            "
+          >
+            <AppIcon :name="d.icon || 'tag'" :size="20" />
           </span>
           <span>{{ d.label }}</span>
         </button>

@@ -24,6 +24,10 @@ DOMAIN_WINDOW_VUE = FRONTEND_SRC / "components" / "domain" / "DomainWindow.vue"
 DOMAIN_COMMAND_SECTION_VUE = FRONTEND_SRC / "components" / "domain" / "DomainCommandSection.vue"
 SALES_MONTHLY_CHART_VUE = FRONTEND_SRC / "components" / "domain" / "SalesMonthlyChart.vue"
 DOCUMENT_DETAIL_WINDOW_VUE = FRONTEND_SRC / "components" / "windows" / "DocumentDetailWindow.vue"
+PAGINATION_BAR_VUE = FRONTEND_SRC / "components" / "base" / "PaginationBar.vue"
+CHANNEL_FLAGS_WINDOW_VUE = FRONTEND_SRC / "components" / "windows" / "ChannelFlagsWindow.vue"
+PENDING_DRAFTS_WINDOW_VUE = FRONTEND_SRC / "components" / "windows" / "PendingDraftsWindow.vue"
+START_MENU_VUE = FRONTEND_SRC / "components" / "shell" / "StartMenu.vue"
 SETTINGS_WINDOW_VUE = FRONTEND_SRC / "components" / "windows" / "SettingsWindow.vue"
 INSIGHTS_WINDOW_VUE = FRONTEND_SRC / "components" / "windows" / "InsightsWindow.vue"
 INSIGHTS_FILTER_TS = FRONTEND_SRC / "composables" / "insightsFilter.ts"
@@ -62,6 +66,7 @@ class TestSalesCommandCenterFrontendTask4(unittest.TestCase):
 		for symbol in (
 			"QuotationConversionBreakdown",
 			"DomainCardAction",
+			"DocumentActionContext",
 			"ModulePresetLabel",
 			"SalesCommandCenterData",
 			"MonthlySalesPoint",
@@ -71,6 +76,11 @@ class TestSalesCommandCenterFrontendTask4(unittest.TestCase):
 			"DocumentDetailData",
 		):
 			self.assertIn(symbol, types_src, f"Missing type {symbol} in types/index.ts")
+
+		card_action_block = _extract_brace_block(types_src, r"export interface DomainCardAction\s*\{")
+		self.assertIsNotNone(card_action_block)
+		assert card_action_block is not None
+		self.assertIn("filters?:", card_action_block)
 
 		domain_card_block = _extract_brace_block(types_src, r"export interface DomainCard\s*\{")
 		self.assertIsNotNone(domain_card_block)
@@ -187,26 +197,25 @@ class TestSalesCommandCenterFrontendTask4(unittest.TestCase):
 		self.assertIsNotNone(open_doc_block, "openDocument not found in stores/modules.ts")
 		assert open_doc_block is not None
 		self.assertIn("`doc:${moduleKey}:${docName}`", open_doc_block)
+		self.assertIn("documentContextByKey", store_src)
+		self.assertIn("documentContextFor", store_src)
 		self.assertIn("documentFor", store_src)
 		self.assertIn("isDocumentLoading", store_src)
 		self.assertIn("documentErrorFor", store_src)
 
-	def test_module_window_supports_preset_chip_and_clickable_rows(self) -> None:
+	def test_module_window_uses_regular_filters_without_preset_chip_and_shared_pagination(self) -> None:
 		vue_src = MODULE_WINDOW_VUE.read_text(encoding="utf-8")
 
-		self.assertIn("mod-preset-chip", vue_src)
-		self.assertIn("Hapus preset", vue_src)
-		self.assertIn("preset_labels", vue_src)
-		self.assertIn("onClearPreset", vue_src)
+		self.assertNotIn("mod-preset-chip", vue_src)
+		self.assertNotIn("Hapus preset", vue_src)
+		self.assertNotIn("onClearPreset", vue_src)
+		self.assertIn("<PaginationBar", vue_src)
 
-		# Conflicting manual filters drop preset, while party/name preserve it.
 		payload_block = _extract_brace_block(vue_src, r"function currentFiltersPayload\([^)]*\)[^{]*\{")
 		self.assertIsNotNone(payload_block)
 		assert payload_block is not None
-		self.assertIn("date_from", payload_block)
-		self.assertIn("date_to", payload_block)
-		self.assertIn("status", payload_block)
-		self.assertIn("preset", payload_block)
+		self.assertIn("filterDefs.value", payload_block)
+		self.assertNotIn("payload.preset", payload_block)
 
 		self.assertIn("mod-row-clickable", vue_src)
 		self.assertIn("has_detail", vue_src)
@@ -308,6 +317,7 @@ class TestSalesCommandCenterFrontendTask6(unittest.TestCase):
 		for symbol in (
 			"useModulesStore",
 			"documentFor",
+			"documentContextFor",
 			"isDocumentLoading",
 			"documentErrorFor",
 			"refreshDocument",
@@ -318,6 +328,8 @@ class TestSalesCommandCenterFrontendTask6(unittest.TestCase):
 			"ErrorState",
 		):
 			self.assertIn(symbol, doc_src, f"DocumentDetailWindow.vue missing {symbol}")
+		self.assertIn("actionContext?.summary", doc_src)
+		self.assertIn("doc-action-context", doc_src)
 
 		# Read-only fields & items table, mutually exclusive error/loading/detail, "Buka di daftar modul", and "Tanya agent"
 		self.assertIn('v-if="error"', doc_src)
@@ -372,12 +384,26 @@ class TestSalesCommandCenterFrontendTask7(unittest.TestCase):
 		self.assertIn("domain-card is-clickable", win_src)
 		self.assertIn("onCardClick(card)", win_src)
 		self.assertIn("modules.openModule(", win_src)
-		self.assertIn("preset:", win_src)
+		self.assertIn("card.action.filters", win_src)
+		self.assertNotIn("{ preset:", win_src)
 		self.assertIn("'percent'", win_src)
 		self.assertIn("delta_percent", win_src)
 		self.assertIn("card.breakdown", win_src)
+		self.assertIn("breakdownTooltip(card)", win_src)
 		for label in ("Penuh", "Sebagian", "Tidak konversi", "Menunggu"):
 			self.assertIn(label, win_src)
+		# Layout ordering: KPI cards -> overview (chart+briefing) -> Shortcuts -> Tanya agent -> actions
+		self.assertIn('section="overview"', win_src)
+		self.assertIn('section="actions"', win_src)
+		idx_cards = win_src.index("domain-cards")
+		idx_overview = win_src.index('section="overview"')
+		idx_shortcuts = win_src.index(">Shortcuts</h3>")
+		idx_ask = win_src.index("domain-ask")
+		idx_actions = win_src.index('section="actions"')
+		self.assertLess(idx_cards, idx_overview)
+		self.assertLess(idx_overview, idx_shortcuts)
+		self.assertLess(idx_shortcuts, idx_ask)
+		self.assertLess(idx_ask, idx_actions)
 		self.assertIn("refreshSalesCommandCenter(true)", win_src)
 		self.assertIn("clearProactiveUnread()", win_src)
 		self.assertIn("<ErrorState", win_src)
@@ -563,23 +589,64 @@ class TestSalesCommandCenterPaginationContract(unittest.TestCase):
 		for action_name in ("openSalesActionsList", "closeSalesActionsList", "loadSalesActionsPage"):
 			self.assertIn(action_name, store_src, f"stores/modules.ts missing {action_name}")
 
-		# 4. UI: max 5 daily summary items, Lihat semua tindakan CTA, group filter tabs, indicator + Prev/Next, ErrorState
+		# 4. UI: max 5 daily summary items, top-left Lihat semua / Kembali toggle + single total,
+		#    short 2-line action rows without inline summary, group filter tabs, shared PaginationBar
 		self.assertIn("SUMMARY_DAILY_LIMIT = 5", cmd_src)
+		self.assertIn("domain-cmd-head-left", cmd_src)
+		self.assertIn("domain-cmd-total-badge", cmd_src)
+		self.assertIn("domain-actions-toggle-btn", cmd_src)
 		self.assertIn("Lihat semua tindakan", cmd_src)
 		self.assertIn("Kembali ke ringkasan", cmd_src)
-		for label in ("Semua", "Harian", "Analitik", "Halaman", "Sebelumnya", "Berikutnya"):
+		self.assertNotIn("domain-action-summary", cmd_src)
+		self.assertNotIn("domain-actions-more", cmd_src)
+		self.assertIn("summary: item.summary", cmd_src)
+		for label in ("Semua", "Harian", "Analitik"):
 			self.assertIn(label, cmd_src, f"DomainCommandSection.vue missing {label}")
-		self.assertIn("canPrev", cmd_src)
-		self.assertIn("canNext", cmd_src)
-		self.assertNotIn("pageSlots", cmd_src)
-		self.assertNotIn("domain-page-btn", cmd_src)
-		self.assertNotIn("domain-page-btn", base_src)
+		for legacy in ("Sebelumnya", "Berikutnya", "pageSlots", "domain-page-btn"):
+			self.assertNotIn(legacy, cmd_src, f"Legacy pagination token found in DomainCommandSection.vue: {legacy}")
+		self.assertIn("<PaginationBar", cmd_src)
 		self.assertIn("modules.salesActionsError", cmd_src)
-		self.assertIn(".domain-actions-more-btn", base_src)
 		self.assertIn(".domain-filter-tab", base_src)
-		self.assertIn(".domain-actions-foot", base_src)
+		self.assertIn(".domain-cmd-head-left", base_src)
 		self.assertEqual(COLOR_LITERAL_RE.findall(cmd_src), [])
 		self.assertEqual(COLOR_LITERAL_RE.findall(base_src), [])
+
+	def test_shared_pagination_bar_used_everywhere_and_start_menu_and_drafts_table(self) -> None:
+		# Shared PaginationBar format "< X / Y >"
+		self.assertTrue(PAGINATION_BAR_VUE.exists(), "PaginationBar.vue missing")
+		pg_src = PAGINATION_BAR_VUE.read_text(encoding="utf-8")
+		self.assertIn("chevron-left", pg_src)
+		self.assertIn("chevron-right", pg_src)
+		self.assertIn(" / ", pg_src)
+		self.assertEqual(COLOR_LITERAL_RE.findall(pg_src), [])
+
+		for comp_name, comp_path in (
+			("DomainCommandSection.vue", DOMAIN_COMMAND_SECTION_VUE),
+			("ModuleWindow.vue", MODULE_WINDOW_VUE),
+			("ChannelFlagsWindow.vue", CHANNEL_FLAGS_WINDOW_VUE),
+		):
+			src = comp_path.read_text(encoding="utf-8")
+			self.assertIn("PaginationBar", src, f"{comp_name} missing PaginationBar")
+			self.assertIn("<PaginationBar", src, f"{comp_name} missing <PaginationBar")
+			self.assertNotIn("Sebelumnya", src, f"{comp_name} still contains old Sebelumnya pagination")
+			self.assertNotIn("Berikutnya", src, f"{comp_name} still contains old Berikutnya pagination")
+			self.assertEqual(COLOR_LITERAL_RE.findall(src), [])
+
+		# StartMenu Bidang uses AppIcon synced with DesktopView (not AgentAvatar in mod-grid)
+		start_src = START_MENU_VUE.read_text(encoding="utf-8")
+		bidang_section = start_src.split('class="mod-grid"')[1].split("<h4>AI agents</h4>")[0]
+		self.assertIn("<AppIcon", bidang_section)
+		self.assertIn("d.icon", bidang_section)
+		self.assertNotIn("AgentAvatar", bidang_section)
+		self.assertEqual(COLOR_LITERAL_RE.findall(start_src), [])
+
+		# PendingDraftsWindow uses table with required columns and keeps tabs & actions
+		pd_src = PENDING_DRAFTS_WINDOW_VUE.read_text(encoding="utf-8")
+		self.assertIn("<table", pd_src)
+		for col in ("Tipe", "Nama", "Cabang", "Dibuat", "Kedaluwarsa", "Status"):
+			self.assertIn(f"<th>{col}</th>", pd_src, f"PendingDraftsWindow missing table header {col}")
+		self.assertIn("pd-table", pd_src)
+		self.assertEqual(COLOR_LITERAL_RE.findall(pd_src), [])
 
 
 if __name__ == "__main__":

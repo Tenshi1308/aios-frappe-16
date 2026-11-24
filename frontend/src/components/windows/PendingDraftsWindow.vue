@@ -223,74 +223,97 @@ onMounted(() => {
               : 'Tidak ada draft yang menunggu persetujuan.'
         }}
       </div>
-      <template v-else>
-        <div v-for="d in visibleDrafts" :key="d.name" class="pd-item">
-          <button type="button" class="pd-row-main" @click="openCard(d.name)">
-            <span class="pd-title-row">
-              <b>{{ d.type }} · {{ d.name }}</b>
-              <span v-if="isRowExpired(d) && d.status === 'PENDING_APPROVAL'" class="pd-expired-badge">Kedaluwarsa</span>
-              <span v-if="activeFilter !== 'PENDING_APPROVAL'" class="pd-status-tag" :class="d.status.toLowerCase()">
-                {{ statusLabel(d.status) }}
-              </span>
-            </span>
-            <small>
-              <template v-if="d.branch">{{ d.branch }} · </template>
-              <template v-if="activeFilter === 'HISTORY'">
-                dibuat {{ formatDateTime(d.creation) }}
-                <template v-if="d.modified"> · diperbarui {{ formatDateTime(d.modified) }}</template>
-              </template>
-              <template v-else>
-                dibuat {{ formatDateTime(d.creation) }} · kedaluwarsa {{ formatDateTime(d.expires_at) }}
-              </template>
-            </small>
-          </button>
-          <a
-            v-if="d.status === 'EXECUTED' && d.document_doctype && d.document_name"
-            class="pd-doc-link"
-            :href="documentUrl(d)"
-            target="_blank"
-            rel="noopener noreferrer"
-            @click.stop
-          >
-            <AppIcon name="external-link" :size="12" />
-            <span>{{ d.document_doctype }} · {{ d.document_name }}</span>
-          </a>
-          <div v-if="d.status === 'PENDING_APPROVAL' && isRowExpired(d)" class="pd-row-actions">
-            <Transition name="t-pop" mode="out-in">
-              <div v-if="confirmingCloseId === d.name" key="confirm" class="pd-row-actions">
+      <div v-else class="pd-table-wrap">
+        <table class="pd-table">
+          <thead>
+            <tr>
+              <th>Tipe</th>
+              <th>Nama</th>
+              <th>Cabang</th>
+              <th>Dibuat</th>
+              <th>Kedaluwarsa</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="d in visibleDrafts"
+              :key="d.name"
+              class="pd-row-clickable"
+              tabindex="0"
+              @click="openCard(d.name)"
+              @keydown.enter.prevent="openCard(d.name)"
+            >
+              <td>{{ d.type }}</td>
+              <td>
                 <button
                   type="button"
-                  class="pd-action-btn confirm"
-                  :disabled="closingId === d.name"
-                  :aria-label="`Konfirmasi tutup draf ${d.name}`"
-                  @click="confirmClose(d.name)"
+                  class="pd-row-main"
+                  @click.stop="openCard(d.name)"
                 >
-                  {{ closingId === d.name ? 'Menutup…' : 'Konfirmasi Tutup' }}
+                  <b>{{ d.name }}</b>
                 </button>
-                <button
-                  type="button"
-                  class="pd-action-btn"
-                  :disabled="closingId === d.name"
-                  @click="confirmingCloseId = null"
-                >
-                  Batal
-                </button>
-              </div>
-              <button
-                v-else
-                key="close"
-                type="button"
-                class="pd-action-btn"
-                :disabled="closingId !== null"
-                :aria-label="`Tutup draf ${d.name}`"
-                @click="confirmingCloseId = d.name"
-              >
-                Tutup
-              </button>
-            </Transition>
-          </div>
-        </div>
-      </template>
+              </td>
+              <td>{{ d.branch || '—' }}</td>
+              <td class="pd-date-cell">{{ formatDateTime(d.creation) }}</td>
+              <td class="pd-date-cell">{{ d.expires_at ? formatDateTime(d.expires_at) : '—' }}</td>
+              <td>
+                <div class="pd-status-cell">
+                  <span v-if="isRowExpired(d) && d.status === 'PENDING_APPROVAL'" class="pd-expired-badge">Kedaluwarsa</span>
+                  <span v-else class="pd-status-tag" :class="d.status.toLowerCase()">
+                    {{ statusLabel(d.status) }}
+                  </span>
+                  <a
+                    v-if="d.status === 'EXECUTED' && d.document_doctype && d.document_name"
+                    class="pd-doc-link"
+                    :href="documentUrl(d)"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    @click.stop
+                  >
+                    <AppIcon name="external-link" :size="12" />
+                    <span>{{ d.document_doctype }} · {{ d.document_name }}</span>
+                  </a>
+                  <div v-if="d.status === 'PENDING_APPROVAL' && isRowExpired(d)" class="pd-row-actions" @click.stop>
+                    <Transition name="t-pop" mode="out-in">
+                      <div v-if="confirmingCloseId === d.name" key="confirm" class="pd-row-actions">
+                        <button
+                          type="button"
+                          class="pd-action-btn confirm"
+                          :disabled="closingId === d.name"
+                          :aria-label="`Konfirmasi tutup draf ${d.name}`"
+                          @click="confirmClose(d.name)"
+                        >
+                          {{ closingId === d.name ? 'Menutup…' : 'Konfirmasi Tutup' }}
+                        </button>
+                        <button
+                          type="button"
+                          class="pd-action-btn"
+                          :disabled="closingId === d.name"
+                          @click="confirmingCloseId = null"
+                        >
+                          Batal
+                        </button>
+                      </div>
+                      <button
+                        v-else
+                        key="close"
+                        type="button"
+                        class="pd-action-btn"
+                        :disabled="closingId !== null"
+                        :aria-label="`Tutup draf ${d.name}`"
+                        @click="confirmingCloseId = d.name"
+                      >
+                        Tutup
+                      </button>
+                    </Transition>
+                  </div>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   </div>
 </template>
@@ -408,9 +431,62 @@ onMounted(() => {
   outline-offset: 2px;
 }
 .pd-panel {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-8);
+}
+.pd-table-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-10);
+  background: var(--surface);
+}
+.pd-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-12-5);
+}
+.pd-table th,
+.pd-table td {
+  padding: var(--space-8) var(--space-10);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: middle;
+}
+.pd-table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: var(--fs-11);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-weight: var(--fw-700);
+}
+.pd-row-clickable {
+  cursor: pointer;
+  transition: background var(--dur-15) ease;
+}
+.pd-row-clickable:hover,
+.pd-row-clickable:focus-visible {
+  background: var(--hover);
+  outline: none;
+}
+.pd-date-cell {
+  font-size: var(--fs-11-5);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pd-status-cell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-6);
 }
 .pd-error {
   display: flex;
@@ -447,27 +523,7 @@ onMounted(() => {
   opacity: 0.65;
   cursor: wait;
 }
-.pd-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-8);
-  padding: var(--space-9) var(--space-11);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-6);
-  background: var(--surface-2);
-  transition: background var(--dur-15) ease;
-  animation: rise2 var(--dur-20) ease-out;
-}
-.pd-item:hover {
-  background: var(--hover);
-}
 .pd-row-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
   padding: 0;
   border: none;
   background: transparent;
@@ -476,18 +532,9 @@ onMounted(() => {
   text-align: left;
   cursor: pointer;
 }
-.pd-title-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-6);
-}
-.pd-item b {
+.pd-row-main b {
   font-size: var(--fs-12);
-}
-.pd-item small {
-  color: var(--muted);
-  font-size: var(--fs-11);
+  font-weight: var(--fw-600);
 }
 .pd-expired-badge {
   display: inline-flex;

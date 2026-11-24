@@ -1830,6 +1830,35 @@ class TestDesktopModules(IntegrationTestCase):
             )
         self.assertIn("tidak aktif", str(ctx.exception))
 
+    def test_multi_status_comma_filter_works_via_regular_status_field(self):
+        captured = []
+
+        def fake_get_list(doctype, fields=None, filters=None, **kwargs):
+            captured.append((doctype, fields, dict(filters or {}), kwargs))
+            if fields and isinstance(fields[0], dict):
+                return [{"total": 0, "value": 0}]
+            return []
+
+        with patch("aios_v1.api.desktop.frappe.get_list", side_effect=fake_get_list):
+            frappe.call(
+                desktop_api.list,
+                module="sales_invoice",
+                doctype="Sales Invoice",
+                filters=json.dumps({"status": "Unpaid, Overdue, Partly Paid"}),
+            )
+            row_call = next(c for c in captured if c[1] and not isinstance(c[1][0], dict))
+            self.assertEqual(row_call[2]["status"], ["in", ["Unpaid", "Overdue", "Partly Paid"]])
+
+            captured.clear()
+            frappe.call(
+                desktop_api.list,
+                module="delivery_note",
+                doctype="Delivery Note",
+                filters=json.dumps({"status": "To Bill"}),
+            )
+            dn_call = next(c for c in captured if c[1] and not isinstance(c[1][0], dict))
+            self.assertEqual(dn_call[2]["status"], ["=", "To Bill"])
+
     def test_preset_rejects_conflicting_manual_filters_and_allows_non_colliding_filters(self):
         from aios_v1.lib.sales_command_center import resolve_period_bounds
 
