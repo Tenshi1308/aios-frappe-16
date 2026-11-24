@@ -3,18 +3,29 @@
 Runs without Frappe or node_modules by inspecting TypeScript/Vue source files directly.
 """
 
+import json
 import re
 import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-FRONTEND_SRC = REPO_ROOT / "frontend" / "src"
+FRONTEND_DIR = REPO_ROOT / "frontend"
+FRONTEND_SRC = FRONTEND_DIR / "src"
+PACKAGE_JSON = FRONTEND_DIR / "package.json"
+TOKENS_CSS = FRONTEND_SRC / "styles" / "tokens.css"
+BASE_CSS = FRONTEND_SRC / "styles" / "base.css"
 TYPES_TS = FRONTEND_SRC / "types" / "index.ts"
 API_MODULES_TS = FRONTEND_SRC / "api" / "modules.ts"
 MOCK_MODULES_TS = FRONTEND_SRC / "api" / "mock" / "modules.ts"
 WINDOW_MANAGER_TS = FRONTEND_SRC / "composables" / "useWindowManager.ts"
 MODULES_STORE_TS = FRONTEND_SRC / "stores" / "modules.ts"
 MODULE_WINDOW_VUE = FRONTEND_SRC / "components" / "module" / "ModuleWindow.vue"
+SALES_MONTHLY_CHART_VUE = FRONTEND_SRC / "components" / "domain" / "SalesMonthlyChart.vue"
+
+COLOR_LITERAL_RE = re.compile(
+	r"(?<![\w-])#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(",
+	re.IGNORECASE,
+)
 
 
 def _extract_brace_block(text: str, anchor_pattern: str) -> str | None:
@@ -163,6 +174,64 @@ class TestSalesCommandCenterFrontendTask4(unittest.TestCase):
 		self.assertIn("mod-row-clickable", vue_src)
 		self.assertIn("onOpenRow", vue_src)
 		self.assertIn("modules.openDocument(props.moduleKey", vue_src)
+
+
+class TestSalesCommandCenterFrontendTask5(unittest.TestCase):
+	def test_chart_js_installed_and_tree_shaken_without_hardcoded_colors(self) -> None:
+		pkg = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))
+		deps = pkg.get("dependencies", {})
+		self.assertIn("chart.js", deps, "chart.js must be installed in frontend/package.json dependencies")
+
+		self.assertTrue(SALES_MONTHLY_CHART_VUE.exists(), "SalesMonthlyChart.vue does not exist")
+		vue_src = SALES_MONTHLY_CHART_VUE.read_text(encoding="utf-8")
+
+		# Tree-shaken import from 'chart.js' (not 'chart.js/auto')
+		self.assertIn("from 'chart.js'", vue_src)
+		self.assertNotIn("chart.js/auto", vue_src)
+		self.assertIn("Chart.register(", vue_src)
+		for part in (
+			"Chart",
+			"BarController",
+			"BarElement",
+			"CategoryScale",
+			"LinearScale",
+			"Tooltip",
+		):
+			self.assertIn(part, vue_src, f"SalesMonthlyChart.vue missing Chart.js tree-shaken part {part}")
+
+		# Dynamic CSS token reading via getComputedStyle
+		self.assertIn("getComputedStyle", vue_src)
+		self.assertIn("getPropertyValue", vue_src)
+		for token in ("--accent", "--accent-soft", "--line", "--muted", "--fg", "--surface"):
+			self.assertIn(token, vue_src, f"SalesMonthlyChart.vue missing CSS token {token}")
+
+		# Theme / brand reactivity via MutationObserver on data-theme / data-brand
+		self.assertIn("MutationObserver", vue_src)
+		self.assertIn("data-theme", vue_src)
+		self.assertIn("data-brand", vue_src)
+
+		# Cleanup in onUnmounted
+		self.assertIn("onUnmounted", vue_src)
+		self.assertRegex(vue_src, r"\.destroy\(\)")
+		self.assertRegex(vue_src, r"\.disconnect\(\)")
+
+		# Formatting & types
+		self.assertIn("MonthlySalesPoint", vue_src)
+		self.assertIn("formatCurrency", vue_src)
+
+		# Zero hardcoded colors (#hex / rgb / rgba)
+		color_matches = COLOR_LITERAL_RE.findall(vue_src)
+		self.assertEqual(
+			color_matches,
+			[],
+			f"Hardcoded color literals found in SalesMonthlyChart.vue: {color_matches}",
+		)
+
+		# Chart height token in tokens.css and used in base.css
+		tokens_src = TOKENS_CSS.read_text(encoding="utf-8")
+		self.assertIn("--chart-h:", tokens_src)
+		base_src = BASE_CSS.read_text(encoding="utf-8")
+		self.assertIn("var(--chart-h)", base_src)
 
 
 if __name__ == "__main__":

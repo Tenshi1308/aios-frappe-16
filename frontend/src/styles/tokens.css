@@ -154,6 +154,7 @@
   --glass-blur-lg: blur(30px) saturate(1.4);
   --glass-blur-lock: blur(28px) saturate(1.8);
   --panel-w: 410px;
+  --chart-h: 220px;
 
   --boot-bg: var(--surface);
   --boot-fg: var(--fg);

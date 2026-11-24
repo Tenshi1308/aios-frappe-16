@@ -2843,6 +2843,21 @@ textarea {
   flex-wrap: wrap;
   align-items: center;
 }
+.sales-chart-wrap {
+  position: relative;
+  height: var(--chart-h);
+  width: 100%;
+}
+.sales-chart-empty {
+  height: var(--chart-h);
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-10);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: var(--fs-12-5);
+}
 
 /* ---------- SHARED POLA BARU & TRANSISI VUE ---------- */
 .spin {
