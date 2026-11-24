@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import calendar
+from datetime import date
+
 import frappe
 from frappe.utils import add_days, getdate, nowdate
 
 from aios_v1.lib.error_utils import log_exception
 from aios_v1.lib.sales_proactive import _resolve_company
+from aios_v1.lib.tool_registry import _resolve_allowed_company
 
 DEMO_CUSTOMER_NAME = "DEMO - PT Skenario Proaktif Sales"
 DEMO_TAG = "DEMO"
@@ -526,4 +530,363 @@ def cleanup_tahap3_scenarios() -> dict:
             )
 
     frappe.db.commit()
+    return {"status": "success", "deleted": deleted}
+
+
+# --- Sales Command Center DEMO scenarios (Task 9) ---
+DEMO_CC_CUSTOMER = "DEMO - PT Komando Sales"
+DEMO_CC_CUSTOMER_ALT = "DEMO - CV Mitra Komando"
+DEMO_CC_CUSTOMERS = (DEMO_CC_CUSTOMER, DEMO_CC_CUSTOMER_ALT)
+DEMO_CC_ITEM_CODE = "DEMO-SCC-ITEM"
+DEMO_CC_ITEM_NAME = "DEMO - Paket Layanan Komando Sales"
+
+
+def _shift_month_day(anchor: date, delta_months: int, day: int = 1) -> date:
+    idx = anchor.year * 12 + (anchor.month - 1) + delta_months
+    yr, mo0 = divmod(idx, 12)
+    mo = mo0 + 1
+    max_day = calendar.monthrange(yr, mo)[1]
+    return date(yr, mo, min(day, max_day))
+
+
+def _resolve_cc_company(company: str | None = None) -> str:
+    if company and company.strip():
+        return company.strip()
+    allowed = _resolve_allowed_company()
+    if allowed:
+        return allowed
+    return _resolve_company(company)
+
+
+def _ensure_cc_demo_item() -> str:
+    if frappe.db.exists("Item", DEMO_CC_ITEM_CODE):
+        return DEMO_CC_ITEM_CODE
+    item_group = frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups"
+    uom = frappe.db.get_value("UOM", {"enabled": 1}, "name") or "Unit"
+    doc = frappe.get_doc(
+        {
+            "doctype": "Item",
+            "item_code": DEMO_CC_ITEM_CODE,
+            "item_name": DEMO_CC_ITEM_NAME,
+            "item_group": item_group,
+            "stock_uom": uom,
+            "is_stock_item": 0,
+            "is_sales_item": 1,
+            "standard_rate": 1_500_000.0,
+        }
+    )
+    doc.flags.ignore_permissions = True
+    doc.insert(ignore_permissions=True)
+    return str(doc.name)
+
+
+def _resolve_cc_accounting(company: str) -> dict:
+    currency = frappe.get_cached_value("Company", company, "default_currency")
+    if not currency:
+        frappe.throw(f"Mata uang default untuk company {company} belum dikonfigurasi.")
+    price_list = (
+        frappe.db.get_value("Price List", {"selling": 1, "enabled": 1}, "name")
+        or "Standard Selling"
+    )
+    income_account = (
+        frappe.db.get_value("Company", company, "default_income_account")
+        or frappe.db.get_value(
+            "Account", {"company": company, "account_type": "Income Account", "is_group": 0}, "name"
+        )
+        or frappe.db.get_value(
+            "Account", {"company": company, "root_type": "Income", "is_group": 0}, "name"
+        )
+    )
+    receivable_account = (
+        frappe.db.get_value("Company", company, "default_receivable_account")
+        or frappe.db.get_value(
+            "Account", {"company": company, "account_type": "Receivable", "is_group": 0}, "name"
+        )
+    )
+    cost_center = (
+        frappe.db.get_value("Company", company, "cost_center")
+        or frappe.db.get_value("Cost Center", {"company": company, "is_group": 0}, "name")
+    )
+    warehouse = frappe.db.get_value("Warehouse", {"company": company, "is_group": 0, "disabled": 0}, "name")
+    return {
+        "currency": str(currency),
+        "price_list": str(price_list),
+        "income_account": income_account,
+        "receivable_account": receivable_account,
+        "cost_center": cost_center,
+        "warehouse": warehouse,
+    }
+
+
+def _insert_cc_sales_invoice(
+    company: str,
+    customer: str,
+    posting_date: date,
+    qty: float,
+    rate: float,
+    acct: dict,
+) -> str:
+    item_row: dict = {
+        "item_code": DEMO_CC_ITEM_CODE,
+        "item_name": DEMO_CC_ITEM_NAME,
+        "qty": qty,
+        "rate": rate,
+    }
+    if acct.get("income_account"):
+        item_row["income_account"] = acct["income_account"]
+    if acct.get("cost_center"):
+        item_row["cost_center"] = acct["cost_center"]
+
+    payload: dict = {
+        "doctype": "Sales Invoice",
+        "customer": customer,
+        "customer_name": customer,
+        "company": company,
+        "posting_date": str(posting_date),
+        "due_date": str(posting_date),
+        "set_posting_time": 1,
+        "currency": acct["currency"],
+        "selling_price_list": acct["price_list"],
+        "price_list_currency": acct["currency"],
+        "plc_conversion_rate": 1.0,
+        "update_stock": 0,
+        "items": [item_row],
+    }
+    if acct.get("receivable_account"):
+        payload["debit_to"] = acct["receivable_account"]
+
+    si = frappe.get_doc(payload)
+    si.flags.ignore_permissions = True
+    si.insert(ignore_permissions=True)
+    si.submit()
+    return str(si.name)
+
+
+def _insert_cc_quotation(
+    company: str,
+    customer: str,
+    transaction_date: date,
+    valid_till: date,
+    qty: float,
+    rate: float,
+    acct: dict,
+) -> str:
+    qtn = frappe.get_doc(
+        {
+            "doctype": "Quotation",
+            "quotation_to": "Customer",
+            "party_name": customer,
+            "customer_name": customer,
+            "company": company,
+            "transaction_date": str(transaction_date),
+            "valid_till": str(valid_till),
+            "currency": acct["currency"],
+            "selling_price_list": acct["price_list"],
+            "price_list_currency": acct["currency"],
+            "plc_conversion_rate": 1.0,
+            "items": [
+                {
+                    "item_code": DEMO_CC_ITEM_CODE,
+                    "item_name": DEMO_CC_ITEM_NAME,
+                    "qty": qty,
+                    "rate": rate,
+                }
+            ],
+        }
+    )
+    qtn.flags.ignore_permissions = True
+    qtn.insert(ignore_permissions=True)
+    qtn.submit()
+    return str(qtn.name)
+
+
+def _cancel_and_delete(doctype: str, name: str) -> None:
+    try:
+        doc = frappe.get_doc(doctype, name)
+        if doc.docstatus == 1:
+            doc.flags.ignore_permissions = True
+            doc.cancel()
+        frappe.delete_doc(doctype, name, ignore_permissions=True, force=True, delete_permanently=True)
+    except Exception as exc:
+        log_exception("AIOS Command Center Demo Cleanup", exc=exc, context=f"{doctype}/{name}")
+        raise
+
+
+def seed_command_center_demo(company: str | None = None, today: date | None = None) -> dict:
+    """Create relative-dated DEMO records covering all 6 Sales Command Center cards, 12m chart, and daily actions."""
+    from erpnext.selling.doctype.quotation.quotation import make_sales_order
+    from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
+
+    cleanup_command_center_demo()
+
+    comp = _resolve_cc_company(company)
+    ref_today = getdate(today or nowdate())
+    acct = _resolve_cc_accounting(comp)
+
+    customers = [_ensure_customer(name) for name in DEMO_CC_CUSTOMERS]
+    item_code = _ensure_cc_demo_item()
+
+    created: dict = {
+        "customers": customers,
+        "item": item_code,
+        "quotations": [],
+        "sales_orders": [],
+        "delivery_notes": [],
+        "sales_invoices": [],
+    }
+
+    # 1. Unpaid Sales Invoices across current month, previous month, and 5 earlier months in 12m window
+    invoice_specs = (
+        (DEMO_CC_CUSTOMER, ref_today, 3, 2_000_000.0),
+        (DEMO_CC_CUSTOMER, _shift_month_day(ref_today, -1, 15), 2, 2_000_000.0),
+        (DEMO_CC_CUSTOMER, _shift_month_day(ref_today, -2, 15), 2, 1_500_000.0),
+        (DEMO_CC_CUSTOMER_ALT, _shift_month_day(ref_today, -4, 15), 3, 1_500_000.0),
+        (DEMO_CC_CUSTOMER, _shift_month_day(ref_today, -6, 15), 2, 1_750_000.0),
+        (DEMO_CC_CUSTOMER, _shift_month_day(ref_today, -9, 15), 4, 1_250_000.0),
+        (DEMO_CC_CUSTOMER, _shift_month_day(ref_today, -11, 15), 2, 1_250_000.0),
+    )
+    for cust, post_dt, qty, rate in invoice_specs:
+        created["sales_invoices"].append(
+            _insert_cc_sales_invoice(comp, cust, post_dt, qty, rate, acct)
+        )
+
+    # 2. 90-day Quotations: Ordered, Partially Ordered, Lost, and active Open
+    wall_today = getdate(nowdate())
+    q_ordered = _insert_cc_quotation(
+        comp,
+        DEMO_CC_CUSTOMER,
+        add_days(ref_today, -14),
+        max(add_days(ref_today, 16), add_days(wall_today, 16)),
+        4,
+        1_500_000.0,
+        acct,
+    )
+    q_partial = _insert_cc_quotation(
+        comp,
+        DEMO_CC_CUSTOMER,
+        add_days(ref_today, -10),
+        max(add_days(ref_today, 20), add_days(wall_today, 20)),
+        4,
+        1_500_000.0,
+        acct,
+    )
+    q_lost = _insert_cc_quotation(
+        comp, DEMO_CC_CUSTOMER_ALT, add_days(ref_today, -20), add_days(ref_today, 5), 2, 1_500_000.0, acct
+    )
+    frappe.db.set_value("Quotation", q_lost, "status", "Lost")
+    q_open = _insert_cc_quotation(
+        comp, DEMO_CC_CUSTOMER, add_days(ref_today, -5), add_days(ref_today, 2), 3, 1_500_000.0, acct
+    )
+    created["quotations"].extend([q_ordered, q_partial, q_lost, q_open])
+
+    # 3. Sales Orders pending delivery (warning + overdue) from Ordered and Partially Ordered Quotations
+    so_specs = (
+        (q_ordered, 4, add_days(ref_today, -12), add_days(ref_today, 1)),
+        (q_partial, 2, add_days(ref_today, -8), add_days(ref_today, -2)),
+    )
+    so_partial_name = ""
+    for qtn_name, qty, tx_dt, del_dt in so_specs:
+        so = make_sales_order(qtn_name)
+        so.transaction_date = str(tx_dt)
+        so.delivery_date = str(del_dt)
+        for item in so.items:
+            item.qty = qty
+            if acct.get("warehouse") and not item.warehouse:
+                item.warehouse = acct["warehouse"]
+        so.flags.ignore_permissions = True
+        so.insert(ignore_permissions=True)
+        so.submit()
+        created["sales_orders"].append(str(so.name))
+        if qtn_name == q_partial:
+            so_partial_name = str(so.name)
+
+    # 4. Delivery Note pending billing (age >= 3 days, partial qty=1 so SO remains pending delivery)
+    dn = make_delivery_note(so_partial_name)
+    dn.set_posting_time = 1
+    dn.posting_date = str(add_days(ref_today, -4))
+    for item in dn.items:
+        item.qty = 1
+        if acct.get("warehouse") and not item.warehouse:
+            item.warehouse = acct["warehouse"]
+    dn.flags.ignore_permissions = True
+    dn.insert(ignore_permissions=True)
+    dn.submit()
+    created["delivery_notes"].append(str(dn.name))
+
+    frappe.cache.delete_keys("aios:sales_command_center:*")
+    if not getattr(frappe.flags, "in_test", False):
+        frappe.db.commit()
+
+    return {
+        "status": "success",
+        "company": comp,
+        "today": str(ref_today),
+        "created": created,
+    }
+
+
+def cleanup_command_center_demo() -> dict:
+    """Idempotently cancel and permanently delete all Command Center DEMO records."""
+    deleted = {
+        "Sales Invoice": 0,
+        "Delivery Note": 0,
+        "Sales Order": 0,
+        "Quotation": 0,
+        "Customer": 0,
+        "Item": 0,
+        "AIOS Proactive Insight Log": 0,
+    }
+
+    for dt, party_field in (
+        ("Sales Invoice", "customer"),
+        ("Delivery Note", "customer"),
+        ("Sales Order", "customer"),
+        ("Quotation", "party_name"),
+    ):
+        names = frappe.get_all(dt, filters={party_field: ["in", list(DEMO_CC_CUSTOMERS)]}, pluck="name")
+        for name in names:
+            _cancel_and_delete(dt, name)
+            deleted[dt] += 1
+
+    for cust in DEMO_CC_CUSTOMERS:
+        if frappe.db.exists("Customer", cust):
+            try:
+                frappe.delete_doc("Customer", cust, ignore_permissions=True, force=True, delete_permanently=True)
+                deleted["Customer"] += 1
+            except Exception as exc:
+                log_exception("AIOS Command Center Demo Cleanup", exc=exc, context=f"Customer/{cust}")
+                raise
+
+    if frappe.db.exists("Item", DEMO_CC_ITEM_CODE):
+        try:
+            frappe.delete_doc("Item", DEMO_CC_ITEM_CODE, ignore_permissions=True, force=True, delete_permanently=True)
+            deleted["Item"] += 1
+        except Exception as exc:
+            log_exception("AIOS Command Center Demo Cleanup", exc=exc, context=f"Item/{DEMO_CC_ITEM_CODE}")
+            raise
+
+    if frappe.db.exists("DocType", "AIOS Proactive Insight Log"):
+        for row in frappe.get_all(
+            "AIOS Proactive Insight Log", fields=["name", "reference_doctype", "reference_name"]
+        ):
+            ref_dt, ref_name = row.reference_doctype, str(row.reference_name or "")
+            if ref_dt == "Customer" and "::" in ref_name:
+                cust_part = ref_name.split("::", 1)[0]
+                if frappe.db.exists("Customer", cust_part):
+                    continue
+            elif frappe.db.exists(ref_dt, ref_name):
+                continue
+            frappe.delete_doc(
+                "AIOS Proactive Insight Log",
+                row.name,
+                ignore_permissions=True,
+                force=True,
+                delete_permanently=True,
+            )
+            deleted["AIOS Proactive Insight Log"] += 1
+
+    frappe.cache.delete_keys("aios:sales_command_center:*")
+    if not getattr(frappe.flags, "in_test", False):
+        frappe.db.commit()
+
     return {"status": "success", "deleted": deleted}

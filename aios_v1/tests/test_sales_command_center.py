@@ -824,3 +824,143 @@ class TestSalesCommandCenterPayload(_SalesCommandCenterTestBase):
         self.assertTrue(after_custom["cached"])
         self.assertEqual(after_custom["monthly_sales"][-1]["month"], getdate(nowdate()).strftime("%Y-%m"))
         self.assertEqual(scan_mock.call_count, 3)
+
+
+class TestCommandCenterDemoSeed(_SalesCommandCenterTestBase):
+    def test_demo_seed_creates_relative_dated_data_for_6_cards_and_cleanup_removes_all(self):
+        import aios_v1.api.desktop as desktop_api
+        from aios_v1.lib.sales_command_center import (
+            build_monthly_sales_series,
+            compute_quotation_conversion,
+            get_sales_command_center_payload,
+        )
+        from aios_v1.setup_poc.seed_sales_proactive_demo import (
+            DEMO_CC_CUSTOMERS,
+            DEMO_CC_ITEM_CODE,
+            cleanup_command_center_demo,
+            seed_command_center_demo,
+        )
+
+        today_dt = getdate(nowdate())
+        # Non-DEMO real client record must survive cleanup untouched
+        real_cust = "_Test Real Client Keep"
+        if not frappe.db.exists("Customer", real_cust):
+            cust_group = frappe.db.get_value("Customer Group", {"is_group": 0}, "name") or "All Customer Groups"
+            territory = frappe.db.get_value("Territory", {"is_group": 0}, "name") or "All Territories"
+            frappe.set_user("Administrator")
+            frappe.get_doc(
+                {
+                    "doctype": "Customer",
+                    "customer_name": real_cust,
+                    "customer_type": "Company",
+                    "customer_group": cust_group,
+                    "territory": territory,
+                }
+            ).insert(ignore_permissions=True)
+            frappe.set_user(self.user.name)
+
+        frappe.set_user("Administrator")
+        seeded = seed_command_center_demo(company=self.company, today=today_dt)
+        frappe.set_user(self.user.name)
+
+        self.assertEqual(seeded["status"], "success")
+        self.assertEqual(seeded["company"], self.company)
+        self.assertGreaterEqual(len(seeded["created"]["quotations"]), 4)
+        self.assertGreaterEqual(len(seeded["created"]["sales_orders"]), 2)
+        self.assertGreaterEqual(len(seeded["created"]["delivery_notes"]), 1)
+        self.assertGreaterEqual(len(seeded["created"]["sales_invoices"]), 6)
+
+        domain_payload = frappe.call(desktop_api.domain, domain="sales")
+        cards = {card["key"]: card for card in domain_payload["cards"]}
+        self.assertEqual(
+            list(cards.keys()),
+            [
+                "revenue_month",
+                "quotation_conversion",
+                "open_orders",
+                "pending_delivery",
+                "pending_billing",
+                "receivable",
+            ],
+        )
+        self.assertGreater(cards["revenue_month"]["value"], 0.0)
+        self.assertGreater(cards["revenue_month"]["previous_value"], 0.0)
+        self.assertIsNotNone(cards["revenue_month"]["delta_percent"])
+
+        conv_bd = cards["quotation_conversion"]["breakdown"]
+        self.assertGreaterEqual(conv_bd["full_success"], 1)
+        self.assertGreaterEqual(conv_bd["partial_success"], 1)
+        self.assertGreaterEqual(conv_bd["no_conversion"], 1)
+        self.assertGreaterEqual(conv_bd["pending_count"], 1)
+        self.assertGreater(cards["quotation_conversion"]["value"], 0.0)
+
+        self.assertGreaterEqual(cards["open_orders"]["value"], 2)
+        self.assertGreaterEqual(cards["pending_delivery"]["value"], 2)
+        self.assertGreaterEqual(cards["pending_billing"]["value"], 1)
+        self.assertGreater(cards["receivable"]["value"], 0.0)
+
+        cc_payload = frappe.call(desktop_api.sales_command_center, force_refresh=1)
+        monthly = cc_payload["monthly_sales"]
+        self.assertEqual(len(monthly), 12)
+        nonzero_months = [pt for pt in monthly if pt["total"] > 0]
+        self.assertGreaterEqual(len(nonzero_months), 5)
+        self.assertGreater(monthly[-1]["total"], 0.0)
+        self.assertGreater(monthly[-2]["total"], 0.0)
+
+        daily_actions = [a for a in cc_payload["actions"] if a["priority_group"] == "daily"]
+        daily_rules = {a["rule_key"] for a in daily_actions}
+        self.assertEqual(daily_rules, {"quotation_followup", "so_fulfillment", "delivered_unbilled"})
+        self.assertTrue(all(a["is_demo"] for a in daily_actions))
+        self.assertTrue(all("DEMO" in a["customer_name"] for a in daily_actions))
+
+        # Re-seed with a custom relative anchor `today` (proves relative date logic & idempotency)
+        custom_today = date(2025, 6, 15)
+        frappe.set_user("Administrator")
+        reseeded = seed_command_center_demo(company=self.company, today=custom_today)
+        frappe.set_user(self.user.name)
+        self.assertEqual(reseeded["status"], "success")
+
+        custom_series = build_monthly_sales_series(self.company, months=12, today=custom_today)
+        self.assertEqual(custom_series[-1]["month"], "2025-06")
+        self.assertGreater(custom_series[-1]["total"], 0.0)
+        self.assertGreater(custom_series[-2]["total"], 0.0)
+        custom_conv = compute_quotation_conversion(self.company, today=custom_today)
+        self.assertGreaterEqual(custom_conv["breakdown"]["full_success"], 1)
+        self.assertGreaterEqual(custom_conv["breakdown"]["partial_success"], 1)
+        self.assertGreaterEqual(custom_conv["breakdown"]["no_conversion"], 1)
+        self.assertGreaterEqual(custom_conv["breakdown"]["pending_count"], 1)
+        custom_cc = get_sales_command_center_payload(self.company, self.currency, today=custom_today)
+        self.assertEqual(
+            {a["rule_key"] for a in custom_cc["actions"] if a["priority_group"] == "daily"},
+            {"quotation_followup", "so_fulfillment", "delivered_unbilled"},
+        )
+
+        # Cleanup removes all Command Center DEMO records & leaves real client data intact
+        frappe.set_user("Administrator")
+        cleanup = cleanup_command_center_demo()
+        cleanup_again = cleanup_command_center_demo()
+        frappe.set_user(self.user.name)
+
+        self.assertEqual(cleanup["status"], "success")
+        self.assertGreaterEqual(cleanup["deleted"]["Sales Invoice"], 6)
+        self.assertGreaterEqual(cleanup["deleted"]["Delivery Note"], 1)
+        self.assertGreaterEqual(cleanup["deleted"]["Sales Order"], 2)
+        self.assertGreaterEqual(cleanup["deleted"]["Quotation"], 4)
+        self.assertGreaterEqual(cleanup["deleted"]["Customer"], 1)
+        self.assertEqual(cleanup["deleted"]["Item"], 1)
+
+        self.assertEqual(cleanup_again["status"], "success")
+        self.assertTrue(all(v == 0 for v in cleanup_again["deleted"].values()))
+
+        for cust in DEMO_CC_CUSTOMERS:
+            self.assertFalse(frappe.db.exists("Customer", cust))
+            for dt, field in (
+                ("Sales Invoice", "customer"),
+                ("Delivery Note", "customer"),
+                ("Sales Order", "customer"),
+                ("Quotation", "party_name"),
+            ):
+                self.assertEqual(frappe.get_all(dt, filters={field: cust}, pluck="name"), [])
+        self.assertFalse(frappe.db.exists("Item", DEMO_CC_ITEM_CODE))
+        self.assertTrue(frappe.db.exists("Customer", real_cust))
+

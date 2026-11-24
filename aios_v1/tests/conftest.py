@@ -22,6 +22,7 @@ if importlib.util.find_spec("frappe") is None:
         "test_draft_contract.py",
         "test_third_party_notices.py",
         "test_frontend_no_hardcode.py",
+        "test_sales_command_center_frontend.py",
         "test_connector_contract.py",
         "test_connector_rules.py",
     }
