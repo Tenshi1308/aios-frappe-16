@@ -26,6 +26,7 @@ from aios_v1.lib.error_utils import log_exception, sanitize_text
 from aios_v1.lib.sales_command_center import (
     compute_delta_percent,
     compute_quotation_conversion,
+    get_sales_command_center_payload,
     resolve_period_bounds,
 )
 from aios_v1.lib.tool_registry import _resolve_allowed_company
@@ -495,6 +496,22 @@ def bootstrap():
     }
 
 
+def _parse_bool_flag(value, param_name: str = "force_refresh") -> bool:
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value != 0
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "yes"}:
+            return True
+        if normalized in {"", "0", "false", "no"}:
+            return False
+    frappe.throw(f"Parameter {param_name} tidak valid.", frappe.ValidationError)
+
+
 @_safe_api_errors("desktop.domain")
 def domain(domain: str):
     _require_active_client()
@@ -514,6 +531,22 @@ def domain(domain: str):
         ],
         "modules": _domain_module_summaries(definition["modules"], company["id"]),
     }
+
+
+@_safe_api_errors("desktop.sales_command_center")
+def sales_command_center(force_refresh=0):
+    """Read-only cached Sales Command Center payload gated by active client & Sales branch."""
+    _require_active_client()
+    # Branch gate MUST run before reading company context or Redis cache.
+    _domain_definition("sales")
+    refresh = _parse_bool_flag(force_refresh, "force_refresh")
+    company = _company_context()
+    return get_sales_command_center_payload(
+        company["id"],
+        company["currency"],
+        force_refresh=refresh,
+        company_name=company["name"],
+    )
 
 
 @_safe_api_errors("desktop.module")

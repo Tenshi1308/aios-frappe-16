@@ -1,8 +1,9 @@
-"""Integration tests for Sales Command Center domain cards and quotation conversion."""
+"""Integration tests for Sales Command Center domain cards, KPIs, chart, briefing, and API."""
 
 from __future__ import annotations
 
 from datetime import date, timedelta
+from unittest.mock import patch
 
 import frappe
 from frappe.utils import add_days, getdate, nowdate
@@ -13,7 +14,7 @@ except ImportError:  # pragma: no cover
     from frappe.tests.utils import FrappeTestCase as IntegrationTestCase  # type: ignore
 
 
-class TestSalesCards(IntegrationTestCase):
+class _SalesCommandCenterTestBase(IntegrationTestCase):
     USER = "_test.sales.cc@example.com"
     COMPANY = "_Test Sales Command Center Co"
     ABBR = "_TSCC"
@@ -97,13 +98,35 @@ class TestSalesCards(IntegrationTestCase):
             "Warehouse", {"company": self.company, "is_group": 0, "disabled": 0}, "name"
         )
 
+        frappe.cache.delete_value(self._command_center_cache_key())
         frappe.set_user(self.user.name)
         frappe.local.session_obj = object()
+
+    def _command_center_cache_key(self) -> str:
+        return f"aios:sales_command_center:{self.company}"
+
+    def _set_active_branches(self, keys: set[str]):
+        from aios_v1.lib import branch_activation
+
+        prev_user = frappe.session.user
+        frappe.set_user("Administrator")
+        try:
+            doc = frappe.get_single(branch_activation.DOCTYPE)
+            doc.set("branches", [])
+            for key in sorted(keys):
+                doc.append("branches", {"branch_key": key, "enabled": 1})
+            doc.seeded = 1
+            doc.save(ignore_permissions=True)
+            branch_activation.clear_cache()
+        finally:
+            frappe.set_user(prev_user)
 
     def _restore_and_rollback(self):
         frappe.set_user("Administrator")
         if hasattr(self, "_orig_aios_company"):
             frappe.db.set_single_value("AIOS Setting", "default_company", self._orig_aios_company)
+        if hasattr(self, "company"):
+            frappe.cache.delete_value(self._command_center_cache_key())
         frappe.db.commit = self._orig_commit
         frappe.db.rollback()
         frappe.db.value_cache.clear()
@@ -277,6 +300,8 @@ class TestSalesCards(IntegrationTestCase):
         frappe.set_user(self.user.name)
         return so
 
+
+class TestSalesCards(_SalesCommandCenterTestBase):
     def test_resolve_period_bounds_handles_month_rollover_and_90d_windows(self):
         from aios_v1.lib.sales_command_center import resolve_period_bounds
 
@@ -530,3 +555,195 @@ class TestSalesCards(IntegrationTestCase):
         )
         self.assertEqual(cards["receivable"]["value"], 200_000.0)
         self.assertEqual(cards["receivable"]["action"], {"module": "sales_invoice", "preset": "unpaid"})
+
+
+class TestSalesCommandCenterPayload(_SalesCommandCenterTestBase):
+    def test_monthly_sales_returns_12_months_with_zero_fill_and_net_returns(self):
+        import aios_v1.api.desktop as desktop_api
+
+        today_dt = getdate(nowdate())
+        cur_month_start = today_dt.replace(day=1)
+
+        def _shift_month(anchor: date, delta_months: int) -> date:
+            idx = anchor.year * 12 + (anchor.month - 1) + delta_months
+            yr, mo0 = divmod(idx, 12)
+            return date(yr, mo0 + 1, 1)
+
+        two_months_ago = _shift_month(cur_month_start, -2)
+        fourteen_months_ago = _shift_month(cur_month_start, -14)
+
+        si_cur = self._make_sales_invoice(cur_month_start, qty=5, rate=200_000.0)  # 1.000.000
+        self._make_sales_invoice(
+            cur_month_start,
+            qty=-1,
+            rate=250_000.0,
+            is_return=1,
+            return_against=si_cur.name,
+        )  # -250.000
+        self._make_sales_invoice(two_months_ago, qty=2, rate=200_000.0)  # 400.000
+        self._make_sales_invoice(fourteen_months_ago, qty=1, rate=999_000.0)  # outside 12m window
+
+        payload = frappe.call(desktop_api.sales_command_center)
+        monthly = payload["monthly_sales"]
+        self.assertEqual(len(monthly), 12)
+
+        expected_months = [_shift_month(cur_month_start, offset).strftime("%Y-%m") for offset in range(-11, 1)]
+        self.assertEqual([item["month"] for item in monthly], expected_months)
+
+        by_month = {item["month"]: item for item in monthly}
+        for item in monthly:
+            self.assertTrue(isinstance(item["label"], str) and item["label"].strip())
+            self.assertIsInstance(item["total"], float)
+
+        self.assertEqual(by_month[cur_month_start.strftime("%Y-%m")]["total"], 750_000.0)
+        self.assertEqual(by_month[two_months_ago.strftime("%Y-%m")]["total"], 400_000.0)
+        self.assertNotIn(fourteen_months_ago.strftime("%Y-%m"), by_month)
+
+        zero_months = [
+            item["total"]
+            for item in monthly
+            if item["month"] not in {cur_month_start.strftime("%Y-%m"), two_months_ago.strftime("%Y-%m")}
+        ]
+        self.assertEqual(len(zero_months), 10)
+        self.assertTrue(all(val == 0.0 for val in zero_months))
+
+    def test_briefing_and_actions_are_read_only_zero_llm_and_map_composite_keys(self):
+        import aios_v1.api.desktop as desktop_api
+
+        insight_before = frappe.db.count("AIOS Proactive Insight Log")
+        conv_before = frappe.db.count("AIOS Conversation")
+        msg_before = frappe.db.count("AIOS Message")
+        draft_before = frappe.db.count("Pending Action Draft")
+
+        mock_findings = [
+            {
+                "rule_key": "pricing_discount_anomaly",
+                "reference_doctype": "Sales Invoice",
+                "name": "CUST-001::ITEM-001",
+                "customer_name": "PT Diskon Besar",
+                "deviation_percent": -35.0,
+                "base_grand_total": 2_000_000.0,
+                "severity": "discount",
+                "is_demo": True,
+                "summary": "[DEMO] Anomali Harga CUST-001::ITEM-001",
+            },
+            {
+                "rule_key": "purchase_pattern_reorder",
+                "reference_doctype": "Customer",
+                "name": "CUST-002::ITEM-002",
+                "customer_name": "PT Pola Beli",
+                "median_interval_days": 14,
+                "base_grand_total": 3_000_000.0,
+                "severity": "reorder_due",
+                "is_demo": False,
+                "summary": "Pola Pembelian PT Pola Beli",
+            },
+            {
+                "rule_key": "quotation_followup",
+                "reference_doctype": "Quotation",
+                "name": "SAL-QTN-001",
+                "customer_name": "PT Penawaran Aktif",
+                "days_delta": 2,
+                "base_grand_total": 1_500_000.0,
+                "severity": "expiring_soon",
+                "is_demo": False,
+                "summary": "Follow-up Penawaran SAL-QTN-001",
+            },
+        ]
+
+        with (
+            patch("aios_v1.lib.sales_proactive.scan_all_sales_detectors", return_value=mock_findings),
+            patch("aios_v1.lib.llm_client.chat_completion") as llm_mock,
+            patch("aios_v1.lib.llm_client.chat_stream") as llm_stream_mock,
+        ):
+            payload = frappe.call(desktop_api.sales_command_center)
+
+        llm_mock.assert_not_called()
+        llm_stream_mock.assert_not_called()
+        self.assertEqual(frappe.db.count("AIOS Proactive Insight Log"), insight_before)
+        self.assertEqual(frappe.db.count("AIOS Conversation"), conv_before)
+        self.assertEqual(frappe.db.count("AIOS Message"), msg_before)
+        self.assertEqual(frappe.db.count("Pending Action Draft"), draft_before)
+
+        self.assertEqual(payload["company"]["id"], self.company)
+        self.assertEqual(payload["company"]["currency"], self.currency)
+        self.assertFalse(payload["cached"])
+        self.assertIn("generated_at", payload)
+        self.assertTrue(
+            payload["last_proactive_scan_at"] is None
+            or isinstance(payload["last_proactive_scan_at"], str)
+        )
+
+        briefing = payload["briefing"]
+        self.assertTrue(isinstance(briefing["headline"], str) and briefing["headline"])
+        self.assertIsInstance(briefing["highlights"], list)
+        self.assertGreaterEqual(len(briefing["highlights"]), 1)
+        self.assertIn("draf", briefing["note"].lower())
+        self.assertIn("otomatis", briefing["note"].lower())
+        counts_by_rule = {c["rule_key"]: c for c in briefing["detector_counts"]}
+        self.assertEqual(counts_by_rule["pricing_discount_anomaly"]["count"], 1)
+        self.assertEqual(counts_by_rule["pricing_discount_anomaly"]["total_value"], 2_000_000.0)
+
+        actions = payload["actions"]
+        self.assertEqual(len(actions), 3)
+        # Daily group first, then analytic sorted descending by amount
+        self.assertEqual(
+            [a["rule_key"] for a in actions],
+            ["quotation_followup", "purchase_pattern_reorder", "pricing_discount_anomaly"],
+        )
+        self.assertEqual(actions[0]["priority_group"], "daily")
+        self.assertEqual(
+            actions[0]["target"],
+            {"kind": "document", "module": "quotation", "name": "SAL-QTN-001"},
+        )
+        self.assertEqual(actions[1]["priority_group"], "analytic")
+        self.assertEqual(
+            actions[1]["target"],
+            {"kind": "module_filter", "module": "customer", "filters": {"party": "CUST-002"}},
+        )
+        self.assertEqual(actions[2]["priority_group"], "analytic")
+        self.assertEqual(
+            actions[2]["target"],
+            {"kind": "module_filter", "module": "sales_invoice", "filters": {"party": "CUST-001"}},
+        )
+        self.assertTrue(actions[2]["is_demo"])
+
+    def test_branch_gate_blocks_before_reading_warm_redis_cache(self):
+        import aios_v1.api.desktop as desktop_api
+        from aios_v1.lib import branch_activation
+
+        with patch("aios_v1.lib.sales_proactive.scan_all_sales_detectors", return_value=[]):
+            warmed = frappe.call(desktop_api.sales_command_center)
+        self.assertFalse(warmed["cached"])
+        self.assertIsNotNone(frappe.cache.get_value(self._command_center_cache_key()))
+
+        original = set(branch_activation.get_active_branches())
+        self.addCleanup(self._set_active_branches, original)
+        self._set_active_branches({"finance", "accounting", "purchasing"})
+
+        orig_get_value = frappe.cache.get_value
+        checked_keys = []
+
+        def tracked_get_value(key, *args, **kwargs):
+            checked_keys.append(key)
+            return orig_get_value(key, *args, **kwargs)
+
+        with patch.object(frappe.cache, "get_value", side_effect=tracked_get_value):
+            with self.assertRaises(frappe.ValidationError) as raised:
+                frappe.call(desktop_api.sales_command_center)
+
+        self.assertIn("tidak aktif", str(raised.exception).lower())
+        self.assertNotIn(self._command_center_cache_key(), checked_keys)
+
+    def test_force_refresh_bypasses_cache(self):
+        import aios_v1.api.desktop as desktop_api
+
+        with patch("aios_v1.lib.sales_proactive.scan_all_sales_detectors", return_value=[]) as scan_mock:
+            first = frappe.call(desktop_api.sales_command_center)
+            second = frappe.call(desktop_api.sales_command_center)
+            third = frappe.call(desktop_api.sales_command_center, force_refresh=1)
+
+        self.assertFalse(first["cached"])
+        self.assertTrue(second["cached"])
+        self.assertFalse(third["cached"])
+        self.assertEqual(scan_mock.call_count, 2)
