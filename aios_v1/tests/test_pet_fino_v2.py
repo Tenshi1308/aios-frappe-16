@@ -223,3 +223,29 @@ class TestPetFinoV2(unittest.TestCase):
         self.assertIn("const maxChanged = next[5] !== prev[5];", body)
         self.assertIn("syncAnchorLayout({ animate: maxChanged && !wm.interacting.value });", body)
 
+    def test_pet_docked_title_handles_wide_window_without_overlapping_controls(self) -> None:
+        src = FINO_PET.read_text(encoding="utf-8")
+        fn_start = src.index("function resolveWindowAnchor(")
+        fn_end = src.index("function resolveChatAnchor(")
+        anchor_fn = src[fn_start:fn_end]
+
+        # Must dock on the left when wide window has room, clamped within layer bounds
+        self.assertIn("!isFullscreenWin && winLeft >= effW + metrics.gap", anchor_fn)
+        self.assertIn("Math.min(winLeft - effW - metrics.gap", anchor_fn)
+
+        # Inside header: must account for ctrlsW, viewport right edge, and .win-name safe min X
+        self.assertIn("ctrlsW", anchor_fn)
+        self.assertIn(".win-name", anchor_fn)
+        self.assertIn("beforeCtrlsX", anchor_fn)
+        self.assertIn("safeMinX", anchor_fn)
+        self.assertIn("layer.clientWidth - effW - metrics.gap", anchor_fn)
+
+        # Must vertically center docked pet on .win-title (never uncentered y: Math.max(0, winTop))
+        self.assertIn("const { w: effW, h: effH } = effectiveSize(scale, metrics);", anchor_fn)
+        self.assertIn("Math.round((effH - titleH) / 2)", anchor_fn)
+        self.assertNotIn("y: Math.max(0, winTop),", anchor_fn)
+
+        # Fallback when header cannot fit Fino without hitting .win-ctrls or .win-name
+        self.assertIn("winRight + metrics.gap + effW <= layer.clientWidth", anchor_fn)
+        self.assertIn("winTop + titleH + metrics.gap", anchor_fn)
+

@@ -87,8 +87,10 @@ class TestPetFino(unittest.TestCase):
         self.assertIn("recordTurnOutcome", src)
         self.assertIn("error: true", src)
 
-    def test_insights_window_clears_proactive_unread(self) -> None:
-        src = (FRONTEND_SRC / "components" / "windows" / "InsightsWindow.vue").read_text(encoding="utf-8")
+    def test_domain_window_clears_proactive_unread(self) -> None:
+        insights_win = FRONTEND_SRC / "components" / "windows" / "InsightsWindow.vue"
+        self.assertFalse(insights_win.exists(), "InsightsWindow.vue must be removed after Command Center absorption")
+        src = (FRONTEND_SRC / "components" / "domain" / "DomainWindow.vue").read_text(encoding="utf-8")
         self.assertIn("useChatStore", src)
         self.assertIn("clearProactiveUnread", src)
 

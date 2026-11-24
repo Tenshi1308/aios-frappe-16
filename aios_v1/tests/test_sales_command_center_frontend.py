@@ -24,6 +24,11 @@ DOMAIN_WINDOW_VUE = FRONTEND_SRC / "components" / "domain" / "DomainWindow.vue"
 DOMAIN_COMMAND_SECTION_VUE = FRONTEND_SRC / "components" / "domain" / "DomainCommandSection.vue"
 SALES_MONTHLY_CHART_VUE = FRONTEND_SRC / "components" / "domain" / "SalesMonthlyChart.vue"
 DOCUMENT_DETAIL_WINDOW_VUE = FRONTEND_SRC / "components" / "windows" / "DocumentDetailWindow.vue"
+SETTINGS_WINDOW_VUE = FRONTEND_SRC / "components" / "windows" / "SettingsWindow.vue"
+INSIGHTS_WINDOW_VUE = FRONTEND_SRC / "components" / "windows" / "InsightsWindow.vue"
+INSIGHTS_FILTER_TS = FRONTEND_SRC / "composables" / "insightsFilter.ts"
+DESKTOP_VIEW_VUE = FRONTEND_SRC / "views" / "DesktopView.vue"
+CHAT_STORE_TS = FRONTEND_SRC / "stores" / "chat.ts"
 WINDOW_HOST_VUE = FRONTEND_SRC / "components" / "shell" / "WindowHost.vue"
 
 COLOR_LITERAL_RE = re.compile(
@@ -253,8 +258,6 @@ class TestSalesCommandCenterFrontendTask6(unittest.TestCase):
 		self.assertIn("<DocumentDetailWindow", host_src)
 		self.assertIn("w.id.startsWith('doc:')", host_src)
 		self.assertIn("indexOf(':', 4)", host_src)
-		# InsightsWindow must stay untouched in Task 6
-		self.assertIn("<InsightsWindow", host_src)
 
 		# DocumentDetailWindow props & store consumption
 		self.assertIn("moduleKey", doc_src)
@@ -386,6 +389,61 @@ class TestSalesCommandCenterFrontendTask7(unittest.TestCase):
 		self.assertEqual(COLOR_LITERAL_RE.findall(win_src), [])
 		self.assertEqual(COLOR_LITERAL_RE.findall(cmd_src), [])
 		self.assertEqual(COLOR_LITERAL_RE.findall(base_src), [])
+
+
+class TestSalesCommandCenterFrontendTask8(unittest.TestCase):
+	def test_insight_proaktif_absorbed_into_sales_domain(self) -> None:
+		self.assertFalse(
+			INSIGHTS_WINDOW_VUE.exists(),
+			"InsightsWindow.vue must be deleted after Command Center absorption",
+		)
+		self.assertFalse(
+			INSIGHTS_FILTER_TS.exists(),
+			"insightsFilter.ts must be deleted after Command Center absorption",
+		)
+
+		host_src = WINDOW_HOST_VUE.read_text(encoding="utf-8")
+		self.assertNotIn("InsightsWindow", host_src)
+		self.assertNotIn("insightsFilter", host_src)
+		self.assertNotIn("w.id === 'insights'", host_src)
+
+		desk_src = DESKTOP_VIEW_VUE.read_text(encoding="utf-8")
+		self.assertNotIn("insightsFilter", desk_src)
+		self.assertNotIn("setInsightsFilter", desk_src)
+		self.assertNotIn("id: 'insights'", desk_src)
+		self.assertNotIn("wm.open('insights'", desk_src)
+		query_fn = _extract_brace_block(desk_src, r"async function openInsightsFromQuery\([^)]*\)\s*\{")
+		self.assertIsNotNone(query_fn, "openInsightsFromQuery must be async and await bootstrap/settings")
+		assert query_fn is not None
+		self.assertIn("await", query_fn)
+		self.assertTrue(
+			"loadBootstrap" in query_fn or "bootstrapReady" in query_fn or "loadSettings" in query_fn,
+			"openInsightsFromQuery must await bootstrap/settings before checking Sales activation",
+		)
+		self.assertIn("domainByKey('sales')", query_fn)
+		self.assertIn("openDomain('sales')", query_fn)
+		self.assertIn("clearProactiveUnread()", query_fn)
+
+		chat_src = CHAT_STORE_TS.read_text(encoding="utf-8")
+		self.assertNotIn("insightsFilter", chat_src)
+		self.assertNotIn("setInsightsFilter", chat_src)
+		open_win_match = re.search(
+			r"onOpenWindow\s*:\s*\([^)]*\)\s*=>\s*\{.*?\n\s*\},",
+			chat_src,
+			re.DOTALL,
+		)
+		self.assertIsNotNone(open_win_match, "onOpenWindow handler not found in stores/chat.ts")
+		assert open_win_match is not None
+		open_win_body = open_win_match.group(0)
+		self.assertIn("'insights'", open_win_body)
+		self.assertIn("openDomain('sales')", open_win_body)
+		self.assertIn("clearProactiveUnread()", open_win_body)
+		self.assertNotIn("useWindowManager().open(", open_win_body)
+
+		# K9 Settings tab must remain intact
+		settings_src = SETTINGS_WINDOW_VUE.read_text(encoding="utf-8")
+		self.assertIn("id: 'proactive'", settings_src)
+		self.assertIn("label: 'Insight Proaktif'", settings_src)
 
 
 if __name__ == "__main__":

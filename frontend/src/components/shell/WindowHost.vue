@@ -11,7 +11,6 @@ import ArtifactWindow from '../windows/ArtifactWindow.vue';
 import ChannelFlagsWindow from '../windows/ChannelFlagsWindow.vue';
 import DocumentDetailWindow from '../windows/DocumentDetailWindow.vue';
 import FilesWindow from '../windows/FilesWindow.vue';
-import InsightsWindow from '../windows/InsightsWindow.vue';
 import PendingDraftsWindow from '../windows/PendingDraftsWindow.vue';
 import SettingsWindow from '../windows/SettingsWindow.vue';
 import ModuleWindow from '../module/ModuleWindow.vue';
@@ -85,7 +84,6 @@ defineExpose({ openAbout });
             <PendingDraftsWindow v-else-if="w.id === 'pending-drafts'" />
             <FilesWindow v-else-if="w.id === 'files'" />
             <ChannelFlagsWindow v-else-if="w.id === 'channel-flags'" />
-            <InsightsWindow v-else-if="w.id === 'insights'" />
             <ApprovalCardWindow v-else-if="w.id.startsWith('approval:')" :draft-id="w.id.slice(9)" />
             <ArtifactWindow
               v-else-if="w.id.startsWith('artifact:')"

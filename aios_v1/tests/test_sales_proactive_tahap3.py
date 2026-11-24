@@ -416,8 +416,8 @@ class TestTahap3ScanIntegration(IntegrationTestCase):
         self.assertEqual(frappe.db.count("Pending Action Draft"), drafts_before)
 
     def test_summary_caps_at_top_10_with_overflow_directing_to_app(self):
-        """Ten 22 Nov 19:31: tautan dihapus — baris overflow mengarahkan ke aplikasi
-        "Insight Proaktif" di Desk, tanpa URL apa pun."""
+        """Ten 22 Nov 19:31 / Task 8 Command Center: tautan dihapus — baris overflow
+        mengarahkan ke beranda "Sales" di Desk, tanpa URL apa pun."""
         from aios_v1.lib.sales_proactive import build_proactive_summary
 
         findings = [
@@ -440,7 +440,8 @@ class TestTahap3ScanIntegration(IntegrationTestCase):
         self.assertNotIn("SAL-INV-SUM-01", summary)
         self.assertNotIn("SAL-INV-SUM-00", summary)
         self.assertIn("dan 2 lagi", summary)
-        self.assertIn("Insight Proaktif", summary)
+        self.assertIn('beranda "Sales" di Desk', summary)
+        self.assertNotIn('aplikasi "Insight Proaktif"', summary)
         # tautan dihapus: tidak ada URL / query produsen lama
         self.assertNotIn("Lihat semua temuan", summary)
         self.assertNotIn("http", summary)
@@ -493,6 +494,7 @@ class TestTahap3ScanIntegration(IntegrationTestCase):
         self.assertNotIn("http", summary)
         # judul memang menyebut "Insight Proaktif"; yang ditolak adalah baris arahan
         self.assertNotIn("buka aplikasi", summary)
+        self.assertNotIn("buka beranda", summary)
         self.assertNotIn("lagi — buka", summary)
         with self.assertRaises(ImportError):
             from aios_v1.lib.sales_proactive import get_insights_summary_url  # noqa: F401

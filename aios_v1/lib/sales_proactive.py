@@ -487,8 +487,8 @@ def build_proactive_summary(findings: list[dict], insight_date: str | None = Non
 
     # Pengaman ringkasan (Ten 22 Nov 16:15/16:18): cap top-10 berlaku untuk semua
     # ringkasan proaktif. Tautan dihapus (Ten 22 Nov 19:31 — URL root site adalah
-    # halaman login Frappe, bukan Finto Desk): baris sisa mengarahkan client ke
-    # aplikasi "Insight Proaktif" di desktop.
+    # halaman login Frappe, bukan Finto Desk) dan Insight Proaktif diserap ke Sales
+    # Command Center (Task 8): baris sisa mengarahkan client ke beranda "Sales" di Desk.
     ranked = sorted(
         findings,
         key=lambda f: (-float(f.get("base_grand_total") or 0.0), str(f.get("name") or "")),
@@ -507,7 +507,7 @@ def build_proactive_summary(findings: list[dict], insight_date: str | None = Non
             lines.append(f"{idx}. {demo_prefix}{doc_name} | {customer} | {val_str} | {timing_str}")
     if overflow > 0:
         lines.append(
-            f'dan {overflow} lagi — buka aplikasi "Insight Proaktif" di Desk untuk melihat semuanya.'
+            f'dan {overflow} lagi — buka beranda "Sales" di Desk untuk melihat semuanya.'
         )
 
     lines.append("")

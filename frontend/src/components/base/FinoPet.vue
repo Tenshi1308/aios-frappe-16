@@ -160,25 +160,56 @@ function resolveWindowAnchor(winId: string, scale: number, metrics: PetMetrics):
   const winLeft = isFullscreenWin ? 0 : win.x;
   const winTop = isFullscreenWin ? 0 : win.y;
   const winWidth = isFullscreenWin ? layer.clientWidth : win.w;
+  const winRight = winLeft + winWidth;
 
   const winEl = Array.from(desk.querySelectorAll<HTMLElement>('.win[data-win-id]')).find(
     (el) => el.dataset.winId === winId,
   );
   const titleEl = winEl?.querySelector<HTMLElement>('.win-title');
   const ctrlsEl = winEl?.querySelector<HTMLElement>('.win-ctrls');
+  const nameEl = winEl?.querySelector<HTMLElement>('.win-name');
   const titleH = titleEl?.offsetHeight || 0;
   const ctrlsW = ctrlsEl?.offsetWidth || 0;
-  const { w: effW } = effectiveSize(scale, metrics);
+  const { w: effW, h: effH } = effectiveSize(scale, metrics);
+  const centeredY = Math.max(0, winTop - Math.round((effH - titleH) / 2));
 
-  if (isFullscreenWin || winLeft < effW + metrics.gap) {
+  if (!isFullscreenWin && winLeft >= effW + metrics.gap) {
     return {
-      x: winLeft + winWidth - ctrlsW - effW - metrics.gap,
-      y: Math.max(0, winTop),
+      x: Math.min(winLeft - effW - metrics.gap, Math.max(0, layer.clientWidth - effW)),
+      y: centeredY,
     };
   }
+
+  const maxViewportX = Math.max(0, layer.clientWidth - effW - metrics.gap);
+  const beforeCtrlsX = Math.min(winRight - ctrlsW - effW - metrics.gap, maxViewportX);
+  let safeMinX = Math.max(0, winLeft + metrics.gap);
+  if (nameEl) {
+    let textW = 0;
+    if (nameEl.firstChild && typeof document.createRange === 'function') {
+      const range = document.createRange();
+      range.selectNodeContents(nameEl);
+      textW = Math.min(nameEl.offsetWidth, Math.ceil(range.getBoundingClientRect().width));
+    }
+    safeMinX = Math.max(safeMinX, winLeft + nameEl.offsetLeft + textW + metrics.gap);
+  }
+
+  if (beforeCtrlsX >= safeMinX) {
+    return {
+      x: beforeCtrlsX,
+      y: centeredY,
+    };
+  }
+
+  if (!isFullscreenWin && winRight + metrics.gap + effW <= layer.clientWidth) {
+    return {
+      x: winRight + metrics.gap,
+      y: centeredY,
+    };
+  }
+
   return {
-    x: winLeft - effW - metrics.gap,
-    y: Math.max(0, winTop - Math.round((effW - titleH) / 2)),
+    x: Math.max(0, Math.min(winRight - effW - metrics.gap, maxViewportX)),
+    y: Math.max(0, winTop + titleH + metrics.gap),
   };
 }
 

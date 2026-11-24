@@ -8,7 +8,6 @@ import { useSessionStore } from '../stores/session';
 import { useUiStore } from '../stores/ui';
 import { sendDeskHeartbeat } from '../api/chat';
 import { setWindowBounds, useWindowManager } from '../composables/useWindowManager';
-import { setInsightsFilter } from '../composables/insightsFilter';
 import { currentBrand } from '../utils/theme';
 import AgentPanel from '../components/agent/AgentPanel.vue';
 import AppIcon from '../components/base/AppIcon.vue';
@@ -42,28 +41,29 @@ function pingHeartbeat() {
   }
 }
 
-/** Tautan "Lihat semua temuan" di ringkasan proaktif (Ten 22 Nov 16:22) menunjuk
- *  `/?insights=1&date=…&rule_key=…`. Query selamat dari sinkronisasi route fase di
- *  App.vue karena nama route tetap 'desktop'; window dibuka setelah sesi siap. */
-function openInsightsFromQuery() {
+/** Tautan ringkasan proaktif mengarah ke `/?insights=1&date=…&rule_key=…`.
+ *  Pasca penyerapan ke Sales Command Center, query ini membuka beranda bidang
+ *  `sales` setelah bootstrap memastikan cabang Sales aktif. */
+async function openInsightsFromQuery(bootstrapReady?: Promise<void>) {
   if (String(route.query.insights ?? '') !== '1') return;
-  const date = String(route.query.date ?? '');
-  const ruleKey = String(route.query.rule_key ?? '');
-  if (date) setInsightsFilter(date, ruleKey);
-  wm.open('insights', 'Insight Proaktif');
+  await (bootstrapReady ?? modules.loadBootstrap());
+  if (modules.domainByKey('sales')) {
+    void modules.openDomain('sales');
+    void chat.clearProactiveUnread();
+  }
   void router.replace({ query: { ...route.query, insights: undefined, date: undefined, rule_key: undefined } });
 }
 
 onMounted(() => {
   setWindowBounds(bounds);
   void branches.load();
-  void modules.loadBootstrap();
+  const bootstrapReady = modules.loadBootstrap();
   pingHeartbeat();
   void chat.pollProactiveInsights();
   heartbeatTimer = window.setInterval(pingHeartbeat, 60_000);
   proactivePollTimer = window.setInterval(() => void chat.pollProactiveInsights(), 30_000);
   window.addEventListener('keydown', onKey);
-  openInsightsFromQuery();
+  void openInsightsFromQuery(bootstrapReady);
 });
 onUnmounted(() => {
   if (heartbeatTimer !== undefined) window.clearInterval(heartbeatTimer);
@@ -78,9 +78,6 @@ function bounds() {
 
 const selectedIcon = ref<string | null>(null);
 const isFintoBrand = computed(() => currentBrand.value === 'finto');
-const salesProactiveActive = computed(() =>
-  (modules.settings?.proactive_branches ?? []).some((b) => b.branch === 'sales'),
-);
 interface DeskIcon {
   id: string;
   label: string;
@@ -111,21 +108,6 @@ const desktopIcons = computed<DeskIcon[]>(() => {
       neutral: true,
       run: () => windowHost.value?.openAbout(),
     },
-    // Ikon "Insight Proaktif" milik Sales (Ten 22 Nov 19:27): tampil hanya bila
-    // Sales aktif — state yang sama dengan tab Insight Proaktif di Settings
-    // (settings.proactive_branches, di-refresh lewat loadSettings setelah toggle).
-    ...(salesProactiveActive.value
-      ? [{
-          id: 'insights',
-          label: 'Insight Proaktif',
-          icon: 'chart',
-          neutral: true,
-          run: () => {
-            setInsightsFilter('', '');
-            wm.open('insights', 'Insight Proaktif');
-          },
-        }]
-      : []),
   ];
   return [...domainIcons, ...staticIcons];
 });
