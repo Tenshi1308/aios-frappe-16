@@ -1,0 +1,169 @@
+"""Static contract tests for Sales Command Center frontend (Task 4+).
+
+Runs without Frappe or node_modules by inspecting TypeScript/Vue source files directly.
+"""
+
+import re
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+FRONTEND_SRC = REPO_ROOT / "frontend" / "src"
+TYPES_TS = FRONTEND_SRC / "types" / "index.ts"
+API_MODULES_TS = FRONTEND_SRC / "api" / "modules.ts"
+MOCK_MODULES_TS = FRONTEND_SRC / "api" / "mock" / "modules.ts"
+WINDOW_MANAGER_TS = FRONTEND_SRC / "composables" / "useWindowManager.ts"
+MODULES_STORE_TS = FRONTEND_SRC / "stores" / "modules.ts"
+MODULE_WINDOW_VUE = FRONTEND_SRC / "components" / "module" / "ModuleWindow.vue"
+
+
+def _extract_brace_block(text: str, anchor_pattern: str) -> str | None:
+	match = re.search(anchor_pattern, text, re.DOTALL)
+	if not match:
+		return None
+	start = match.end() - 1
+	depth = 0
+	for idx in range(start, len(text)):
+		if text[idx] == "{":
+			depth += 1
+		elif text[idx] == "}":
+			depth -= 1
+			if depth == 0:
+				return text[match.start() : idx + 1]
+	return text[match.start() :]
+
+
+class TestSalesCommandCenterFrontendTask4(unittest.TestCase):
+	def test_types_and_api_define_command_center_and_document_contracts(self) -> None:
+		types_src = TYPES_TS.read_text(encoding="utf-8")
+		api_src = API_MODULES_TS.read_text(encoding="utf-8")
+		mock_src = MOCK_MODULES_TS.read_text(encoding="utf-8")
+
+		for symbol in (
+			"QuotationConversionBreakdown",
+			"DomainCardAction",
+			"ModulePresetLabel",
+			"SalesCommandCenterData",
+			"MonthlySalesPoint",
+			"CommandActionItem",
+			"CommandActionTarget",
+			"DocumentDetailField",
+			"DocumentDetailData",
+		):
+			self.assertIn(symbol, types_src, f"Missing type {symbol} in types/index.ts")
+
+		domain_card_block = _extract_brace_block(types_src, r"export interface DomainCard\s*\{")
+		self.assertIsNotNone(domain_card_block)
+		assert domain_card_block is not None
+		for field in ("delta_percent", "previous_value", "breakdown", "action"):
+			self.assertIn(field, domain_card_block, f"DomainCard missing {field}")
+		self.assertIn("percent", types_src)
+
+		filters_block = _extract_brace_block(types_src, r"export interface ModuleFilters\s*\{")
+		self.assertIsNotNone(filters_block)
+		assert filters_block is not None
+		self.assertIn("name?:", filters_block)
+		self.assertIn("preset?:", filters_block)
+
+		modules_api_block = _extract_brace_block(types_src, r"export interface ModulesApi\s*\{")
+		self.assertIsNotNone(modules_api_block)
+		assert modules_api_block is not None
+		self.assertIn("fetchSalesCommandCenter", modules_api_block)
+		self.assertIn("fetchDocumentDetail", modules_api_block)
+
+		allowed_keys_match = re.search(
+			r"const ALLOWED_FILTER_KEYS[^=]*=\s*new Set\(\[(.*?)\]\)",
+			api_src,
+			re.DOTALL,
+		)
+		self.assertIsNotNone(allowed_keys_match, "ALLOWED_FILTER_KEYS not found in api/modules.ts")
+		assert allowed_keys_match is not None
+		allowed_body = allowed_keys_match.group(1)
+		self.assertIn("'name'", allowed_body)
+		self.assertIn("'preset'", allowed_body)
+
+		self.assertIn("export async function fetchSalesCommandCenter", api_src)
+		self.assertIn("sales_command_center", api_src)
+		self.assertIn("export async function fetchDocumentDetail", api_src)
+		self.assertIn(".document?", api_src)
+		self.assertIn("mapDomainCard", api_src)
+		map_card_block = _extract_brace_block(api_src, r"function mapDomainCard\([^)]*\)[^{]*\{")
+		self.assertIsNotNone(map_card_block)
+		assert map_card_block is not None
+		for field in ("percent", "delta_percent", "previous_value", "breakdown", "action"):
+			self.assertIn(field, map_card_block, f"mapDomainCard missing {field}")
+
+		self.assertIn("export async function fetchSalesCommandCenter", mock_src)
+		self.assertIn("export async function fetchDocumentDetail", mock_src)
+		self.assertIn("satisfies ModulesApi", mock_src)
+
+	def test_window_manager_accepts_size_hint_and_clamps_to_bounds(self) -> None:
+		wm_src = WINDOW_MANAGER_TS.read_text(encoding="utf-8")
+		open_block = _extract_brace_block(wm_src, r"function open\([^)]*\)\s*\{")
+		self.assertIsNotNone(open_block, "open() not found in useWindowManager.ts")
+		assert open_block is not None
+		self.assertRegex(open_block, r"opts\?:\s*\{\s*w\?:\s*number;\s*h\?:\s*number\s*\}")
+		self.assertIn("bounds()", open_block)
+		self.assertIn("Math.min(", open_block)
+		self.assertIn("opts?.w", open_block)
+		self.assertIn("opts?.h", open_block)
+
+	def test_modules_store_clears_stale_domain_data_and_supports_preset_and_document(self) -> None:
+		store_src = MODULES_STORE_TS.read_text(encoding="utf-8")
+
+		refresh_domain_block = _extract_brace_block(store_src, r"async refreshDomain\([^)]*\)\s*\{")
+		self.assertIsNotNone(refresh_domain_block, "refreshDomain not found in stores/modules.ts")
+		assert refresh_domain_block is not None
+		catch_block = _extract_brace_block(refresh_domain_block, r"catch\s*\([^)]*\)\s*\{")
+		self.assertIsNotNone(catch_block, "catch block missing in refreshDomain")
+		assert catch_block is not None
+		self.assertIn("delete this.domainData[key]", catch_block)
+
+		open_domain_block = _extract_brace_block(store_src, r"async openDomain\([^)]*\)\s*\{")
+		self.assertIsNotNone(open_domain_block)
+		assert open_domain_block is not None
+		self.assertIn("980", open_domain_block)
+		self.assertIn("640", open_domain_block)
+
+		open_module_block = _extract_brace_block(store_src, r"async openModule\([^)]*\)\s*\{")
+		self.assertIsNotNone(open_module_block)
+		assert open_module_block is not None
+		self.assertIn("opts?: { filters?: ModuleFilters }", open_module_block)
+		self.assertIn("opts?.filters", open_module_block)
+		self.assertIn("refreshModule(key, { page: 1, filters: opts.filters })", open_module_block)
+
+		self.assertIn("salesCommandCenter", store_src)
+		self.assertIn("async refreshSalesCommandCenter(", store_src)
+		self.assertIn("async refreshDocument(", store_src)
+		open_doc_block = _extract_brace_block(store_src, r"async openDocument\([^)]*\)\s*\{")
+		self.assertIsNotNone(open_doc_block, "openDocument not found in stores/modules.ts")
+		assert open_doc_block is not None
+		self.assertIn("`doc:${moduleKey}:${docName}`", open_doc_block)
+		self.assertIn("documentFor", store_src)
+		self.assertIn("isDocumentLoading", store_src)
+		self.assertIn("documentErrorFor", store_src)
+
+	def test_module_window_supports_preset_chip_and_clickable_rows(self) -> None:
+		vue_src = MODULE_WINDOW_VUE.read_text(encoding="utf-8")
+
+		self.assertIn("mod-preset-chip", vue_src)
+		self.assertIn("Hapus preset", vue_src)
+		self.assertIn("preset_labels", vue_src)
+		self.assertIn("onClearPreset", vue_src)
+
+		# Conflicting manual filters drop preset, while party/name preserve it.
+		payload_block = _extract_brace_block(vue_src, r"function currentFiltersPayload\([^)]*\)[^{]*\{")
+		self.assertIsNotNone(payload_block)
+		assert payload_block is not None
+		self.assertIn("date_from", payload_block)
+		self.assertIn("date_to", payload_block)
+		self.assertIn("status", payload_block)
+		self.assertIn("preset", payload_block)
+
+		self.assertIn("mod-row-clickable", vue_src)
+		self.assertIn("onOpenRow", vue_src)
+		self.assertIn("modules.openDocument(props.moduleKey", vue_src)
+
+
+if __name__ == "__main__":
+	unittest.main()

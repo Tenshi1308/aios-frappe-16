@@ -224,11 +224,12 @@ export interface AttachmentMeta {
   format: string;
 }
 
-export type ModuleColumnFormat = 'text' | 'date' | 'currency' | 'number' | 'boolean';
+export type ModuleColumnFormat = 'text' | 'date' | 'currency' | 'number' | 'boolean' | 'percent';
 export type ModuleCardFormat = 'number' | 'currency';
+export type DomainCardFormat = 'number' | 'currency' | 'percent';
 export type ModuleCardScope = 'company' | 'site';
 export type ModuleFilterType = 'date' | 'text';
-export type ModuleFilterKey = 'date_from' | 'date_to' | 'status' | 'party';
+export type ModuleFilterKey = 'date_from' | 'date_to' | 'status' | 'party' | 'name' | 'preset';
 
 export interface ModuleColumn {
   key: string;
@@ -250,12 +251,30 @@ export interface ModuleCardMeta {
   scope: ModuleCardScope;
 }
 
+export interface QuotationConversionBreakdown {
+  full_success: number;
+  partial_success: number;
+  no_conversion: number;
+  pending_count: number;
+  qty_conversion_percent: number | null;
+  qty_source: 'sales_order_item' | 'status_fallback';
+}
+
+export interface DomainCardAction {
+  module: string;
+  preset?: string;
+}
+
 export interface DomainCard {
   key: string;
   label: string;
   value: number;
-  format: 'number' | 'currency';
+  format: DomainCardFormat;
   currency?: string;
+  delta_percent?: number | null;
+  previous_value?: number;
+  breakdown?: QuotationConversionBreakdown;
+  action?: DomainCardAction;
 }
 
 export interface DomainModule {
@@ -284,6 +303,11 @@ export interface DomainDetailData {
   modules: DomainModule[];
 }
 
+export interface ModulePresetLabel {
+  key: string;
+  label: string;
+}
+
 export interface ModuleMeta {
   key: string;
   label: string;
@@ -293,6 +317,7 @@ export interface ModuleMeta {
   columns: ModuleColumn[];
   filters: ModuleFilterDef[];
   cards: ModuleCardMeta[];
+  preset_labels?: ModulePresetLabel[];
 }
 
 export interface ModuleCard extends ModuleCardMeta {
@@ -321,6 +346,8 @@ export interface ModuleFilters {
   date_to?: string;
   status?: string;
   party?: string;
+  name?: string;
+  preset?: string;
 }
 
 export interface ModuleDetailData {
@@ -337,6 +364,88 @@ export interface ModuleListData {
   rows: ModuleRow[];
   pagination: Pagination;
   cards?: ModuleCard[];
+}
+
+export interface MonthlySalesPoint {
+  month: string;
+  label: string;
+  total: number;
+}
+
+export interface CommandCenterDetectorCount {
+  rule_key: string;
+  label: string;
+  count: number;
+  total_value: number;
+}
+
+export interface CommandCenterBriefing {
+  headline: string;
+  highlights: string[];
+  detector_counts: CommandCenterDetectorCount[];
+  note: string;
+}
+
+export type CommandActionTarget =
+  | {
+      kind: 'document';
+      module: string;
+      name: string;
+    }
+  | {
+      kind: 'module_filter';
+      module: string;
+      filters: ModuleFilters;
+    };
+
+export interface CommandActionItem {
+  id: string;
+  rule_key: string;
+  rule_label: string;
+  priority_group: 'daily' | 'analytic';
+  reference_doctype: string;
+  reference_name: string;
+  customer_name: string;
+  amount: number;
+  timing: string;
+  summary: string;
+  is_demo: boolean;
+  target: CommandActionTarget;
+}
+
+export interface SalesCommandCenterData {
+  company: {
+    id: string;
+    name: string;
+    currency: string;
+  };
+  generated_at: string;
+  cached: boolean;
+  last_proactive_scan_at: string | null;
+  monthly_sales: MonthlySalesPoint[];
+  briefing: CommandCenterBriefing;
+  actions: CommandActionItem[];
+}
+
+export interface DocumentDetailField {
+  key: string;
+  label: string;
+  value: ModuleRowValue;
+  format: ModuleColumnFormat;
+}
+
+export interface DocumentDetailData {
+  module: ModuleMeta;
+  doctype: string;
+  name: string;
+  company: {
+    id: string;
+    name: string;
+    currency: string;
+  };
+  fields: DocumentDetailField[];
+  items_columns: ModuleColumn[];
+  items: ModuleRow[];
 }
 
 export type SearchResult =
@@ -475,6 +584,8 @@ export interface DetectorSchedulesData {
 export interface ModulesApi {
   fetchBootstrap(): Promise<BootstrapData>;
   fetchDomain(key: string): Promise<DomainDetailData>;
+  fetchSalesCommandCenter(forceRefresh?: boolean): Promise<SalesCommandCenterData>;
+  fetchDocumentDetail(moduleKey: string, name: string): Promise<DocumentDetailData>;
   fetchModule(
     key: string,
     params?: { page?: number; pageSize?: number; filters?: ModuleFilters },

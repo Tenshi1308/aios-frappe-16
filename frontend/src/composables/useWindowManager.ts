@@ -24,7 +24,7 @@ function factory(bounds: () => { w: number; h: number }) {
   let z = 10;
   let seq = 0;
 
-  function open(id: string, title: string) {
+  function open(id: string, title: string, opts?: { w?: number; h?: number }) {
     const existing = windows.find((w) => w.id === id);
     if (existing) {
       existing.min = false;
@@ -33,13 +33,23 @@ function factory(bounds: () => { w: number; h: number }) {
     }
     const b = bounds();
     const n = windows.length % 6;
-    const w = Math.min(720, b.w - 140);
-    const h = Math.min(480, b.h - 50);
+    const maxW = Math.max(MIN_W, b.w - 40);
+    const maxH = Math.max(MIN_H, b.h - 32);
+    const w = opts?.w
+      ? Math.max(MIN_W, Math.min(opts.w, maxW))
+      : Math.min(720, b.w - 140);
+    const h = opts?.h
+      ? Math.max(MIN_H, Math.min(opts.h, maxH))
+      : Math.min(480, b.h - 50);
+    const rawX = Math.max(opts?.w ? 24 : 110, (b.w - w) / 2 - 60) + n * 30;
+    const rawY = 20 + n * 28;
+    const x = Math.max(0, Math.min(rawX, Math.max(0, b.w - w - 16)));
+    const y = Math.max(0, Math.min(rawY, Math.max(0, b.h - h - 12)));
     const win: DeskWindow = {
       id,
       title,
-      x: Math.max(110, (b.w - w) / 2 - 60) + n * 30,
-      y: 20 + n * 28,
+      x,
+      y,
       w,
       h,
       z: ++z,

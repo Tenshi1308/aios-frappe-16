@@ -4,9 +4,11 @@ import {
   fetchBrandSettings,
   fetchConversationSettings,
   fetchDetectorSchedules,
+  fetchDocumentDetail,
   fetchDomain,
   fetchList,
   fetchModule,
+  fetchSalesCommandCenter,
   fetchSettings,
   saveBrandSettings,
   saveConversationSettings,
@@ -36,6 +38,7 @@ import type {
   DetectorSchedule,
   DetectorSchedulesData,
   CreateClientStaffResponse,
+  DocumentDetailData,
   DomainDetailData,
   DomainMeta,
   HandoffMode,
@@ -43,6 +46,7 @@ import type {
   ModuleFilters,
   ModuleMeta,
   RegenerateStaffInviteResponse,
+  SalesCommandCenterData,
   SearchResult,
   SettingsBrand,
   SettingsData,
@@ -61,6 +65,12 @@ export const useModulesStore = defineStore('modules', {
     domainData: {} as Record<string, DomainDetailData>,
     domainLoadingByKey: {} as Record<string, boolean>,
     domainErrorByKey: {} as Record<string, string>,
+    salesCommandCenter: null as SalesCommandCenterData | null,
+    salesCommandCenterLoading: false,
+    salesCommandCenterError: '',
+    documentData: {} as Record<string, DocumentDetailData>,
+    documentLoadingByKey: {} as Record<string, boolean>,
+    documentErrorByKey: {} as Record<string, string>,
     modules: [] as ModuleMeta[],
     activeKey: null as string | null,
     moduleData: {} as Record<string, ModuleEntryState>,
@@ -100,6 +110,8 @@ export const useModulesStore = defineStore('modules', {
     bootstrapError: '',
     _reqSeq: {} as Record<string, number>,
     _domainSeq: {} as Record<string, number>,
+    _salesCmdSeq: 0,
+    _docSeq: {} as Record<string, number>,
     _searchSeq: 0,
     _settingsSeq: 0,
   }),
@@ -108,6 +120,12 @@ export const useModulesStore = defineStore('modules', {
     domainDataFor: (s) => (key: string) => s.domainData[key] ?? null,
     isDomainLoadingKey: (s) => (key: string) => s.domainLoadingByKey[key] ?? false,
     domainErrorFor: (s) => (key: string) => s.domainErrorByKey[key] ?? '',
+    documentFor: (s) => (moduleKey: string, docName: string) =>
+      s.documentData[`${moduleKey}:${docName}`] ?? null,
+    isDocumentLoading: (s) => (moduleKey: string, docName: string) =>
+      s.documentLoadingByKey[`${moduleKey}:${docName}`] ?? false,
+    documentErrorFor: (s) => (moduleKey: string, docName: string) =>
+      s.documentErrorByKey[`${moduleKey}:${docName}`] ?? '',
     byKey: (s) => (key: string) => s.modules.find((m) => m.key === key),
     grouped: (s) => {
       const map = new Map<string, ModuleMeta[]>();
@@ -210,6 +228,11 @@ export const useModulesStore = defineStore('modules', {
         }
       } catch (err) {
         if (this._domainSeq[key] !== seq) return;
+        delete this.domainData[key];
+        if (key === 'sales') {
+          this.salesCommandCenter = null;
+          this.salesCommandCenterError = '';
+        }
         const msg = err instanceof Error && err.message.trim() ? err.message : 'Bidang tidak dapat dimuat.';
         this.domainErrorByKey[key] = msg;
       } finally {
@@ -219,11 +242,35 @@ export const useModulesStore = defineStore('modules', {
       }
     },
 
+    async refreshSalesCommandCenter(force = false) {
+      if (this.salesCommandCenterLoading && !force) return;
+      const seq = ++this._salesCmdSeq;
+      this.salesCommandCenterLoading = true;
+      this.salesCommandCenterError = '';
+      try {
+        const data = await fetchSalesCommandCenter(force);
+        if (this._salesCmdSeq !== seq) return;
+        this.salesCommandCenter = data;
+      } catch (err) {
+        if (this._salesCmdSeq !== seq) return;
+        this.salesCommandCenter = null;
+        this.salesCommandCenterError =
+          err instanceof Error && err.message.trim()
+            ? err.message
+            : 'Ringkasan Sales Command Center tidak dapat dimuat.';
+      } finally {
+        if (this._salesCmdSeq === seq) {
+          this.salesCommandCenterLoading = false;
+        }
+      }
+    },
+
     async openDomain(key: string) {
       if (!key) return;
       const meta = this.domainByKey(key) ?? this.domainDataFor(key)?.domain;
       const title = meta?.label ?? key;
-      const win = useWindowManager().open(`domain:${key}`, title);
+      const sizeHint = key === 'sales' ? { w: 980, h: 640 } : undefined;
+      const win = useWindowManager().open(`domain:${key}`, title, sizeHint);
       if (!this.domainDataFor(key)) {
         await this.refreshDomain(key);
         const loadedTitle = this.domainDataFor(key)?.domain.label;
@@ -233,17 +280,63 @@ export const useModulesStore = defineStore('modules', {
       }
     },
 
-    async openModule(key: string) {
+    async openModule(key: string, opts?: { filters?: ModuleFilters }) {
       if (!key) return;
       this.activeKey = key;
       const meta = this.byKey(key) ?? this.dataFor(key)?.module;
       const title = meta?.label ?? key;
       const win = useWindowManager().open(`module:${key}`, title);
-      if (!this.dataFor(key)) {
+      if (opts?.filters) {
+        await this.refreshModule(key, { page: 1, filters: opts.filters });
+      } else if (!this.dataFor(key)) {
         await this.refreshModule(key, { page: 1, filters: {} });
-        const loadedTitle = this.dataFor(key)?.module.label;
-        if (loadedTitle && win.title !== loadedTitle) {
-          win.title = loadedTitle;
+      }
+      const loadedTitle = this.dataFor(key)?.module.label;
+      if (loadedTitle && win.title !== loadedTitle) {
+        win.title = loadedTitle;
+      }
+    },
+
+    async refreshDocument(moduleKey: string, docName: string) {
+      if (!moduleKey || !docName) return;
+      const cacheKey = `${moduleKey}:${docName}`;
+      const seq = (this._docSeq[cacheKey] ?? 0) + 1;
+      this._docSeq[cacheKey] = seq;
+      this.documentLoadingByKey[cacheKey] = true;
+      this.documentErrorByKey[cacheKey] = '';
+
+      try {
+        const detail = await fetchDocumentDetail(moduleKey, docName);
+        if (this._docSeq[cacheKey] !== seq) return;
+        this.documentData[cacheKey] = detail;
+      } catch (err) {
+        if (this._docSeq[cacheKey] !== seq) return;
+        delete this.documentData[cacheKey];
+        const msg =
+          err instanceof Error && err.message.trim()
+            ? err.message
+            : 'Rincian dokumen tidak dapat dimuat.';
+        this.documentErrorByKey[cacheKey] = msg;
+      } finally {
+        if (this._docSeq[cacheKey] === seq) {
+          this.documentLoadingByKey[cacheKey] = false;
+        }
+      }
+    },
+
+    async openDocument(moduleKey: string, docName: string) {
+      if (!moduleKey || !docName) return;
+      const meta = this.byKey(moduleKey) ?? this.dataFor(moduleKey)?.module;
+      const initialTitle = meta?.label ? `${meta.label}: ${docName}` : docName;
+      const win = useWindowManager().open(`doc:${moduleKey}:${docName}`, initialTitle, {
+        w: 760,
+        h: 540,
+      });
+      if (!this.documentFor(moduleKey, docName)) {
+        await this.refreshDocument(moduleKey, docName);
+        const loaded = this.documentFor(moduleKey, docName);
+        if (loaded) {
+          win.title = `${loaded.module.label}: ${loaded.name}`;
         }
       }
     },

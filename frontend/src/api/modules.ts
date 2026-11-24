@@ -7,11 +7,18 @@ import type {
   ClientStaffAndRecipientsData,
   ClientStaffQuota,
   ClientStaffUser,
+  CommandActionItem,
+  CommandActionTarget,
+  CommandCenterDetectorCount,
   ConversationSettingsData,
   DetectorSchedule,
   DetectorSchedulesData,
   CreateClientStaffResponse,
+  DocumentDetailData,
+  DocumentDetailField,
   DomainCard,
+  DomainCardAction,
+  DomainCardFormat,
   DomainDetailData,
   DomainMeta,
   DomainModule,
@@ -30,12 +37,16 @@ import type {
   ModuleFilterType,
   ModuleListData,
   ModuleMeta,
+  ModulePresetLabel,
   ModuleRow,
   ModuleRowValue,
   ModulesApi,
+  MonthlySalesPoint,
   Pagination,
   ProactiveBranchGroup,
+  QuotationConversionBreakdown,
   RegenerateStaffInviteResponse,
+  SalesCommandCenterData,
   SearchResult,
   SettingsBrand,
   SettingsData,
@@ -60,6 +71,8 @@ const ALLOWED_FILTER_KEYS: ReadonlySet<ModuleFilterKey> = new Set([
   'date_to',
   'status',
   'party',
+  'name',
+  'preset',
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -82,7 +95,8 @@ function asColumnFormat(value: unknown): ModuleColumnFormat {
     value === 'date' ||
     value === 'currency' ||
     value === 'number' ||
-    value === 'boolean'
+    value === 'boolean' ||
+    value === 'percent'
   ) {
     return value;
   }
@@ -120,12 +134,25 @@ function mapFilters(raw: unknown): ModuleFilterDef[] {
     .filter(isRecord)
     .filter(
       (f): f is Record<string, unknown> & { key: ModuleFilterKey } =>
-        typeof f.key === 'string' && ALLOWED_FILTER_KEYS.has(f.key as ModuleFilterKey),
+        typeof f.key === 'string' &&
+        f.key !== 'preset' &&
+        ALLOWED_FILTER_KEYS.has(f.key as ModuleFilterKey),
     )
     .map((f) => ({
       key: f.key,
       label: asString(f.label, f.key),
       type: asFilterType(f.type),
+    }));
+}
+
+function mapPresetLabels(raw: unknown): ModulePresetLabel[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(isRecord)
+    .filter((p) => typeof p.key === 'string' && !!p.key.trim())
+    .map((p) => ({
+      key: (p.key as string).trim(),
+      label: asString(p.label, (p.key as string).trim()),
     }));
 }
 
@@ -154,10 +181,43 @@ function mapDomainMeta(raw: unknown): DomainMeta | null {
   };
 }
 
+function parseOptionalFiniteNumber(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function mapDomainBreakdown(raw: unknown): QuotationConversionBreakdown | undefined {
+  if (!isRecord(raw)) return undefined;
+  return {
+    full_success: Math.max(0, Math.trunc(asNumber(raw.full_success, 0))),
+    partial_success: Math.max(0, Math.trunc(asNumber(raw.partial_success, 0))),
+    no_conversion: Math.max(0, Math.trunc(asNumber(raw.no_conversion, 0))),
+    pending_count: Math.max(0, Math.trunc(asNumber(raw.pending_count, 0))),
+    qty_conversion_percent: parseOptionalFiniteNumber(raw.qty_conversion_percent),
+    qty_source: raw.qty_source === 'sales_order_item' ? 'sales_order_item' : 'status_fallback',
+  };
+}
+
+function mapDomainAction(raw: unknown): DomainCardAction | undefined {
+  if (!isRecord(raw) || typeof raw.module !== 'string' || !raw.module.trim()) return undefined;
+  const action: DomainCardAction = { module: raw.module.trim() };
+  if (typeof raw.preset === 'string' && raw.preset.trim()) {
+    action.preset = raw.preset.trim();
+  }
+  return action;
+}
+
 function mapDomainCard(raw: unknown): DomainCard | null {
   if (!isRecord(raw)) return null;
   if (typeof raw.key !== 'string' || !raw.key) return null;
-  const format: 'number' | 'currency' = raw.format === 'currency' ? 'currency' : 'number';
+  const format: DomainCardFormat =
+    raw.format === 'currency' ? 'currency' : raw.format === 'percent' ? 'percent' : 'number';
   const card: DomainCard = {
     key: raw.key,
     label: asString(raw.label, raw.key),
@@ -166,6 +226,28 @@ function mapDomainCard(raw: unknown): DomainCard | null {
   };
   if (typeof raw.currency === 'string' && raw.currency.trim()) {
     card.currency = raw.currency.trim();
+  }
+  if ('delta_percent' in raw) {
+    if (raw.delta_percent === null) {
+      card.delta_percent = null;
+    } else {
+      const delta = parseOptionalFiniteNumber(raw.delta_percent);
+      if (delta !== null) {
+        card.delta_percent = delta;
+      }
+    }
+  }
+  const prev = parseOptionalFiniteNumber(raw.previous_value);
+  if (prev !== null) {
+    card.previous_value = prev;
+  }
+  const breakdown = mapDomainBreakdown(raw.breakdown);
+  if (breakdown) {
+    card.breakdown = breakdown;
+  }
+  const action = mapDomainAction(raw.action);
+  if (action) {
+    card.action = action;
   }
   return card;
 }
@@ -186,6 +268,7 @@ function mapModuleMeta(raw: unknown): ModuleMeta | null {
   if (typeof raw.key !== 'string' || !raw.key || typeof raw.doctype !== 'string' || !raw.doctype) {
     return null;
   }
+  const presetLabels = mapPresetLabels(raw.preset_labels);
   return {
     key: raw.key,
     label: asString(raw.label, raw.key),
@@ -195,6 +278,7 @@ function mapModuleMeta(raw: unknown): ModuleMeta | null {
     columns: mapColumns(raw.columns),
     filters: mapFilters(raw.filters),
     cards: mapCardMetas(raw.cards),
+    ...(presetLabels.length > 0 ? { preset_labels: presetLabels } : {}),
   };
 }
 
@@ -383,6 +467,170 @@ export async function fetchDomain(key: string): Promise<DomainDetailData> {
     },
     cards: cardsList,
     modules: modulesList,
+  };
+}
+
+function mapMonthlySalesPoints(raw: unknown): MonthlySalesPoint[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(isRecord)
+    .filter((p) => typeof p.month === 'string' && !!p.month.trim())
+    .map((p) => ({
+      month: (p.month as string).trim(),
+      label: asString(p.label, (p.month as string).trim()),
+      total: asNumber(p.total, 0),
+    }));
+}
+
+function mapDetectorCounts(raw: unknown): CommandCenterDetectorCount[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(isRecord)
+    .filter((d) => typeof d.rule_key === 'string' && !!d.rule_key.trim())
+    .map((d) => ({
+      rule_key: (d.rule_key as string).trim(),
+      label: asString(d.label, (d.rule_key as string).trim()),
+      count: Math.max(0, Math.trunc(asNumber(d.count, 0))),
+      total_value: asNumber(d.total_value, 0),
+    }));
+}
+
+function mapCommandActionTarget(raw: unknown): CommandActionTarget | null {
+  if (!isRecord(raw) || typeof raw.module !== 'string' || !raw.module.trim()) return null;
+  const mod = raw.module.trim();
+  if (raw.kind === 'document') {
+    if (typeof raw.name !== 'string' || !raw.name.trim()) return null;
+    return {
+      kind: 'document',
+      module: mod,
+      name: raw.name.trim(),
+    };
+  }
+  if (raw.kind === 'module_filter') {
+    return {
+      kind: 'module_filter',
+      module: mod,
+      filters: cleanFilters(isRecord(raw.filters) ? (raw.filters as ModuleFilters) : undefined),
+    };
+  }
+  return null;
+}
+
+function mapCommandActions(raw: unknown): CommandActionItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CommandActionItem[] = [];
+  for (const item of raw) {
+    if (!isRecord(item) || typeof item.id !== 'string' || !item.id.trim()) continue;
+    const target = mapCommandActionTarget(item.target);
+    if (!target) continue;
+    out.push({
+      id: item.id.trim(),
+      rule_key: asString(item.rule_key),
+      rule_label: asString(item.rule_label, asString(item.rule_key)),
+      priority_group: item.priority_group === 'daily' ? 'daily' : 'analytic',
+      reference_doctype: asString(item.reference_doctype),
+      reference_name: asString(item.reference_name),
+      customer_name: asString(item.customer_name, '-'),
+      amount: asNumber(item.amount, 0),
+      timing: asString(item.timing, '-'),
+      summary: asString(item.summary),
+      is_demo: Boolean(item.is_demo),
+      target,
+    });
+  }
+  return out;
+}
+
+export async function fetchSalesCommandCenter(
+  forceRefresh = false,
+): Promise<SalesCommandCenterData> {
+  const qs = new URLSearchParams({ force_refresh: forceRefresh ? '1' : '0' });
+  const raw = unwrapMessage<unknown>(
+    await apiFetch(`${DESKTOP_API}.sales_command_center?${qs.toString()}`),
+  );
+  if (!isRecord(raw) || !isRecord(raw.company) || !isRecord(raw.briefing)) {
+    throw new ApiError('Respons Sales Command Center tidak valid.');
+  }
+  const companyId = asString(raw.company.id);
+  const currency = asString(raw.company.currency);
+  if (!companyId || !currency) {
+    throw new ApiError('Data company Sales Command Center tidak lengkap.');
+  }
+  const highlights = Array.isArray(raw.briefing.highlights)
+    ? raw.briefing.highlights.filter((h): h is string => typeof h === 'string' && !!h.trim())
+    : [];
+  const lastScan =
+    typeof raw.last_proactive_scan_at === 'string' && raw.last_proactive_scan_at.trim()
+      ? raw.last_proactive_scan_at.trim()
+      : null;
+  return {
+    company: {
+      id: companyId,
+      name: asString(raw.company.name, companyId),
+      currency,
+    },
+    generated_at: asString(raw.generated_at),
+    cached: Boolean(raw.cached),
+    last_proactive_scan_at: lastScan,
+    monthly_sales: mapMonthlySalesPoints(raw.monthly_sales),
+    briefing: {
+      headline: asString(raw.briefing.headline),
+      highlights,
+      detector_counts: mapDetectorCounts(raw.briefing.detector_counts),
+      note: asString(raw.briefing.note),
+    },
+    actions: mapCommandActions(raw.actions),
+  };
+}
+
+export async function fetchDocumentDetail(
+  moduleKey: string,
+  name: string,
+): Promise<DocumentDetailData> {
+  const qs = new URLSearchParams({ module: moduleKey, name });
+  const raw = unwrapMessage<unknown>(await apiFetch(`${DESKTOP_API}.document?${qs.toString()}`));
+  if (!isRecord(raw) || !isRecord(raw.company)) {
+    throw new ApiError('Respons rincian dokumen tidak valid.');
+  }
+  const mod = mapModuleMeta(raw.module);
+  const doctype = asString(raw.doctype);
+  const docName = asString(raw.name);
+  if (!mod || !doctype || !docName) {
+    throw new ApiError('Data rincian dokumen tidak lengkap.');
+  }
+  const fields: DocumentDetailField[] = Array.isArray(raw.fields)
+    ? raw.fields
+        .filter(isRecord)
+        .filter((f) => typeof f.key === 'string' && !!f.key)
+        .map((f) => ({
+          key: f.key as string,
+          label: asString(f.label, f.key as string),
+          value:
+            typeof f.value === 'string' ||
+            typeof f.value === 'number' ||
+            typeof f.value === 'boolean' ||
+            f.value === null
+              ? (f.value as ModuleRowValue)
+              : f.value === undefined
+                ? null
+                : String(f.value),
+          format: asColumnFormat(f.format),
+        }))
+    : [];
+  const itemsColumns = mapColumns(raw.items_columns);
+  const items = itemsColumns.length > 0 ? mapRows(raw.items, itemsColumns) : [];
+  return {
+    module: mod,
+    doctype,
+    name: docName,
+    company: {
+      id: asString(raw.company.id),
+      name: asString(raw.company.name, asString(raw.company.id)),
+      currency: asString(raw.company.currency),
+    },
+    fields,
+    items_columns: itemsColumns,
+    items,
   };
 }
 
@@ -824,6 +1072,8 @@ export async function regenerateClientStaffInvite(
 export const modulesApi = {
   fetchBootstrap,
   fetchDomain,
+  fetchSalesCommandCenter,
+  fetchDocumentDetail,
   fetchModule,
   fetchList,
   search,

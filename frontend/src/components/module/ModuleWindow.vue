@@ -26,6 +26,8 @@ const filterDraft = reactive<Record<ModuleFilterKey, string>>({
   date_to: '',
   status: '',
   party: '',
+  name: '',
+  preset: '',
 });
 const filterError = ref('');
 
@@ -45,6 +47,13 @@ const pagination = computed(
   () => entry.value?.pagination ?? { page: 1, page_size: 25, total: 0, total_pages: 0 },
 );
 const filterDefs = computed<ModuleFilterDef[]>(() => meta.value?.filters ?? []);
+const activePreset = computed(() => filterDraft.preset.trim());
+const activePresetLabel = computed(() => {
+  const key = activePreset.value;
+  if (!key) return '';
+  const found = meta.value?.preset_labels?.find((item) => item.key === key);
+  return found?.label || key;
+});
 
 const cardCurrency = computed(() => {
   const c = cards.value.find((item) => item.currency)?.currency;
@@ -58,13 +67,15 @@ function syncDraftFromStore() {
   filterDraft.date_to = saved.date_to ?? '';
   filterDraft.status = saved.status ?? '';
   filterDraft.party = saved.party ?? '';
+  filterDraft.name = saved.name ?? '';
+  filterDraft.preset = saved.preset ?? '';
 }
 
 watch(
   () => props.moduleKey,
   (key) => {
     syncDraftFromStore();
-    if (!modules.dataFor(key)) {
+    if (!modules.dataFor(key) && !modules.isLoadingKey(key)) {
       void modules.refreshModule(key, { page: 1, filters: {} });
     }
   },
@@ -79,7 +90,7 @@ watch(
 
 onMounted(() => {
   syncDraftFromStore();
-  if (!entry.value) {
+  if (!entry.value && !loading.value) {
     void modules.refreshModule(props.moduleKey, { page: 1, filters: {} });
   }
 });
@@ -109,6 +120,9 @@ function formatCell(row: ModuleRow, col: ModuleColumn): string {
   if (col.format === 'number') {
     return formatNumber(typeof raw === 'number' || typeof raw === 'string' ? raw : String(raw));
   }
+  if (col.format === 'percent') {
+    return `${formatNumber(typeof raw === 'number' || typeof raw === 'string' ? raw : String(raw))}%`;
+  }
   if (col.format === 'date') {
     return formatShortDate(raw);
   }
@@ -125,11 +139,16 @@ function currentFiltersPayload(): ModuleFilters {
     const val = filterDraft[def.key]?.trim();
     if (val) payload[def.key] = val;
   }
+  const hasConflictingManualFilter = Boolean(payload.date_from || payload.date_to || payload.status);
+  const preset = filterDraft.preset.trim();
+  if (preset && !hasConflictingManualFilter) {
+    payload.preset = preset;
+  }
   return payload;
 }
 
 function hasActiveFilter(): boolean {
-  return filterDefs.value.some((def) => !!filterDraft[def.key]?.trim());
+  return Boolean(activePreset.value) || filterDefs.value.some((def) => !!filterDraft[def.key]?.trim());
 }
 
 async function onApplyFilter() {
@@ -140,15 +159,34 @@ async function onApplyFilter() {
     return;
   }
   filterError.value = '';
+  const payload = currentFiltersPayload();
+  if (!payload.preset) {
+    filterDraft.preset = '';
+  }
+  await modules.applyFilter(props.moduleKey, payload);
+}
+
+async function onClearPreset() {
+  filterError.value = '';
+  filterDraft.preset = '';
   await modules.applyFilter(props.moduleKey, currentFiltersPayload());
 }
 
 async function onResetFilter() {
   filterError.value = '';
+  filterDraft.preset = '';
   for (const def of filterDefs.value) {
     filterDraft[def.key] = '';
   }
   await modules.applyFilter(props.moduleKey, {});
+}
+
+function onOpenRow(row: ModuleRow) {
+  const rawName = row.name;
+  if (typeof rawName !== 'string' && typeof rawName !== 'number') return;
+  const docName = String(rawName).trim();
+  if (!docName) return;
+  void modules.openDocument(props.moduleKey, docName);
 }
 
 async function onRefresh() {
@@ -226,6 +264,21 @@ async function onNextPage() {
         </article>
       </section>
 
+      <div v-if="activePreset" class="mod-preset-bar" role="status" aria-label="Preset filter aktif">
+        <span class="mod-preset-chip">
+          <span class="mod-preset-label">Preset aktif: {{ activePresetLabel }}</span>
+          <button
+            class="mod-preset-clear"
+            type="button"
+            :disabled="loading"
+            aria-label="Hapus preset"
+            @click="onClearPreset"
+          >
+            Hapus preset
+          </button>
+        </span>
+      </div>
+
       <form
         v-if="filterDefs.length"
         class="mod-filters"
@@ -273,18 +326,25 @@ async function onNextPage() {
               <th
                 v-for="col in columns"
                 :key="col.key"
-                :class="{ num: col.format === 'currency' || col.format === 'number' }"
+                :class="{ num: col.format === 'currency' || col.format === 'number' || col.format === 'percent' }"
               >
                 {{ col.label }}
               </th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="(row, ri) in rows" :key="String(row.name ?? ri)">
+            <tr
+              v-for="(row, ri) in rows"
+              :key="String(row.name ?? ri)"
+              class="mod-row-clickable"
+              :tabindex="row.name ? 0 : undefined"
+              @click="onOpenRow(row)"
+              @keydown.enter.prevent="onOpenRow(row)"
+            >
               <td
                 v-for="col in columns"
                 :key="col.key"
-                :class="{ num: col.format === 'currency' || col.format === 'number' }"
+                :class="{ num: col.format === 'currency' || col.format === 'number' || col.format === 'percent' }"
               >
                 {{ formatCell(row, col) }}
               </td>
@@ -495,6 +555,50 @@ async function onNextPage() {
   font-weight: var(--fw-600);
   margin-top: var(--space-4);
   animation: errorShake var(--dur-30) ease-in-out;
+}
+.mod-preset-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+.mod-preset-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-4) var(--space-10);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: var(--fs-11-5);
+  font-weight: var(--fw-600);
+}
+.mod-preset-clear {
+  padding: var(--space-2) var(--space-8);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-600);
+  cursor: pointer;
+  transition: background var(--dur-15) ease, border-color var(--dur-15) ease;
+}
+.mod-preset-clear:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: var(--accent);
+}
+.mod-preset-clear:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.mod-row-clickable {
+  cursor: pointer;
+}
+.mod-row-clickable:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .mod-state {
   flex: 1;
