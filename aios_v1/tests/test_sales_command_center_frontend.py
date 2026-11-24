@@ -563,14 +563,17 @@ class TestSalesCommandCenterPaginationContract(unittest.TestCase):
 		for action_name in ("openSalesActionsList", "closeSalesActionsList", "loadSalesActionsPage"):
 			self.assertIn(action_name, store_src, f"stores/modules.ts missing {action_name}")
 
-		# 4. UI: max 5 daily summary items, Lihat semua tindakan CTA, group filter tabs, page numbers, ErrorState
+		# 4. UI: max 5 daily summary items, Lihat semua tindakan CTA, group filter tabs, indicator + Prev/Next, ErrorState
 		self.assertIn("SUMMARY_DAILY_LIMIT = 5", cmd_src)
 		self.assertIn("Lihat semua tindakan", cmd_src)
 		self.assertIn("Kembali ke ringkasan", cmd_src)
-		for label in ("Semua", "Harian", "Analitik", "Sebelumnya", "Berikutnya"):
+		for label in ("Semua", "Harian", "Analitik", "Halaman", "Sebelumnya", "Berikutnya"):
 			self.assertIn(label, cmd_src, f"DomainCommandSection.vue missing {label}")
-		self.assertIn("pageSlots", cmd_src)
-		self.assertIn("aria-current=", cmd_src)
+		self.assertIn("canPrev", cmd_src)
+		self.assertIn("canNext", cmd_src)
+		self.assertNotIn("pageSlots", cmd_src)
+		self.assertNotIn("domain-page-btn", cmd_src)
+		self.assertNotIn("domain-page-btn", base_src)
 		self.assertIn("modules.salesActionsError", cmd_src)
 		self.assertIn(".domain-actions-more-btn", base_src)
 		self.assertIn(".domain-filter-tab", base_src)

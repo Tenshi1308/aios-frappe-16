@@ -13,8 +13,6 @@ import AppIcon from '../base/AppIcon.vue';
 import ErrorState from '../base/ErrorState.vue';
 import SalesMonthlyChart from './SalesMonthlyChart.vue';
 
-type PageSlot = { kind: 'page'; page: number } | { kind: 'ellipsis'; key: string };
-
 const SUMMARY_DAILY_LIMIT = 5;
 
 const props = defineProps<{
@@ -78,25 +76,13 @@ const currentPage = computed(() =>
 
 const totalPages = computed(() => fullData.value?.actions_total_pages ?? 0);
 
-const pageSlots = computed<PageSlot[]>(() => {
-  const total = totalPages.value;
-  const current = currentPage.value;
-  if (total <= 1) return [];
-  if (total <= 7) {
-    return Array.from({ length: total }, (_, idx) => ({ kind: 'page', page: idx + 1 }));
-  }
-  const pages = new Set<number>([1, total, current - 1, current, current + 1]);
-  const sorted = [...pages].filter((p) => p >= 1 && p <= total).sort((a, b) => a - b);
-  const out: PageSlot[] = [];
-  for (let i = 0; i < sorted.length; i += 1) {
-    const pageNum = sorted[i];
-    if (i > 0 && pageNum - sorted[i - 1] > 1) {
-      out.push({ kind: 'ellipsis', key: `gap-${sorted[i - 1]}-${pageNum}` });
-    }
-    out.push({ kind: 'page', page: pageNum });
-  }
-  return out;
-});
+const canPrev = computed(
+  () => !modules.salesActionsLoading && currentPage.value > 1,
+);
+
+const canNext = computed(
+  () => !modules.salesActionsLoading && currentPage.value < totalPages.value,
+);
 
 const filterOptions = computed(() => [
   { key: 'all' as const, label: 'Semua', count: activeCounts.value.all },
@@ -353,31 +339,17 @@ function onRetryActionsList() {
           <div class="domain-actions-pages">
             <button
               type="button"
-              class="btn ghost domain-page-btn"
-              :disabled="modules.salesActionsLoading || currentPage <= 1"
+              class="btn ghost"
+              :disabled="!canPrev"
               aria-label="Halaman sebelumnya"
               @click="onGoToPage(currentPage - 1)"
             >
               Sebelumnya
             </button>
-            <template v-for="slot in pageSlots" :key="slot.kind === 'page' ? slot.page : slot.key">
-              <span v-if="slot.kind === 'ellipsis'" class="domain-page-ellipsis" aria-hidden="true">…</span>
-              <button
-                v-else
-                type="button"
-                class="btn ghost domain-page-btn"
-                :class="{ 'is-active': slot.page === currentPage }"
-                :aria-current="slot.page === currentPage ? 'page' : undefined"
-                :disabled="modules.salesActionsLoading"
-                @click="onGoToPage(slot.page)"
-              >
-                {{ formatNumber(slot.page) }}
-              </button>
-            </template>
             <button
               type="button"
-              class="btn ghost domain-page-btn"
-              :disabled="modules.salesActionsLoading || currentPage >= totalPages"
+              class="btn ghost"
+              :disabled="!canNext"
               aria-label="Halaman berikutnya"
               @click="onGoToPage(currentPage + 1)"
             >
