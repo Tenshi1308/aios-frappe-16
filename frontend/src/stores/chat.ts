@@ -40,6 +40,7 @@ import { useWindowManager } from '../composables/useWindowManager';
 
 const streamControllers = new Map<string, AbortController>();
 const stoppedBranches = new Set<string>();
+let clearProactivePromise: Promise<void> | null = null;
 const AGENT_ERROR_PREFIXES = [
   'Mohon maaf, server AI memerlukan waktu lebih lama',
   'Mohon maaf, tidak ada respon yang dapat dihasilkan',
@@ -217,6 +218,12 @@ export const useChatStore = defineStore('chat', {
         this.proactiveUnreadCount = res.unread_count;
         this.proactiveConversationId = res.conversation_id;
         if (
+          this.proactiveUnreadCount > 0 &&
+          useWindowManager().windows.some((w) => w.id === 'domain:sales' && !w.min)
+        ) {
+          void this.clearProactiveUnread();
+        }
+        if (
           res.conversation_id &&
           !(this.conversations.sales ?? []).some((c) => c.id === res.conversation_id)
         ) {
@@ -237,20 +244,29 @@ export const useChatStore = defineStore('chat', {
     async clearProactiveUnread() {
       const session = useSessionStore();
       if (this.proactiveUnreadCount <= 0) return;
-      try {
-        await markSalesInsightsRead(session.csrfToken);
-        this.proactiveUnreadCount = 0;
-      } catch (err) {
-        console.error('[clearProactiveUnread]', err);
-        void reportClientError(
-          {
-            message: err instanceof Error && err.message.trim() ? err.message : 'Gagal menandai insight proaktif sudah dibaca.',
-            context: 'clearProactiveUnread',
-            stack: err instanceof Error ? (err.stack ?? '') : '',
-          },
-          session.csrfToken,
-        );
+      if (clearProactivePromise) {
+        await clearProactivePromise;
+        return;
       }
+      clearProactivePromise = (async () => {
+        try {
+          await markSalesInsightsRead(session.csrfToken);
+          this.proactiveUnreadCount = 0;
+        } catch (err) {
+          console.error('[clearProactiveUnread]', err);
+          void reportClientError(
+            {
+              message: err instanceof Error && err.message.trim() ? err.message : 'Gagal menandai insight proaktif sudah dibaca.',
+              context: 'clearProactiveUnread',
+              stack: err instanceof Error ? (err.stack ?? '') : '',
+            },
+            session.csrfToken,
+          );
+        } finally {
+          clearProactivePromise = null;
+        }
+      })();
+      await clearProactivePromise;
     },
     async loadConversations(branch: string) {
       const session = useSessionStore();
@@ -649,11 +665,14 @@ export const useChatStore = defineStore('chat', {
             onOpenModule: (moduleKey) => {
               void useModulesStore().openModule(moduleKey);
             },
-            onOpenWindow: (windowKey) => {
+            onOpenWindow: async (windowKey) => {
               // Insight Proaktif diserap ke beranda Sales Command Center (Task 8).
               if (windowKey !== 'insights') return;
               const modules = useModulesStore();
-              if (modules.bootstrapped && !modules.domainByKey('sales')) return;
+              if (!modules.bootstrapped) {
+                await modules.loadBootstrap();
+              }
+              if (!modules.domainByKey('sales')) return;
               void modules.openDomain('sales');
               void this.clearProactiveUnread();
             },

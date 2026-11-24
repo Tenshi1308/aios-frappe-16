@@ -423,22 +423,44 @@ class TestSalesCommandCenterFrontendTask8(unittest.TestCase):
 		self.assertIn("domainByKey('sales')", query_fn)
 		self.assertIn("openDomain('sales')", query_fn)
 		self.assertIn("clearProactiveUnread()", query_fn)
+		self.assertIn("proactiveReady", query_fn)
 
 		chat_src = CHAT_STORE_TS.read_text(encoding="utf-8")
 		self.assertNotIn("insightsFilter", chat_src)
 		self.assertNotIn("setInsightsFilter", chat_src)
 		open_win_match = re.search(
-			r"onOpenWindow\s*:\s*\([^)]*\)\s*=>\s*\{.*?\n\s*\},",
+			r"onOpenWindow\s*:\s*async\s*\([^)]*\)\s*=>\s*\{.*?\n\s*\},",
 			chat_src,
 			re.DOTALL,
 		)
-		self.assertIsNotNone(open_win_match, "onOpenWindow handler not found in stores/chat.ts")
+		self.assertIsNotNone(open_win_match, "async onOpenWindow handler not found in stores/chat.ts")
 		assert open_win_match is not None
 		open_win_body = open_win_match.group(0)
 		self.assertIn("'insights'", open_win_body)
+		self.assertIn("if (!modules.bootstrapped)", open_win_body)
+		self.assertIn("await modules.loadBootstrap()", open_win_body)
+		self.assertIn("if (!modules.domainByKey('sales')) return;", open_win_body)
+		self.assertNotIn("modules.bootstrapped && !modules.domainByKey('sales')", open_win_body)
+		self.assertLess(open_win_body.index("domainByKey('sales')"), open_win_body.index("openDomain('sales')"))
 		self.assertIn("openDomain('sales')", open_win_body)
 		self.assertIn("clearProactiveUnread()", open_win_body)
 		self.assertNotIn("useWindowManager().open(", open_win_body)
+
+		poll_fn = _extract_brace_block(chat_src, r"async pollProactiveInsights\([^)]*\)\s*\{")
+		self.assertIsNotNone(poll_fn, "pollProactiveInsights not found in stores/chat.ts")
+		assert poll_fn is not None
+		self.assertIn("useWindowManager().windows.some", poll_fn)
+		self.assertIn("'domain:sales'", poll_fn)
+		self.assertIn("!w.min", poll_fn)
+		self.assertIn("clearProactiveUnread()", poll_fn)
+
+		domain_win_src = DOMAIN_WINDOW_VUE.read_text(encoding="utf-8")
+		self.assertIn("useWindowManager", domain_win_src)
+		self.assertIn("isWindowVisibleAndActive", domain_win_src)
+		self.assertIn("isWindowOpenAndVisible", domain_win_src)
+		self.assertIn("wm.activeId.value", domain_win_src)
+		self.assertIn("chat.proactiveUnreadCount", domain_win_src)
+		self.assertIn("clearProactiveUnread()", domain_win_src)
 
 		# K9 Settings tab must remain intact
 		settings_src = SETTINGS_WINDOW_VUE.read_text(encoding="utf-8")

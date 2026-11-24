@@ -44,12 +44,16 @@ function pingHeartbeat() {
 /** Tautan ringkasan proaktif mengarah ke `/?insights=1&date=…&rule_key=…`.
  *  Pasca penyerapan ke Sales Command Center, query ini membuka beranda bidang
  *  `sales` setelah bootstrap memastikan cabang Sales aktif. */
-async function openInsightsFromQuery(bootstrapReady?: Promise<void>) {
+async function openInsightsFromQuery(
+  bootstrapReady?: Promise<void>,
+  proactiveReady?: Promise<void>,
+) {
   if (String(route.query.insights ?? '') !== '1') return;
   await (bootstrapReady ?? modules.loadBootstrap());
   if (modules.domainByKey('sales')) {
-    void modules.openDomain('sales');
-    void chat.clearProactiveUnread();
+    const openTask = modules.openDomain('sales');
+    await Promise.all([openTask, proactiveReady]);
+    await chat.clearProactiveUnread();
   }
   void router.replace({ query: { ...route.query, insights: undefined, date: undefined, rule_key: undefined } });
 }
@@ -59,11 +63,11 @@ onMounted(() => {
   void branches.load();
   const bootstrapReady = modules.loadBootstrap();
   pingHeartbeat();
-  void chat.pollProactiveInsights();
+  const proactiveReady = chat.pollProactiveInsights();
   heartbeatTimer = window.setInterval(pingHeartbeat, 60_000);
   proactivePollTimer = window.setInterval(() => void chat.pollProactiveInsights(), 30_000);
   window.addEventListener('keydown', onKey);
-  void openInsightsFromQuery(bootstrapReady);
+  void openInsightsFromQuery(bootstrapReady, proactiveReady);
 });
 onUnmounted(() => {
   if (heartbeatTimer !== undefined) window.clearInterval(heartbeatTimer);

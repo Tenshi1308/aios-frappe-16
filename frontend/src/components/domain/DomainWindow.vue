@@ -4,6 +4,7 @@ import { useBranchesStore } from '../../stores/branches';
 import { useChatStore } from '../../stores/chat';
 import { useModulesStore } from '../../stores/modules';
 import { useUiStore } from '../../stores/ui';
+import { useWindowManager } from '../../composables/useWindowManager';
 import type { DomainCard } from '../../types';
 import { formatCurrency, formatNumber } from '../../utils/format';
 import { currentBrand } from '../../utils/theme';
@@ -21,6 +22,7 @@ const modules = useModulesStore();
 const branches = useBranchesStore();
 const chat = useChatStore();
 const ui = useUiStore();
+const wm = useWindowManager();
 
 const entry = computed(() => modules.domainDataFor(props.domainKey));
 const meta = computed(() => entry.value?.domain ?? modules.domainByKey(props.domainKey) ?? null);
@@ -28,6 +30,17 @@ const loading = computed(() => modules.isDomainLoadingKey(props.domainKey));
 const error = computed(() => modules.domainErrorFor(props.domainKey));
 
 const hasCommandCenter = computed(() => props.domainKey === 'sales');
+const domainWindow = computed(
+  () => wm.windows.find((w) => w.id === `domain:${props.domainKey}`) ?? null,
+);
+const isWindowVisibleAndActive = computed(() => {
+  const win = domainWindow.value;
+  return !!win && !win.min && wm.activeId.value === win.id;
+});
+const isWindowOpenAndVisible = computed(() => {
+  const win = domainWindow.value;
+  return !!win && !win.min;
+});
 const commandCenter = computed(() =>
   hasCommandCenter.value ? modules.salesCommandCenter : null,
 );
@@ -116,6 +129,16 @@ watch(
   () => props.domainKey,
   (key) => {
     loadDomain(key);
+  },
+);
+
+watch(
+  [isWindowVisibleAndActive, isWindowOpenAndVisible, () => chat.proactiveUnreadCount, hasCommandCenter],
+  ([visibleActive, openVisible, unreadCount, isSales]) => {
+    if (!isSales || unreadCount <= 0) return;
+    if (visibleActive || openVisible) {
+      void chat.clearProactiveUnread();
+    }
   },
 );
 
