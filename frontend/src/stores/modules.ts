@@ -34,6 +34,7 @@ import {
 import type {
   BrandSettingsData,
   ClientStaffAndRecipientsData,
+  CommandActionGroup,
   ConversationSettingsData,
   DetectorSchedule,
   DetectorSchedulesData,
@@ -68,6 +69,13 @@ export const useModulesStore = defineStore('modules', {
     salesCommandCenter: null as SalesCommandCenterData | null,
     salesCommandCenterLoading: false,
     salesCommandCenterError: '',
+    salesActionsOpen: false,
+    salesActionsGroup: 'all' as CommandActionGroup,
+    salesActionsPage: 1,
+    salesActionsPageSize: 20,
+    salesActionsData: null as SalesCommandCenterData | null,
+    salesActionsLoading: false,
+    salesActionsError: '',
     documentData: {} as Record<string, DocumentDetailData>,
     documentLoadingByKey: {} as Record<string, boolean>,
     documentErrorByKey: {} as Record<string, string>,
@@ -114,6 +122,7 @@ export const useModulesStore = defineStore('modules', {
     _reqSeq: {} as Record<string, number>,
     _domainSeq: {} as Record<string, number>,
     _salesCmdSeq: 0,
+    _salesActionsSeq: 0,
     _docSeq: {} as Record<string, number>,
     _searchSeq: 0,
     _settingsSeq: 0,
@@ -250,6 +259,9 @@ export const useModulesStore = defineStore('modules', {
         if (key === 'sales') {
           this.salesCommandCenter = null;
           this.salesCommandCenterError = '';
+          this.salesActionsOpen = false;
+          this.salesActionsData = null;
+          this.salesActionsError = '';
         }
         const msg = err instanceof Error && err.message.trim() ? err.message : 'Bidang tidak dapat dimuat.';
         this.domainErrorByKey[key] = msg;
@@ -266,9 +278,17 @@ export const useModulesStore = defineStore('modules', {
       this.salesCommandCenterLoading = true;
       this.salesCommandCenterError = '';
       try {
-        const data = await fetchSalesCommandCenter(force);
+        const data = await fetchSalesCommandCenter({
+          forceRefresh: force,
+          group: 'daily',
+          page: 1,
+          pageSize: 5,
+        });
         if (this._salesCmdSeq !== seq) return;
         this.salesCommandCenter = data;
+        if (force && this.salesActionsOpen) {
+          void this.loadSalesActionsPage({ forceRefresh: false, page: 1 });
+        }
       } catch (err) {
         if (this._salesCmdSeq !== seq) return;
         this.salesCommandCenter = null;
@@ -276,9 +296,56 @@ export const useModulesStore = defineStore('modules', {
           err instanceof Error && err.message.trim()
             ? err.message
             : 'Ringkasan Sales Command Center tidak dapat dimuat.';
+        this.salesActionsData = null;
+        this.salesActionsError = this.salesCommandCenterError;
       } finally {
         if (this._salesCmdSeq === seq) {
           this.salesCommandCenterLoading = false;
+        }
+      }
+    },
+
+    async openSalesActionsList(group: CommandActionGroup = 'all') {
+      this.salesActionsOpen = true;
+      await this.loadSalesActionsPage({ group, page: 1 });
+    },
+
+    closeSalesActionsList() {
+      this.salesActionsOpen = false;
+      this.salesActionsError = '';
+    },
+
+    async loadSalesActionsPage(
+      opts: { group?: CommandActionGroup; page?: number; forceRefresh?: boolean } = {},
+    ) {
+      const seq = ++this._salesActionsSeq;
+      const targetGroup = opts.group ?? this.salesActionsGroup;
+      const targetPage = Math.max(1, Math.trunc(opts.page ?? this.salesActionsPage));
+      this.salesActionsGroup = targetGroup;
+      this.salesActionsPage = targetPage;
+      this.salesActionsLoading = true;
+      this.salesActionsError = '';
+      try {
+        const data = await fetchSalesCommandCenter({
+          forceRefresh: Boolean(opts.forceRefresh),
+          group: targetGroup,
+          page: targetPage,
+          pageSize: this.salesActionsPageSize,
+        });
+        if (this._salesActionsSeq !== seq) return;
+        this.salesActionsData = data;
+        this.salesActionsGroup = data.actions_group;
+        this.salesActionsPage = data.actions_page;
+      } catch (err) {
+        if (this._salesActionsSeq !== seq) return;
+        this.salesActionsData = null;
+        this.salesActionsError =
+          err instanceof Error && err.message.trim()
+            ? err.message
+            : 'Daftar tindakan lengkap tidak dapat dimuat.';
+      } finally {
+        if (this._salesActionsSeq === seq) {
+          this.salesActionsLoading = false;
         }
       }
     },

@@ -956,6 +956,165 @@ class TestSalesCommandCenterPayload(_SalesCommandCenterTestBase):
         self.assertFalse(next_day["cached"])
         self.assertEqual(scan_mock.call_count, 4)
 
+    def test_actions_pagination_group_filtering_boundaries_and_cache_reuse(self):
+        import aios_v1.api.desktop as desktop_api
+
+        mock_findings = []
+        # 15 daily findings with ascending base_grand_total so descending sort checks order
+        for i in range(1, 16):
+            mock_findings.append(
+                {
+                    "rule_key": "quotation_followup",
+                    "reference_doctype": "Quotation",
+                    "name": f"SAL-QTN-D{i:03d}",
+                    "customer_name": f"Pelanggan Harian {i:02d}",
+                    "days_delta": 1,
+                    "base_grand_total": float(i * 100_000),
+                    "severity": "expiring_soon",
+                    "is_demo": False,
+                    "summary": f"Follow-up {i}",
+                }
+            )
+        # 13 analytic findings
+        for i in range(1, 14):
+            mock_findings.append(
+                {
+                    "rule_key": "churn_reactivation",
+                    "reference_doctype": "Customer",
+                    "name": f"CUST-A{i:03d}",
+                    "customer_name": f"Pelanggan Analitik {i:02d}",
+                    "base_grand_total": float(i * 500_000),
+                    "severity": "dormant",
+                    "is_demo": False,
+                    "summary": f"Reaktivasi {i}",
+                }
+            )
+
+        with patch(
+            "aios_v1.lib.sales_proactive.scan_all_sales_detectors",
+            return_value=mock_findings,
+        ) as scan_mock:
+            summary = frappe.call(
+                desktop_api.sales_command_center,
+                group="daily",
+                page=1,
+                page_size=5,
+            )
+            all_p1 = frappe.call(desktop_api.sales_command_center)
+            all_p2 = frappe.call(desktop_api.sales_command_center, group="all", page=2, page_size=20)
+            analytic_p1 = frappe.call(
+                desktop_api.sales_command_center,
+                group="analytic",
+                page=1,
+                page_size=20,
+            )
+            daily_p3 = frappe.call(
+                desktop_api.sales_command_center,
+                group="daily",
+                page=3,
+                page_size=5,
+            )
+            clamped_low = frappe.call(
+                desktop_api.sales_command_center,
+                group="all",
+                page=0,
+                page_size=0,
+            )
+            clamped_neg = frappe.call(
+                desktop_api.sales_command_center,
+                group="all",
+                page=-4,
+                page_size=250,
+            )
+            beyond_total = frappe.call(
+                desktop_api.sales_command_center,
+                group="all",
+                page=99,
+                page_size=20,
+            )
+
+        # Single detector scan shared across all paginated/filtered calls via Redis cache
+        self.assertEqual(scan_mock.call_count, 1)
+
+        # Summary call: top 5 daily items descending
+        self.assertFalse(summary["cached"])
+        self.assertEqual(summary["actions_group"], "daily")
+        self.assertEqual(summary["actions_page"], 1)
+        self.assertEqual(summary["actions_page_size"], 5)
+        self.assertEqual(summary["actions_total"], 15)
+        self.assertEqual(summary["actions_total_pages"], 3)
+        self.assertEqual(summary["actions_counts"], {"all": 28, "daily": 15, "analytic": 13})
+        self.assertEqual(
+            [a["reference_name"] for a in summary["actions"]],
+            [f"SAL-QTN-D{i:03d}" for i in (15, 14, 13, 12, 11)],
+        )
+
+        # Default all p1 (20 items: 15 daily desc then top 5 analytic desc) & p2 (remaining 8 analytic)
+        self.assertTrue(all_p1["cached"])
+        self.assertEqual(all_p1["actions_group"], "all")
+        self.assertEqual(all_p1["actions_page"], 1)
+        self.assertEqual(all_p1["actions_page_size"], 20)
+        self.assertEqual(all_p1["actions_total"], 28)
+        self.assertEqual(all_p1["actions_total_pages"], 2)
+        self.assertEqual(len(all_p1["actions"]), 20)
+        self.assertEqual(
+            [a["reference_name"] for a in all_p1["actions"][:3]],
+            ["SAL-QTN-D015", "SAL-QTN-D014", "SAL-QTN-D013"],
+        )
+        self.assertEqual(
+            [a["reference_name"] for a in all_p1["actions"][15:20]],
+            [f"CUST-A{i:03d}" for i in (13, 12, 11, 10, 9)],
+        )
+
+        self.assertTrue(all_p2["cached"])
+        self.assertEqual(all_p2["actions_page"], 2)
+        self.assertEqual(len(all_p2["actions"]), 8)
+        self.assertEqual(
+            [a["reference_name"] for a in all_p2["actions"]],
+            [f"CUST-A{i:03d}" for i in range(8, 0, -1)],
+        )
+
+        # Analytic filter & daily p3
+        self.assertTrue(analytic_p1["cached"])
+        self.assertEqual(analytic_p1["actions_group"], "analytic")
+        self.assertEqual(analytic_p1["actions_total"], 13)
+        self.assertEqual(analytic_p1["actions_total_pages"], 1)
+        self.assertTrue(all(a["priority_group"] == "analytic" for a in analytic_p1["actions"]))
+        self.assertEqual(analytic_p1["actions"][0]["reference_name"], "CUST-A013")
+
+        self.assertEqual(
+            [a["reference_name"] for a in daily_p3["actions"]],
+            [f"SAL-QTN-D{i:03d}" for i in (5, 4, 3, 2, 1)],
+        )
+
+        # Clamping & beyond-total behavior
+        self.assertEqual(clamped_low["actions_page"], 1)
+        self.assertEqual(clamped_low["actions_page_size"], 1)
+        self.assertEqual(len(clamped_low["actions"]), 1)
+
+        self.assertEqual(clamped_neg["actions_page"], 1)
+        self.assertEqual(clamped_neg["actions_page_size"], 100)
+        self.assertEqual(len(clamped_neg["actions"]), 28)
+
+        self.assertEqual(beyond_total["actions"], [])
+        self.assertEqual(beyond_total["actions_page"], 99)
+        self.assertEqual(beyond_total["actions_total"], 28)
+        self.assertEqual(beyond_total["actions_total_pages"], 2)
+
+        # Invalid group & invalid page raise ValidationError
+        with self.assertRaises(frappe.ValidationError):
+            frappe.call(desktop_api.sales_command_center, group="unknown")
+        with self.assertRaises(frappe.ValidationError):
+            frappe.call(desktop_api.sales_command_center, page="abc")
+
+        # Empty findings returns zero totals & zero pages
+        with patch("aios_v1.lib.sales_proactive.scan_all_sales_detectors", return_value=[]):
+            empty = frappe.call(desktop_api.sales_command_center, force_refresh=1)
+        self.assertEqual(empty["actions"], [])
+        self.assertEqual(empty["actions_total"], 0)
+        self.assertEqual(empty["actions_total_pages"], 0)
+        self.assertEqual(empty["actions_counts"], {"all": 0, "daily": 0, "analytic": 0})
+
 
 class TestCommandCenterDemoSeed(_SalesCommandCenterTestBase):
     def test_demo_seed_creates_relative_dated_data_for_6_cards_and_cleanup_removes_all(self):

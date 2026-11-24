@@ -3,6 +3,8 @@ import type {
   BrandSettingsData,
   ClientStaffAndRecipientsData,
   ClientStaffUser,
+  CommandActionGroup,
+  CommandActionItem,
   ConversationSettingsData,
   CreateClientStaffResponse,
   DetectorSchedule,
@@ -19,6 +21,7 @@ import type {
   ModulesApi,
   RegenerateStaffInviteResponse,
   SalesCommandCenterData,
+  SalesCommandCenterQuery,
   SearchResult,
   SettingsBrand,
   SettingsData,
@@ -435,9 +438,63 @@ export async function fetchDomain(key: string): Promise<DomainDetailData> {
   };
 }
 
+const MOCK_COMMAND_ACTIONS: CommandActionItem[] = [
+  {
+    id: 'quotation_followup:Quotation:MOCK-QTN-0001',
+    rule_key: 'quotation_followup',
+    rule_label: 'Follow-up Penawaran',
+    priority_group: 'daily',
+    reference_doctype: 'Quotation',
+    reference_name: 'MOCK-QTN-0001',
+    customer_name: 'CV Mock Sejahtera',
+    amount: 250000,
+    timing: '3 hari lagi',
+    summary: 'Penawaran MOCK-QTN-0001 mendekati masa berlaku.',
+    is_demo: true,
+    target: {
+      kind: 'document',
+      module: 'quotation',
+      name: 'MOCK-QTN-0001',
+    },
+  },
+  {
+    id: 'pricing_discount_anomaly:Customer:MOCK-CUST-001::MOCK-ITEM-001',
+    rule_key: 'pricing_discount_anomaly',
+    rule_label: 'Anomali Harga',
+    priority_group: 'analytic',
+    reference_doctype: 'Customer',
+    reference_name: 'MOCK-CUST-001::MOCK-ITEM-001',
+    customer_name: 'PT Mock Nusantara',
+    amount: 363000,
+    timing: 'Minggu ini',
+    summary: 'Diskon di atas pola historis untuk PT Mock Nusantara.',
+    is_demo: true,
+    target: {
+      kind: 'module_filter',
+      module: 'sales_invoice',
+      filters: { party: 'MOCK-CUST-001' },
+    },
+  },
+];
+
 export async function fetchSalesCommandCenter(
-  forceRefresh = false,
+  params?: boolean | SalesCommandCenterQuery,
 ): Promise<SalesCommandCenterData> {
+  const query: SalesCommandCenterQuery =
+    typeof params === 'boolean' ? { forceRefresh: params } : (params ?? {});
+  const group: CommandActionGroup =
+    query.group === 'daily' || query.group === 'analytic' || query.group === 'all'
+      ? query.group
+      : 'all';
+  const page = Math.max(1, Math.trunc(query.page ?? 1));
+  const pageSize = Math.min(100, Math.max(1, Math.trunc(query.pageSize ?? 20)));
+  const daily = MOCK_COMMAND_ACTIONS.filter((a) => a.priority_group === 'daily');
+  const analytic = MOCK_COMMAND_ACTIONS.filter((a) => a.priority_group === 'analytic');
+  const filtered = group === 'daily' ? daily : group === 'analytic' ? analytic : MOCK_COMMAND_ACTIONS;
+  const total = filtered.length;
+  const totalPages = total > 0 ? Math.ceil(total / pageSize) : 0;
+  const start = (page - 1) * pageSize;
+
   return {
     company: {
       id: 'Mock Company',
@@ -445,7 +502,7 @@ export async function fetchSalesCommandCenter(
       currency: 'IDR',
     },
     generated_at: '2026-11-24T09:00:00',
-    cached: !forceRefresh,
+    cached: !query.forceRefresh,
     last_proactive_scan_at: '2026-11-24T06:00:00',
     monthly_sales: [
       { month: '2025-12', label: 'Des 25', total: 120000 },
@@ -474,44 +531,17 @@ export async function fetchSalesCommandCenter(
       ],
       note: 'Pemberitahuan proaktif saja; tidak ada draf yang dibuat otomatis.',
     },
-    actions: [
-      {
-        id: 'quotation_followup:Quotation:MOCK-QTN-0001',
-        rule_key: 'quotation_followup',
-        rule_label: 'Follow-up Penawaran',
-        priority_group: 'daily',
-        reference_doctype: 'Quotation',
-        reference_name: 'MOCK-QTN-0001',
-        customer_name: 'CV Mock Sejahtera',
-        amount: 250000,
-        timing: '3 hari lagi',
-        summary: 'Penawaran MOCK-QTN-0001 mendekati masa berlaku.',
-        is_demo: true,
-        target: {
-          kind: 'document',
-          module: 'quotation',
-          name: 'MOCK-QTN-0001',
-        },
-      },
-      {
-        id: 'pricing_discount_anomaly:Customer:MOCK-CUST-001::MOCK-ITEM-001',
-        rule_key: 'pricing_discount_anomaly',
-        rule_label: 'Anomali Harga',
-        priority_group: 'analytic',
-        reference_doctype: 'Customer',
-        reference_name: 'MOCK-CUST-001::MOCK-ITEM-001',
-        customer_name: 'PT Mock Nusantara',
-        amount: 363000,
-        timing: 'Minggu ini',
-        summary: 'Diskon di atas pola historis untuk PT Mock Nusantara.',
-        is_demo: true,
-        target: {
-          kind: 'module_filter',
-          module: 'sales_invoice',
-          filters: { party: 'MOCK-CUST-001' },
-        },
-      },
-    ],
+    actions: filtered.slice(start, start + pageSize),
+    actions_group: group,
+    actions_total: total,
+    actions_page: page,
+    actions_page_size: pageSize,
+    actions_total_pages: totalPages,
+    actions_counts: {
+      all: MOCK_COMMAND_ACTIONS.length,
+      daily: daily.length,
+      analytic: analytic.length,
+    },
   };
 }
 

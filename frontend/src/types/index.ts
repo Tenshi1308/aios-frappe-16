@@ -399,6 +399,21 @@ export type CommandActionTarget =
       filters: ModuleFilters;
     };
 
+export type CommandActionGroup = 'all' | 'daily' | 'analytic';
+
+export interface CommandActionCounts {
+  all: number;
+  daily: number;
+  analytic: number;
+}
+
+export interface SalesCommandCenterQuery {
+  forceRefresh?: boolean;
+  group?: CommandActionGroup;
+  page?: number;
+  pageSize?: number;
+}
+
 export interface CommandActionItem {
   id: string;
   rule_key: string;
@@ -426,6 +441,12 @@ export interface SalesCommandCenterData {
   monthly_sales: MonthlySalesPoint[];
   briefing: CommandCenterBriefing;
   actions: CommandActionItem[];
+  actions_group: CommandActionGroup;
+  actions_total: number;
+  actions_page: number;
+  actions_page_size: number;
+  actions_total_pages: number;
+  actions_counts: CommandActionCounts;
 }
 
 export interface DocumentDetailField {
@@ -585,7 +606,7 @@ export interface DetectorSchedulesData {
 export interface ModulesApi {
   fetchBootstrap(): Promise<BootstrapData>;
   fetchDomain(key: string): Promise<DomainDetailData>;
-  fetchSalesCommandCenter(forceRefresh?: boolean): Promise<SalesCommandCenterData>;
+  fetchSalesCommandCenter(params?: boolean | SalesCommandCenterQuery): Promise<SalesCommandCenterData>;
   fetchDocumentDetail(moduleKey: string, name: string): Promise<DocumentDetailData>;
   fetchModule(
     key: string,

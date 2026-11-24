@@ -7,6 +7,8 @@ import type {
   ClientStaffAndRecipientsData,
   ClientStaffQuota,
   ClientStaffUser,
+  CommandActionCounts,
+  CommandActionGroup,
   CommandActionItem,
   CommandActionTarget,
   CommandCenterDetectorCount,
@@ -47,6 +49,7 @@ import type {
   QuotationConversionBreakdown,
   RegenerateStaffInviteResponse,
   SalesCommandCenterData,
+  SalesCommandCenterQuery,
   SearchResult,
   SettingsBrand,
   SettingsData,
@@ -542,10 +545,43 @@ function mapCommandActions(raw: unknown): CommandActionItem[] {
   return out;
 }
 
+function asActionGroup(raw: unknown): CommandActionGroup {
+  if (raw === 'daily' || raw === 'analytic' || raw === 'all') {
+    return raw;
+  }
+  return 'all';
+}
+
+function mapActionCounts(raw: unknown, fallbackActions: CommandActionItem[]): CommandActionCounts {
+  const dailyFallback = fallbackActions.filter((a) => a.priority_group === 'daily').length;
+  const analyticFallback = fallbackActions.filter((a) => a.priority_group === 'analytic').length;
+  if (!isRecord(raw)) {
+    return {
+      all: fallbackActions.length,
+      daily: dailyFallback,
+      analytic: analyticFallback,
+    };
+  }
+  const daily = Math.max(0, Math.trunc(asNumber(raw.daily, dailyFallback)));
+  const analytic = Math.max(0, Math.trunc(asNumber(raw.analytic, analyticFallback)));
+  return {
+    all: Math.max(0, Math.trunc(asNumber(raw.all, daily + analytic))),
+    daily,
+    analytic,
+  };
+}
+
 export async function fetchSalesCommandCenter(
-  forceRefresh = false,
+  params?: boolean | SalesCommandCenterQuery,
 ): Promise<SalesCommandCenterData> {
-  const qs = new URLSearchParams({ force_refresh: forceRefresh ? '1' : '0' });
+  const query: SalesCommandCenterQuery =
+    typeof params === 'boolean' ? { forceRefresh: params } : (params ?? {});
+  const qs = new URLSearchParams({
+    force_refresh: query.forceRefresh ? '1' : '0',
+    group: query.group ?? 'all',
+    page: String(Math.max(1, Math.trunc(query.page ?? 1))),
+    page_size: String(Math.min(100, Math.max(1, Math.trunc(query.pageSize ?? 20)))),
+  });
   const raw = unwrapMessage<unknown>(
     await apiFetch(`${DESKTOP_API}.sales_command_center?${qs.toString()}`),
   );
@@ -564,6 +600,18 @@ export async function fetchSalesCommandCenter(
     typeof raw.last_proactive_scan_at === 'string' && raw.last_proactive_scan_at.trim()
       ? raw.last_proactive_scan_at.trim()
       : null;
+  const actions = mapCommandActions(raw.actions);
+  const actionsPage = Math.max(1, Math.trunc(asNumber(raw.actions_page, query.page ?? 1)));
+  const actionsPageSize = Math.min(
+    100,
+    Math.max(1, Math.trunc(asNumber(raw.actions_page_size, query.pageSize ?? 20))),
+  );
+  const actionsTotal = Math.max(0, Math.trunc(asNumber(raw.actions_total, actions.length)));
+  const fallbackPages = actionsTotal > 0 ? Math.ceil(actionsTotal / actionsPageSize) : 0;
+  const actionsTotalPages = Math.max(
+    0,
+    Math.trunc(asNumber(raw.actions_total_pages, fallbackPages)),
+  );
   return {
     company: {
       id: companyId,
@@ -580,7 +628,13 @@ export async function fetchSalesCommandCenter(
       detector_counts: mapDetectorCounts(raw.briefing.detector_counts),
       note: asString(raw.briefing.note),
     },
-    actions: mapCommandActions(raw.actions),
+    actions,
+    actions_group: asActionGroup(raw.actions_group ?? query.group),
+    actions_total: actionsTotal,
+    actions_page: actionsPage,
+    actions_page_size: actionsPageSize,
+    actions_total_pages: actionsTotalPages,
+    actions_counts: mapActionCounts(raw.actions_counts, actions),
   };
 }
 

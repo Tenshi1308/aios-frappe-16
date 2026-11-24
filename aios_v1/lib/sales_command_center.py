@@ -12,6 +12,11 @@ SUPPORTED_CARD_PERIODS = frozenset(
 SUPPORTED_CARD_CALCULATORS = frozenset({"quotation_conversion_90d"})
 COMMAND_CENTER_CACHE_TTL_SECONDS = 180
 DAILY_RULE_KEYS = frozenset({"quotation_followup", "so_fulfillment", "delivered_unbilled"})
+ALLOWED_ACTION_GROUPS = frozenset({"all", "daily", "analytic"})
+DEFAULT_ACTIONS_GROUP = "all"
+DEFAULT_ACTIONS_PAGE = 1
+DEFAULT_ACTIONS_PAGE_SIZE = 20
+MAX_ACTIONS_PAGE_SIZE = 100
 
 _MONTH_ABBR = ("", "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
 _TRANSACTION_DOCTYPE_TO_MODULE = {
@@ -522,18 +527,90 @@ def _latest_proactive_scan_at() -> str | None:
     return creation.isoformat() if hasattr(creation, "isoformat") else str(creation)
 
 
+def normalize_action_group(group: str | None = DEFAULT_ACTIONS_GROUP) -> str:
+    """Validate and normalize action group filter ('all', 'daily', 'analytic')."""
+    if group is None:
+        return DEFAULT_ACTIONS_GROUP
+    if not isinstance(group, str):
+        raise ValueError("Parameter group tidak valid.")
+    normalized = group.strip().lower() or DEFAULT_ACTIONS_GROUP
+    if normalized not in ALLOWED_ACTION_GROUPS:
+        raise ValueError("Parameter group tidak valid.")
+    return normalized
+
+
+def normalize_action_pagination(
+    page=DEFAULT_ACTIONS_PAGE,
+    page_size=DEFAULT_ACTIONS_PAGE_SIZE,
+) -> tuple[int, int]:
+    """Parse and clamp 1-based action pagination parameters matching desktop list caps."""
+    if isinstance(page, bool) or isinstance(page_size, bool):
+        raise ValueError("Nomor halaman tidak valid.")
+    try:
+        page_value = int(page)
+        page_size_value = int(page_size)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Nomor halaman tidak valid.") from exc
+    return max(1, page_value), min(MAX_ACTIONS_PAGE_SIZE, max(1, page_size_value))
+
+
+def paginate_command_actions(
+    actions: list[dict],
+    *,
+    group: str | None = DEFAULT_ACTIONS_GROUP,
+    page=DEFAULT_ACTIONS_PAGE,
+    page_size=DEFAULT_ACTIONS_PAGE_SIZE,
+) -> dict:
+    """Filter cached sorted action items by priority group and slice the requested page."""
+    group_norm = normalize_action_group(group)
+    page_value, page_size_value = normalize_action_pagination(page, page_size)
+
+    daily_actions = [item for item in actions if item.get("priority_group") == "daily"]
+    analytic_actions = [item for item in actions if item.get("priority_group") != "daily"]
+    actions_counts = {
+        "all": len(actions),
+        "daily": len(daily_actions),
+        "analytic": len(analytic_actions),
+    }
+    if group_norm == "daily":
+        filtered = daily_actions
+    elif group_norm == "analytic":
+        filtered = analytic_actions
+    else:
+        filtered = actions
+
+    total = len(filtered)
+    start = (page_value - 1) * page_size_value
+    total_pages = (total + page_size_value - 1) // page_size_value if total > 0 else 0
+    return {
+        "actions": copy.deepcopy(filtered[start : start + page_size_value]),
+        "actions_group": group_norm,
+        "actions_total": total,
+        "actions_page": page_value,
+        "actions_page_size": page_size_value,
+        "actions_total_pages": total_pages,
+        "actions_counts": actions_counts,
+    }
+
+
 def get_sales_command_center_payload(
     company_id: str,
     currency: str,
     force_refresh: bool = False,
     today: date | None = None,
     company_name: str | None = None,
+    group: str | None = DEFAULT_ACTIONS_GROUP,
+    page=DEFAULT_ACTIONS_PAGE,
+    page_size=DEFAULT_ACTIONS_PAGE_SIZE,
 ) -> dict:
-    """Build or serve cached (180s) read-only Sales Command Center payload."""
+    """Build or serve cached (180s) read-only Sales Command Center payload with action pagination."""
     if not isinstance(company_id, str) or not company_id.strip():
         raise ValueError("company_id wajib diisi.")
     if not isinstance(currency, str) or not currency.strip():
         raise ValueError("currency wajib diisi.")
+
+    group_norm = normalize_action_group(group)
+    page_value, page_size_value = normalize_action_pagination(page, page_size)
 
     import frappe
     from frappe.utils import now_datetime
@@ -551,6 +628,14 @@ def get_sales_command_center_payload(
             result["cached"] = True
             if company_name:
                 result.setdefault("company", {})["name"] = company_name
+            result.update(
+                paginate_command_actions(
+                    result.get("actions") or [],
+                    group=group_norm,
+                    page=page_value,
+                    page_size=page_size_value,
+                )
+            )
             return result
 
     monthly_sales = build_monthly_sales_series(company_id, months=12, today=ref_today)
@@ -578,4 +663,12 @@ def get_sales_command_center_payload(
             copy.deepcopy(payload),
             expires_in_sec=COMMAND_CENTER_CACHE_TTL_SECONDS,
         )
+    payload.update(
+        paginate_command_actions(
+            actions,
+            group=group_norm,
+            page=page_value,
+            page_size=page_size_value,
+        )
+    )
     return payload

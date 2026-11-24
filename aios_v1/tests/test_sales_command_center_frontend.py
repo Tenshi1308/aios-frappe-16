@@ -520,5 +520,64 @@ class TestSalesCommandCenterFrontendTask8(unittest.TestCase):
 		self.assertIn("label: 'Insight Proaktif'", settings_src)
 
 
+class TestSalesCommandCenterPaginationContract(unittest.TestCase):
+	def test_types_api_mock_store_and_ui_wire_paginated_actions_without_hardcoded_colors(self) -> None:
+		types_src = TYPES_TS.read_text(encoding="utf-8")
+		api_src = API_MODULES_TS.read_text(encoding="utf-8")
+		mock_src = MOCK_MODULES_TS.read_text(encoding="utf-8")
+		store_src = MODULES_STORE_TS.read_text(encoding="utf-8")
+		cmd_src = DOMAIN_COMMAND_SECTION_VUE.read_text(encoding="utf-8")
+		base_src = BASE_CSS.read_text(encoding="utf-8")
+
+		# 1. Types
+		for sym in (
+			"CommandActionGroup",
+			"CommandActionCounts",
+			"SalesCommandCenterQuery",
+			"actions_group",
+			"actions_total",
+			"actions_page",
+			"actions_page_size",
+			"actions_total_pages",
+			"actions_counts",
+		):
+			self.assertIn(sym, types_src, f"types/index.ts missing {sym}")
+
+		# 2. API & Mock query params and pagination metadata
+		for src_name, src in (("api/modules.ts", api_src), ("api/mock/modules.ts", mock_src)):
+			fn_block = _extract_brace_block(src, r"export async function fetchSalesCommandCenter\([^)]*\)[^{]*\{")
+			self.assertIsNotNone(fn_block, f"fetchSalesCommandCenter missing in {src_name}")
+			assert fn_block is not None
+			for key in ("group", "page", "actions_total", "actions_page", "actions_total_pages", "actions_counts"):
+				self.assertIn(key, fn_block, f"{src_name}::fetchSalesCommandCenter missing {key}")
+
+		# 3. Store: summary requests top 5 daily; full list requests 20 per page
+		self.assertIn("salesActionsOpen", store_src)
+		self.assertIn("salesActionsPageSize: 20", store_src)
+		refresh_cc = _extract_brace_block(store_src, r"async refreshSalesCommandCenter\([^)]*\)\s*\{")
+		self.assertIsNotNone(refresh_cc)
+		assert refresh_cc is not None
+		self.assertIn("group: 'daily'", refresh_cc)
+		self.assertIn("page: 1", refresh_cc)
+		self.assertIn("pageSize: 5", refresh_cc)
+		for action_name in ("openSalesActionsList", "closeSalesActionsList", "loadSalesActionsPage"):
+			self.assertIn(action_name, store_src, f"stores/modules.ts missing {action_name}")
+
+		# 4. UI: max 5 daily summary items, Lihat semua tindakan CTA, group filter tabs, page numbers, ErrorState
+		self.assertIn("SUMMARY_DAILY_LIMIT = 5", cmd_src)
+		self.assertIn("Lihat semua tindakan", cmd_src)
+		self.assertIn("Kembali ke ringkasan", cmd_src)
+		for label in ("Semua", "Harian", "Analitik", "Sebelumnya", "Berikutnya"):
+			self.assertIn(label, cmd_src, f"DomainCommandSection.vue missing {label}")
+		self.assertIn("pageSlots", cmd_src)
+		self.assertIn("aria-current=", cmd_src)
+		self.assertIn("modules.salesActionsError", cmd_src)
+		self.assertIn(".domain-actions-more-btn", base_src)
+		self.assertIn(".domain-filter-tab", base_src)
+		self.assertIn(".domain-actions-foot", base_src)
+		self.assertEqual(COLOR_LITERAL_RE.findall(cmd_src), [])
+		self.assertEqual(COLOR_LITERAL_RE.findall(base_src), [])
+
+
 if __name__ == "__main__":
 	unittest.main()

@@ -31,6 +31,7 @@ from aios_v1.lib.sales_command_center import (
     compute_delta_percent,
     compute_quotation_conversion,
     get_sales_command_center_payload,
+    normalize_action_group,
     resolve_period_bounds,
 )
 from aios_v1.lib.tool_registry import _resolve_allowed_company
@@ -38,6 +39,7 @@ from aios_v1.permissions import ERP_CLIENT_DOCTYPES
 from aios_v1.plugin_manager.registry import get_public_branches
 
 DEFAULT_PAGE_SIZE = 25
+DEFAULT_COMMAND_ACTIONS_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 100
 DEFAULT_SEARCH_LIMIT = 20
 MAX_SEARCH_LIMIT = 100
@@ -573,19 +575,41 @@ def domain(domain: str):
     }
 
 
+def _parse_action_group(value) -> str:
+    if value is None:
+        return "all"
+    if not isinstance(value, str):
+        frappe.throw("Parameter group tidak valid.", frappe.ValidationError)
+    try:
+        return normalize_action_group(value)
+    except ValueError as exc:
+        log_exception("AIOS Desktop Command Center", exc=exc, defer_insert=True)
+        frappe.throw("Parameter group tidak valid.", frappe.ValidationError)
+
+
 @_safe_api_errors("desktop.sales_command_center")
-def sales_command_center(force_refresh=0):
+def sales_command_center(
+    force_refresh=0,
+    group="all",
+    page=1,
+    page_size=DEFAULT_COMMAND_ACTIONS_PAGE_SIZE,
+):
     """Read-only cached Sales Command Center payload gated by active client & Sales branch."""
     _require_active_client()
     # Branch gate MUST run before reading company context or Redis cache.
     _domain_definition("sales")
     refresh = _parse_bool_flag(force_refresh, "force_refresh")
+    group_norm = _parse_action_group(group)
+    page_value, page_size_value = _page_values(page, page_size)
     company = _company_context()
     return get_sales_command_center_payload(
         company["id"],
         company["currency"],
         force_refresh=refresh,
         company_name=company["name"],
+        group=group_norm,
+        page=page_value,
+        page_size=page_size_value,
     )
 
 
