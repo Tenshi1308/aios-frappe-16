@@ -279,6 +279,7 @@ function mapModuleMeta(raw: unknown): ModuleMeta | null {
     filters: mapFilters(raw.filters),
     cards: mapCardMetas(raw.cards),
     ...(presetLabels.length > 0 ? { preset_labels: presetLabels } : {}),
+    ...(typeof raw.has_detail === 'boolean' ? { has_detail: raw.has_detail } : {}),
   };
 }
 

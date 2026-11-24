@@ -1177,6 +1177,7 @@ def get_module_catalog() -> list[dict]:
                 {key: card[key] for key in ("key", "label", "format", "scope")}
                 for card in module["cards"]
             ],
+            "has_detail": module["key"] in DETAIL_SPECS,
         }
         for module in _MODULES
         if MODULE_BRANCH_MAP.get(module["key"]) in active

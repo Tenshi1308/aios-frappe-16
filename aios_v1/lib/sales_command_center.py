@@ -245,8 +245,8 @@ def compute_quotation_conversion(company_id: str, today: date | None = None) -> 
     }
 
 
-def _command_center_cache_key(company_id: str, currency: str) -> str:
-    return f"aios:sales_command_center:{company_id}:{currency.strip().upper()}"
+def _command_center_cache_key(company_id: str, currency: str, ref_today: date) -> str:
+    return f"aios:sales_command_center:{company_id}:{currency.strip().upper()}:{ref_today.isoformat()}"
 
 
 def _finding_amount(finding: dict) -> float:
@@ -333,6 +333,18 @@ def _resolve_action_target(finding: dict) -> dict:
             "kind": "module_filter",
             "module": "sales_invoice",
             "filters": {"party": left},
+        }
+
+    if (
+        rule_key == "transaction_anomaly"
+        and str(finding.get("anomaly_kind") or "").strip() == "disabled_customer"
+        and ref_doctype == "Customer"
+        and ref_name
+    ):
+        return {
+            "kind": "module_filter",
+            "module": "sales_invoice",
+            "filters": {"party": ref_name},
         }
 
     module_key = _REF_DOCTYPE_TO_MODULE.get(ref_doctype)
@@ -529,8 +541,9 @@ def get_sales_command_center_payload(
     from aios_v1.lib import sales_proactive
 
     currency_norm = currency.strip().upper()
+    ref_today = _coerce_date(today)
     use_cache = today is None
-    cache_key = _command_center_cache_key(company_id, currency_norm)
+    cache_key = _command_center_cache_key(company_id, currency_norm, ref_today)
     if use_cache and not force_refresh:
         cached = frappe.cache.get_value(cache_key)
         if isinstance(cached, dict) and cached.get("company", {}).get("currency") == currency_norm:
@@ -540,7 +553,6 @@ def get_sales_command_center_payload(
                 result.setdefault("company", {})["name"] = company_name
             return result
 
-    ref_today = _coerce_date(today)
     monthly_sales = build_monthly_sales_series(company_id, months=12, today=ref_today)
     findings = sales_proactive.scan_all_sales_detectors(company=company_id, today=ref_today)
     actions = _build_action_items(findings)

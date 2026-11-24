@@ -85,6 +85,11 @@ class TestSalesCommandCenterFrontendTask4(unittest.TestCase):
 		self.assertIn("name?:", filters_block)
 		self.assertIn("preset?:", filters_block)
 
+		module_meta_block = _extract_brace_block(types_src, r"export interface ModuleMeta\s*\{")
+		self.assertIsNotNone(module_meta_block)
+		assert module_meta_block is not None
+		self.assertIn("has_detail?:", module_meta_block)
+
 		modules_api_block = _extract_brace_block(types_src, r"export interface ModulesApi\s*\{")
 		self.assertIsNotNone(modules_api_block)
 		assert modules_api_block is not None
@@ -102,6 +107,11 @@ class TestSalesCommandCenterFrontendTask4(unittest.TestCase):
 		self.assertIn("'name'", allowed_body)
 		self.assertIn("'preset'", allowed_body)
 
+		map_module_meta_block = _extract_brace_block(api_src, r"function mapModuleMeta\([^)]*\)[^{]*\{")
+		self.assertIsNotNone(map_module_meta_block)
+		assert map_module_meta_block is not None
+		self.assertIn("has_detail", map_module_meta_block)
+
 		self.assertIn("export async function fetchSalesCommandCenter", api_src)
 		self.assertIn("sales_command_center", api_src)
 		self.assertIn("export async function fetchDocumentDetail", api_src)
@@ -115,6 +125,15 @@ class TestSalesCommandCenterFrontendTask4(unittest.TestCase):
 
 		self.assertIn("export async function fetchSalesCommandCenter", mock_src)
 		self.assertIn("export async function fetchDocumentDetail", mock_src)
+		mock_detail_block = _extract_brace_block(
+			mock_src, r"export async function fetchDocumentDetail\([^)]*\)[^{]*\{"
+		)
+		self.assertIsNotNone(mock_detail_block)
+		assert mock_detail_block is not None
+		self.assertNotIn("MOCK_MODULES[0]", mock_detail_block)
+		self.assertIn("!mod.has_detail", mock_detail_block)
+		self.assertIn("throw new Error", mock_detail_block)
+		self.assertEqual(mock_src.count("has_detail: true"), 7)
 		self.assertIn("satisfies ModulesApi", mock_src)
 
 	def test_window_manager_accepts_size_hint_and_clamps_to_bounds(self) -> None:
@@ -130,6 +149,15 @@ class TestSalesCommandCenterFrontendTask4(unittest.TestCase):
 
 	def test_modules_store_clears_stale_domain_data_and_supports_preset_and_document(self) -> None:
 		store_src = MODULES_STORE_TS.read_text(encoding="utf-8")
+
+		self.assertIn("_bootstrapPromise", store_src)
+		load_bootstrap_block = _extract_brace_block(store_src, r"async loadBootstrap\([^)]*\)\s*\{")
+		self.assertIsNotNone(load_bootstrap_block, "loadBootstrap not found in stores/modules.ts")
+		assert load_bootstrap_block is not None
+		self.assertNotIn("|| this.loading", load_bootstrap_block)
+		self.assertIn("this._bootstrapPromise", load_bootstrap_block)
+		self.assertIn("await this._bootstrapPromise", load_bootstrap_block)
+		self.assertIn("finally", load_bootstrap_block)
 
 		refresh_domain_block = _extract_brace_block(store_src, r"async refreshDomain\([^)]*\)\s*\{")
 		self.assertIsNotNone(refresh_domain_block, "refreshDomain not found in stores/modules.ts")
@@ -181,8 +209,23 @@ class TestSalesCommandCenterFrontendTask4(unittest.TestCase):
 		self.assertIn("preset", payload_block)
 
 		self.assertIn("mod-row-clickable", vue_src)
+		self.assertIn("has_detail", vue_src)
 		self.assertIn("onOpenRow", vue_src)
 		self.assertIn("modules.openDocument(props.moduleKey", vue_src)
+		open_row_block = _extract_brace_block(vue_src, r"function onOpenRow\([^)]*\)[^{]*\{")
+		self.assertIsNotNone(open_row_block)
+		assert open_row_block is not None
+		self.assertRegex(open_row_block, r"canOpenRow|has_detail")
+		tr_match = re.search(r"<tr\s+v-for=\"\(row,\s*ri\) in rows\"[^>]*>", vue_src, re.DOTALL)
+		self.assertIsNotNone(tr_match)
+		assert tr_match is not None
+		tr_tag = tr_match.group(0)
+		self.assertIn(":class=", tr_tag)
+		self.assertIn("mod-row-clickable", tr_tag)
+		self.assertIn(":tabindex=", tr_tag)
+		self.assertIn("@click=", tr_tag)
+		self.assertIn("@keydown.enter", tr_tag)
+		self.assertNotIn('class="mod-row-clickable"', tr_tag)
 
 
 class TestSalesCommandCenterFrontendTask5(unittest.TestCase):
@@ -276,7 +319,11 @@ class TestSalesCommandCenterFrontendTask6(unittest.TestCase):
 		):
 			self.assertIn(symbol, doc_src, f"DocumentDetailWindow.vue missing {symbol}")
 
-		# Read-only fields & items table, "Buka di daftar modul", and "Tanya agent"
+		# Read-only fields & items table, mutually exclusive error/loading/detail, "Buka di daftar modul", and "Tanya agent"
+		self.assertIn('v-if="error"', doc_src)
+		self.assertIn('v-else-if="loading && !detail"', doc_src)
+		self.assertNotIn('v-if="loading && !detail"', doc_src)
+		self.assertLess(doc_src.index('v-if="error"'), doc_src.index('v-else-if="loading && !detail"'))
 		self.assertIn("fields", doc_src)
 		self.assertIn("items_columns", doc_src)
 		self.assertIn("items", doc_src)
@@ -369,6 +416,11 @@ class TestSalesCommandCenterFrontendTask7(unittest.TestCase):
 		self.assertIn("modules.openDocument(", cmd_src)
 		self.assertIn("target.kind === 'module_filter'", cmd_src)
 		self.assertIn("modules.openModule(", cmd_src)
+		fmt_amount_block = _extract_brace_block(cmd_src, r"function formatActionAmount\([^)]*\)[^{]*\{")
+		self.assertIsNotNone(fmt_amount_block)
+		assert fmt_amount_block is not None
+		self.assertIn("amount !== 0", fmt_amount_block)
+		self.assertNotIn("amount > 0", fmt_amount_block)
 
 		for forbidden in (
 			"approveDraft",

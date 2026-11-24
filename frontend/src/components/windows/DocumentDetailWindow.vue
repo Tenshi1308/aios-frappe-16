@@ -142,7 +142,7 @@ function onAskAgent() {
       @retry="onRefresh"
     />
 
-    <div v-if="loading && !detail" class="doc-state is-loading">Memuat rincian dokumen…</div>
+    <div v-else-if="loading && !detail" class="doc-state is-loading">Memuat rincian dokumen…</div>
 
     <template v-else-if="detail">
       <section v-if="fields.length" class="doc-fields" aria-label="Ringkasan dokumen">

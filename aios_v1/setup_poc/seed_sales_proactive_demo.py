@@ -825,6 +825,24 @@ def seed_command_center_demo(company: str | None = None, today: date | None = No
     }
 
 
+def _is_command_center_demo_ref(ref_name: str, demo_refs: set[str]) -> bool:
+    """Return True only when an insight log reference matches Command Center DEMO records."""
+    cleaned = ref_name.strip()
+    if not cleaned:
+        return False
+    if cleaned in demo_refs or cleaned.startswith(DEMO_CC_ITEM_CODE):
+        return True
+    if "::" in cleaned:
+        left, right = (part.strip() for part in cleaned.split("::", 1))
+        return (
+            left in demo_refs
+            or right == DEMO_CC_ITEM_CODE
+            or left.startswith(DEMO_CC_ITEM_CODE)
+            or right.startswith(DEMO_CC_ITEM_CODE)
+        )
+    return False
+
+
 def cleanup_command_center_demo() -> dict:
     """Idempotently cancel and permanently delete all Command Center DEMO records."""
     deleted = {
@@ -836,6 +854,7 @@ def cleanup_command_center_demo() -> dict:
         "Item": 0,
         "AIOS Proactive Insight Log": 0,
     }
+    demo_refs: set[str] = set(DEMO_CC_CUSTOMERS) | {DEMO_CC_ITEM_CODE}
 
     for dt, party_field in (
         ("Sales Invoice", "customer"),
@@ -845,6 +864,7 @@ def cleanup_command_center_demo() -> dict:
     ):
         names = frappe.get_all(dt, filters={party_field: ["in", list(DEMO_CC_CUSTOMERS)]}, pluck="name")
         for name in names:
+            demo_refs.add(str(name))
             _cancel_and_delete(dt, name)
             deleted[dt] += 1
 
@@ -869,12 +889,7 @@ def cleanup_command_center_demo() -> dict:
         for row in frappe.get_all(
             "AIOS Proactive Insight Log", fields=["name", "reference_doctype", "reference_name"]
         ):
-            ref_dt, ref_name = row.reference_doctype, str(row.reference_name or "")
-            if ref_dt == "Customer" and "::" in ref_name:
-                cust_part = ref_name.split("::", 1)[0]
-                if frappe.db.exists("Customer", cust_part):
-                    continue
-            elif frappe.db.exists(ref_dt, ref_name):
+            if not _is_command_center_demo_ref(str(row.reference_name or ""), demo_refs):
                 continue
             frappe.delete_doc(
                 "AIOS Proactive Insight Log",

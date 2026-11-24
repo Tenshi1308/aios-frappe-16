@@ -107,7 +107,10 @@ export const useModulesStore = defineStore('modules', {
     staffLoading: false,
     staffError: '',
     bootstrapped: false,
+    bootstrapLoading: false,
     bootstrapError: '',
+    _bootstrapPromise: null as Promise<void> | null,
+    _bootstrapSeq: 0,
     _reqSeq: {} as Record<string, number>,
     _domainSeq: {} as Record<string, number>,
     _salesCmdSeq: 0,
@@ -144,37 +147,52 @@ export const useModulesStore = defineStore('modules', {
   },
   actions: {
     async loadBootstrap(force = false) {
-      if ((this.bootstrapped && !force) || this.loading) return;
-      this.loading = true;
-      try {
-        const data = await fetchBootstrap();
-        this.domains = data.domains ?? [];
-        this.modules = data.modules;
-        this.bootstrapped = true;
-        this.bootstrapError = '';
-      } catch (err) {
-        // Bootstrap modul tidak boleh menjatuhkan shell (mis. Administrator ditolak _require_active_client).
-        if (!this.bootstrapped) {
-          this.domains = [];
-          this.modules = [];
-        }
-        const message =
-          err instanceof Error && err.message.trim()
-            ? err.message
-            : 'Katalog modul tidak dapat dimuat.';
-        this.bootstrapError = message;
-        const session = useSessionStore();
-        void reportClientError(
-          {
-            message,
-            context: 'loadBootstrap',
-            stack: err instanceof Error ? (err.stack ?? '') : '',
-          },
-          session.csrfToken,
-        );
-      } finally {
-        this.loading = false;
+      if (this.bootstrapped && !force) return;
+      if (!force && this._bootstrapPromise) {
+        return await this._bootstrapPromise;
       }
+      const seq = ++this._bootstrapSeq;
+      this.bootstrapLoading = true;
+      this.loading = true;
+      const promise = (async () => {
+        try {
+          const data = await fetchBootstrap();
+          if (this._bootstrapSeq !== seq) return;
+          this.domains = data.domains ?? [];
+          this.modules = data.modules;
+          this.bootstrapped = true;
+          this.bootstrapError = '';
+        } catch (err) {
+          if (this._bootstrapSeq !== seq) return;
+          // Bootstrap modul tidak boleh menjatuhkan shell (mis. Administrator ditolak _require_active_client).
+          if (!this.bootstrapped) {
+            this.domains = [];
+            this.modules = [];
+          }
+          const message =
+            err instanceof Error && err.message.trim()
+              ? err.message
+              : 'Katalog modul tidak dapat dimuat.';
+          this.bootstrapError = message;
+          const session = useSessionStore();
+          void reportClientError(
+            {
+              message,
+              context: 'loadBootstrap',
+              stack: err instanceof Error ? (err.stack ?? '') : '',
+            },
+            session.csrfToken,
+          );
+        } finally {
+          if (this._bootstrapSeq === seq) {
+            this._bootstrapPromise = null;
+            this.bootstrapLoading = false;
+            this.loading = Object.values(this.loadingByKey).some(Boolean);
+          }
+        }
+      })();
+      this._bootstrapPromise = promise;
+      return await promise;
     },
 
     async refreshModule(key: string, opts: { page?: number; filters?: ModuleFilters } = {}) {
@@ -207,7 +225,7 @@ export const useModulesStore = defineStore('modules', {
       } finally {
         if (this._reqSeq[key] === seq) {
           this.loadingByKey[key] = false;
-          this.loading = Object.values(this.loadingByKey).some(Boolean);
+          this.loading = this.bootstrapLoading || Object.values(this.loadingByKey).some(Boolean);
         }
       }
     },
@@ -381,7 +399,7 @@ export const useModulesStore = defineStore('modules', {
       } finally {
         if (this._reqSeq[key] === seq) {
           this.loadingByKey[key] = false;
-          this.loading = Object.values(this.loadingByKey).some(Boolean);
+          this.loading = this.bootstrapLoading || Object.values(this.loadingByKey).some(Boolean);
         }
       }
     },
@@ -426,7 +444,7 @@ export const useModulesStore = defineStore('modules', {
       } finally {
         if (this._reqSeq[key] === seq) {
           this.loadingByKey[key] = false;
-          this.loading = Object.values(this.loadingByKey).some(Boolean);
+          this.loading = this.bootstrapLoading || Object.values(this.loadingByKey).some(Boolean);
         }
       }
     },

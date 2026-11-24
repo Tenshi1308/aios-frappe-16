@@ -181,12 +181,23 @@ async function onResetFilter() {
   await modules.applyFilter(props.moduleKey, {});
 }
 
-function onOpenRow(row: ModuleRow) {
+function canOpenRow(row: ModuleRow): boolean {
+  if (!meta.value?.has_detail) return false;
   const rawName = row.name;
-  if (typeof rawName !== 'string' && typeof rawName !== 'number') return;
-  const docName = String(rawName).trim();
-  if (!docName) return;
+  if (typeof rawName === 'string') return Boolean(rawName.trim());
+  return typeof rawName === 'number' && Boolean(rawName);
+}
+
+function onOpenRow(row: ModuleRow) {
+  if (!canOpenRow(row)) return;
+  const docName = String(row.name).trim();
   void modules.openDocument(props.moduleKey, docName);
+}
+
+function onRowEnter(event: KeyboardEvent, row: ModuleRow) {
+  if (!canOpenRow(row)) return;
+  event.preventDefault();
+  onOpenRow(row);
 }
 
 async function onRefresh() {
@@ -336,10 +347,10 @@ async function onNextPage() {
             <tr
               v-for="(row, ri) in rows"
               :key="String(row.name ?? ri)"
-              class="mod-row-clickable"
-              :tabindex="row.name ? 0 : undefined"
-              @click="onOpenRow(row)"
-              @keydown.enter.prevent="onOpenRow(row)"
+              :class="{ 'mod-row-clickable': canOpenRow(row) }"
+              :tabindex="canOpenRow(row) ? 0 : undefined"
+              @click="canOpenRow(row) && onOpenRow(row)"
+              @keydown.enter="canOpenRow(row) && onRowEnter($event, row)"
             >
               <td
                 v-for="col in columns"

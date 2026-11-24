@@ -91,6 +91,7 @@ const MOCK_MODULES: ModuleMeta[] = [
       { key: 'submitted_count', label: 'Invoice terbit', format: 'number', scope: 'company' },
       { key: 'submitted_total', label: 'Total invoice', format: 'currency', scope: 'company' },
     ],
+    has_detail: true,
   },
   {
     key: 'sales_order',
@@ -120,6 +121,7 @@ const MOCK_MODULES: ModuleMeta[] = [
       { key: 'count', label: 'Order terbit', format: 'number', scope: 'company' },
       { key: 'total', label: 'Total order', format: 'currency', scope: 'company' },
     ],
+    has_detail: true,
   },
   {
     key: 'quotation',
@@ -149,6 +151,7 @@ const MOCK_MODULES: ModuleMeta[] = [
       { key: 'count', label: 'Quotation terbit', format: 'number', scope: 'company' },
       { key: 'total', label: 'Total quotation', format: 'currency', scope: 'company' },
     ],
+    has_detail: true,
   },
   {
     key: 'delivery_note',
@@ -175,6 +178,7 @@ const MOCK_MODULES: ModuleMeta[] = [
       { key: 'count', label: 'Surat jalan terbit', format: 'number', scope: 'company' },
       { key: 'total', label: 'Total surat jalan', format: 'currency', scope: 'company' },
     ],
+    has_detail: true,
   },
   {
     key: 'customer',
@@ -189,6 +193,7 @@ const MOCK_MODULES: ModuleMeta[] = [
     ],
     filters: [{ key: 'name', label: 'ID', type: 'text' }],
     cards: [{ key: 'count', label: 'Customer aktif di site', format: 'number', scope: 'site' }],
+    has_detail: true,
   },
   {
     key: 'item',
@@ -204,6 +209,7 @@ const MOCK_MODULES: ModuleMeta[] = [
     ],
     filters: [{ key: 'name', label: 'ID', type: 'text' }],
     cards: [{ key: 'count', label: 'Item aktif di site', format: 'number', scope: 'site' }],
+    has_detail: true,
   },
   {
     key: 'item_price',
@@ -220,6 +226,7 @@ const MOCK_MODULES: ModuleMeta[] = [
     ],
     filters: [{ key: 'name', label: 'ID', type: 'text' }],
     cards: [{ key: 'count', label: 'Harga item di site', format: 'number', scope: 'site' }],
+    has_detail: true,
   },
 ];
 
@@ -512,7 +519,10 @@ export async function fetchDocumentDetail(
   moduleKey: string,
   name: string,
 ): Promise<DocumentDetailData> {
-  const mod = MOCK_MODULES.find((item) => item.key === moduleKey) ?? MOCK_MODULES[0];
+  const mod = MOCK_MODULES.find((item) => item.key === moduleKey);
+  if (!mod || !mod.has_detail) {
+    throw new Error('Rincian dokumen tidak tersedia pada modul ini.');
+  }
   const hasItems = mod.key !== 'customer' && mod.key !== 'item' && mod.key !== 'item_price';
   return {
     module: mod,

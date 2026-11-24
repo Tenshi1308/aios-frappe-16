@@ -212,10 +212,16 @@ class TestDesktopModules(IntegrationTestCase):
         )
         self.assertNotIn("Request for Quotation", {module["doctype"] for module in modules})
         self.assertTrue(all(module["doctype"] in ERP_CLIENT_DOCTYPES for module in modules))
+        sales_keys = {"sales_invoice", "sales_order", "quotation", "delivery_note", "customer", "item", "item_price"}
         self.assertEqual(
             {module["key"] for module in modules if module["group"] == "Sales"},
-            {"sales_invoice", "sales_order", "quotation", "delivery_note", "customer", "item", "item_price"},
+            sales_keys,
         )
+        for module in modules:
+            if module["key"] in sales_keys:
+                self.assertIs(module.get("has_detail"), True, f"{module['key']} must expose has_detail=True")
+            else:
+                self.assertIs(module.get("has_detail"), False, f"{module['key']} must expose has_detail=False")
         self.assertEqual(
             {module["key"] for module in modules if module["group"] == "Finance"},
             {"purchase_invoice", "payment_entry", "supplier"},
@@ -2132,7 +2138,10 @@ class TestDesktopModules(IntegrationTestCase):
             with self.assertRaises(frappe.ValidationError):
                 frappe.call(desktop_api.document, module="sales_order", name=so_draft.name)
 
-        # 6. Non-Sales module without DETAIL_SPECS is rejected fail-closed
+        # 6. Non-Sales module without DETAIL_SPECS is rejected fail-closed and exposes has_detail=False
+        self.assertIs(payload["module"].get("has_detail"), True)
+        po_payload = frappe.call(desktop_api.module, module="purchase_order")
+        self.assertIs(po_payload["module"].get("has_detail"), False)
         with self.assertRaises(frappe.ValidationError):
             frappe.call(desktop_api.document, module="purchase_order", name="PUR-ORD-NONEXISTENT")
 

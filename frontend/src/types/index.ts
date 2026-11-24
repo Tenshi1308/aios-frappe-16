@@ -318,6 +318,7 @@ export interface ModuleMeta {
   filters: ModuleFilterDef[];
   cards: ModuleCardMeta[];
   preset_labels?: ModulePresetLabel[];
+  has_detail?: boolean;
 }
 
 export interface ModuleCard extends ModuleCardMeta {

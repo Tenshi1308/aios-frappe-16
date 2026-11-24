@@ -102,9 +102,12 @@ class _SalesCommandCenterTestBase(IntegrationTestCase):
         frappe.set_user(self.user.name)
         frappe.local.session_obj = object()
 
-    def _command_center_cache_key(self, currency: str | None = None) -> str:
+    def _command_center_cache_key(
+        self, currency: str | None = None, today: date | None = None
+    ) -> str:
         curr = (currency or self.currency).strip().upper()
-        return f"aios:sales_command_center:{self.company}:{curr}"
+        ref_today = getdate(today or nowdate())
+        return f"aios:sales_command_center:{self.company}:{curr}:{ref_today.isoformat()}"
 
     def _set_active_branches(self, keys: set[str]):
         from aios_v1.lib import branch_activation
@@ -760,6 +763,117 @@ class TestSalesCommandCenterPayload(_SalesCommandCenterTestBase):
         )
         self.assertIn(si_real.name, [row["name"] for row in mod_res["rows"]])
 
+    def test_disabled_customer_transaction_anomaly_maps_to_sales_invoice_filter(self):
+        import aios_v1.api.desktop as desktop_api
+        from aios_v1.lib.sales_command_center import _resolve_action_target
+
+        disabled_cust = "_Test Disabled Anomaly Customer"
+        if not frappe.db.exists("Customer", disabled_cust):
+            cust_group = frappe.db.get_value("Customer Group", {"is_group": 0}, "name") or "All Customer Groups"
+            territory = frappe.db.get_value("Territory", {"is_group": 0}, "name") or "All Territories"
+            frappe.set_user("Administrator")
+            frappe.get_doc(
+                {
+                    "doctype": "Customer",
+                    "customer_name": disabled_cust,
+                    "customer_type": "Company",
+                    "customer_group": cust_group,
+                    "territory": territory,
+                    "disabled": 0,
+                }
+            ).insert(ignore_permissions=True)
+
+        frappe.set_user("Administrator")
+        si_disabled = frappe.get_doc(
+            {
+                "doctype": "Sales Invoice",
+                "customer": disabled_cust,
+                "company": self.company,
+                "posting_date": str(getdate(nowdate())),
+                "due_date": str(getdate(nowdate())),
+                "set_posting_time": 1,
+                "currency": self.currency,
+                "selling_price_list": self.price_list,
+                "price_list_currency": self.currency,
+                "plc_conversion_rate": 1.0,
+                "update_stock": 0,
+                "debit_to": self.receivable_account,
+                "items": [
+                    {
+                        "item_code": self.ITEM_CODE,
+                        "qty": 1,
+                        "rate": 120_000.0,
+                        "income_account": self.income_account,
+                        "cost_center": self.cost_center,
+                    }
+                ],
+            }
+        )
+        si_disabled.insert(ignore_permissions=True)
+        si_disabled.submit()
+        frappe.db.set_value("Customer", disabled_cust, "disabled", 1)
+        frappe.set_user(self.user.name)
+
+        self.assertEqual(
+            _resolve_action_target(
+                {
+                    "rule_key": "transaction_anomaly",
+                    "anomaly_kind": "disabled_customer",
+                    "reference_doctype": "Customer",
+                    "name": disabled_cust,
+                }
+            ),
+            {
+                "kind": "module_filter",
+                "module": "sales_invoice",
+                "filters": {"party": disabled_cust},
+            },
+        )
+        self.assertEqual(
+            _resolve_action_target(
+                {
+                    "rule_key": "transaction_anomaly",
+                    "anomaly_kind": "new_customer",
+                    "reference_doctype": "Customer",
+                    "name": self.CUSTOMER,
+                }
+            ),
+            {"kind": "document", "module": "customer", "name": self.CUSTOMER},
+        )
+
+        mock_findings = [
+            {
+                "rule_key": "transaction_anomaly",
+                "anomaly_kind": "disabled_customer",
+                "reference_doctype": "Customer",
+                "name": disabled_cust,
+                "customer_name": disabled_cust,
+                "base_grand_total": 120_000.0,
+                "severity": "customer_anomaly",
+                "is_demo": False,
+                "summary": f"Customer Tidak Biasa {disabled_cust} — customer dinonaktifkan.",
+            }
+        ]
+        with patch("aios_v1.lib.sales_proactive.scan_all_sales_detectors", return_value=mock_findings):
+            payload = frappe.call(desktop_api.sales_command_center, force_refresh=1)
+
+        self.assertEqual(len(payload["actions"]), 1)
+        action_target = payload["actions"][0]["target"]
+        self.assertEqual(
+            action_target,
+            {
+                "kind": "module_filter",
+                "module": "sales_invoice",
+                "filters": {"party": disabled_cust},
+            },
+        )
+        mod_res = frappe.call(
+            desktop_api.module,
+            module=action_target["module"],
+            filters=action_target["filters"],
+        )
+        self.assertIn(si_disabled.name, [row["name"] for row in mod_res["rows"]])
+
     def test_branch_gate_blocks_before_reading_warm_redis_cache(self):
         import aios_v1.api.desktop as desktop_api
         from aios_v1.lib import branch_activation
@@ -801,7 +915,21 @@ class TestSalesCommandCenterPayload(_SalesCommandCenterTestBase):
         self.assertEqual(scan_mock.call_count, 2)
 
     def test_currency_change_and_custom_today_bypass_stale_cache(self):
-        from aios_v1.lib.sales_command_center import get_sales_command_center_payload
+        from aios_v1.lib.sales_command_center import (
+            _command_center_cache_key,
+            get_sales_command_center_payload,
+        )
+
+        today_dt = getdate(nowdate())
+        tomorrow_dt = add_days(today_dt, 1)
+        self.assertEqual(
+            _command_center_cache_key(self.company, self.currency, today_dt),
+            self._command_center_cache_key(self.currency, today_dt),
+        )
+        self.assertNotEqual(
+            _command_center_cache_key(self.company, self.currency, today_dt),
+            _command_center_cache_key(self.company, self.currency, tomorrow_dt),
+        )
 
         with patch("aios_v1.lib.sales_proactive.scan_all_sales_detectors", return_value=[]) as scan_mock:
             first_base = get_sales_command_center_payload(self.company, self.currency)
@@ -813,6 +941,8 @@ class TestSalesCommandCenterPayload(_SalesCommandCenterTestBase):
                 today=date(2025, 6, 15),
             )
             after_custom = get_sales_command_center_payload(self.company, self.currency)
+            with patch("frappe.utils.nowdate", return_value=str(tomorrow_dt)):
+                next_day = get_sales_command_center_payload(self.company, self.currency)
 
         self.assertFalse(first_base["cached"])
         self.assertEqual(first_base["company"]["currency"], self.currency)
@@ -822,8 +952,9 @@ class TestSalesCommandCenterPayload(_SalesCommandCenterTestBase):
         self.assertFalse(custom_today["cached"])
         self.assertEqual(custom_today["monthly_sales"][-1]["month"], "2025-06")
         self.assertTrue(after_custom["cached"])
-        self.assertEqual(after_custom["monthly_sales"][-1]["month"], getdate(nowdate()).strftime("%Y-%m"))
-        self.assertEqual(scan_mock.call_count, 3)
+        self.assertEqual(after_custom["monthly_sales"][-1]["month"], today_dt.strftime("%Y-%m"))
+        self.assertFalse(next_day["cached"])
+        self.assertEqual(scan_mock.call_count, 4)
 
 
 class TestCommandCenterDemoSeed(_SalesCommandCenterTestBase):
@@ -935,8 +1066,44 @@ class TestCommandCenterDemoSeed(_SalesCommandCenterTestBase):
             {"quotation_followup", "so_fulfillment", "delivered_unbilled"},
         )
 
-        # Cleanup removes all Command Center DEMO records & leaves real client data intact
+        # Insert non-DEMO pricing_discount_anomaly composite-key log + unrelated orphan log (must survive cleanup)
+        # alongside Command Center DEMO insight logs (must be deleted by cleanup).
+        real_si = self._make_sales_invoice(today_dt, qty=1, rate=100_000.0)
         frappe.set_user("Administrator")
+
+        def _insert_insight_log(rule_key: str, ref_doctype: str, ref_name: str) -> str:
+            doc = frappe.get_doc(
+                {
+                    "doctype": "AIOS Proactive Insight Log",
+                    "rule_key": rule_key,
+                    "reference_doctype": ref_doctype,
+                    "reference_name": ref_name,
+                    "insight_date": str(today_dt),
+                    "recipient_user": self.user.name,
+                    "status": "SENT_DESK",
+                }
+            ).insert(ignore_permissions=True)
+            return str(doc.name)
+
+        live_pricing_log = _insert_insight_log(
+            "pricing_discount_anomaly", "Sales Invoice", f"{real_si.name}::NON-DEMO-ITEM"
+        )
+        unrelated_orphan_log = _insert_insight_log(
+            "pricing_discount_anomaly", "Sales Invoice", "NON-DEMO-INVOICE-999::NON-DEMO-ITEM"
+        )
+        demo_si_log = _insert_insight_log(
+            "pricing_discount_anomaly",
+            "Sales Invoice",
+            f"{reseeded['created']['sales_invoices'][0]}::{DEMO_CC_ITEM_CODE}",
+        )
+        demo_qtn_log = _insert_insight_log(
+            "quotation_followup", "Quotation", reseeded["created"]["quotations"][0]
+        )
+        demo_cust_log = _insert_insight_log(
+            "churn_reactivation", "Customer", DEMO_CC_CUSTOMERS[0]
+        )
+
+        # Cleanup removes all Command Center DEMO records & leaves real client data intact
         cleanup = cleanup_command_center_demo()
         cleanup_again = cleanup_command_center_demo()
         frappe.set_user(self.user.name)
@@ -948,9 +1115,16 @@ class TestCommandCenterDemoSeed(_SalesCommandCenterTestBase):
         self.assertGreaterEqual(cleanup["deleted"]["Quotation"], 4)
         self.assertGreaterEqual(cleanup["deleted"]["Customer"], 1)
         self.assertEqual(cleanup["deleted"]["Item"], 1)
+        self.assertGreaterEqual(cleanup["deleted"]["AIOS Proactive Insight Log"], 3)
 
         self.assertEqual(cleanup_again["status"], "success")
         self.assertTrue(all(v == 0 for v in cleanup_again["deleted"].values()))
+
+        self.assertTrue(frappe.db.exists("AIOS Proactive Insight Log", live_pricing_log))
+        self.assertTrue(frappe.db.exists("AIOS Proactive Insight Log", unrelated_orphan_log))
+        self.assertFalse(frappe.db.exists("AIOS Proactive Insight Log", demo_si_log))
+        self.assertFalse(frappe.db.exists("AIOS Proactive Insight Log", demo_qtn_log))
+        self.assertFalse(frappe.db.exists("AIOS Proactive Insight Log", demo_cust_log))
 
         for cust in DEMO_CC_CUSTOMERS:
             self.assertFalse(frappe.db.exists("Customer", cust))

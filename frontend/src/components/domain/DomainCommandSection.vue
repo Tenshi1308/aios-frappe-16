@@ -59,7 +59,7 @@ function formatDetectorChip(det: CommandCenterDetectorCount): string {
 }
 
 function formatActionAmount(amount: number): string {
-  return amount > 0 ? formatCurrency(amount, currency.value) : '—';
+  return amount !== 0 ? formatCurrency(amount, currency.value) : '—';
 }
 
 function onActionClick(item: CommandActionItem) {
