@@ -1,7 +1,9 @@
 """Read-only whitelisted API for Ekasa Desk modules."""
 
+import builtins
 import json
-from datetime import date
+from copy import deepcopy
+from datetime import date, datetime
 from functools import wraps
 
 import frappe
@@ -21,6 +23,8 @@ from aios_v1.lib.desktop_modules import (
     get_module_branch,
     get_module_catalog,
     get_module_definition,
+    get_module_detail_spec,
+    get_module_presets,
 )
 from aios_v1.lib.error_utils import log_exception, sanitize_text
 from aios_v1.lib.sales_command_center import (
@@ -38,7 +42,7 @@ MAX_PAGE_SIZE = 100
 DEFAULT_SEARCH_LIMIT = 20
 MAX_SEARCH_LIMIT = 100
 RESET_JOB_METHOD = "aios_v1.services.usage.reset_daily_counters"
-_ALLOWED_FILTER_KEYS = frozenset({"date_from", "date_to", "status", "party"})
+_ALLOWED_FILTER_KEYS = frozenset({"date_from", "date_to", "status", "party", "name", "preset"})
 _THEME_OPTIONS = ("Automatic", "Light", "Dark")
 _ALLOWED_THEMES = frozenset(_THEME_OPTIONS)
 HANDOFF_MODE_DEFAULT = "confirm"
@@ -184,6 +188,22 @@ def _definition(module_key: str, doctype: str | None = None) -> dict:
         declared_fields.add(card["field"])
         declared_fields.update(card["filters"])
     declared_fields.update(module["base_filters"])
+    for preset_spec in get_module_presets(module["key"]).values():
+        if preset_spec.get("date_field"):
+            declared_fields.add(preset_spec["date_field"])
+        declared_fields.update(preset_spec.get("filters") or {})
+    detail_spec = get_module_detail_spec(module["key"])
+    if detail_spec:
+        declared_fields.update(item["field"] for item in detail_spec["fields"])
+        if detail_spec.get("items_doctype"):
+            item_columns = set(frappe.get_meta(detail_spec["items_doctype"]).get_valid_columns())
+            declared_item_fields = {col["field"] for col in detail_spec["items_columns"]}
+            if not declared_item_fields.issubset(item_columns):
+                log_exception(
+                    "AIOS Desktop Catalog",
+                    context=f"Field detail item tidak valid untuk {detail_spec['items_doctype']}.",
+                )
+                frappe.throw("Modul tidak dapat dimuat.", frappe.ValidationError)
     if not declared_fields.issubset(allowed_fields):
         log_exception(
             "AIOS Desktop Catalog",
@@ -211,10 +231,27 @@ def _read_filters(module: dict, value) -> dict:
         frappe.throw("Filter tidak diizinkan.", frappe.ValidationError)
 
     filters = {}
+    if "preset" in supplied and supplied["preset"] not in (None, ""):
+        raw_preset = supplied["preset"]
+        if not isinstance(raw_preset, str):
+            frappe.throw("Nilai filter tidak valid.", frappe.ValidationError)
+        preset_key = raw_preset.strip()
+        if preset_key:
+            presets = get_module_presets(module["key"])
+            preset_spec = presets.get(preset_key)
+            if not preset_spec:
+                frappe.throw("Preset filter tidak tersedia pada modul ini.", frappe.ValidationError)
+            filters.update(deepcopy(preset_spec.get("filters") or {}))
+            if preset_spec.get("period") and preset_spec.get("date_field"):
+                start_dt, end_dt = resolve_period_bounds(preset_spec["period"])
+                filters[preset_spec["date_field"]] = ["between", [str(start_dt), str(end_dt)]]
+
     allowed = module["filter_fields"]
     date_values = {}
 
     for key, raw in supplied.items():
+        if key == "preset":
+            continue
         if key not in allowed:
             frappe.throw("Filter tidak tersedia pada modul ini.", frappe.ValidationError)
         if raw in (None, ""):
@@ -570,6 +607,119 @@ def list(module: str, doctype: str, page=1, page_size=DEFAULT_PAGE_SIZE, filters
         "rows": rows,
         "pagination": pagination,
         "cards": _cards(definition, company["id"], company["currency"], user_filters),
+    }
+
+
+def _doc_matches_filter_condition(actual, expected) -> bool:
+    if isinstance(expected, (builtins.list, tuple)) and len(expected) == 2:
+        op, target = expected
+        op_norm = str(op).strip().lower()
+        if op_norm == "=":
+            return actual == target
+        if op_norm == "!=":
+            return actual != target
+        if op_norm == "in":
+            return actual in target
+        if op_norm == "not in":
+            return actual not in target
+        return False
+    return actual == expected
+
+
+def _doc_matches_base_filters(doc, base_filters: dict) -> bool:
+    return all(_doc_matches_filter_condition(doc.get(field), expected) for field, expected in base_filters.items())
+
+
+def _serialize_detail_value(value, field_format: str):
+    if value is None:
+        return None
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if field_format == "boolean":
+        if isinstance(value, str) and value.isdigit():
+            return bool(int(value))
+        return bool(value)
+    if field_format in {"currency", "number", "percent"}:
+        if value == "":
+            return None
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return value
+        try:
+            return float(value)
+        except (TypeError, ValueError) as exc:
+            log_exception("AIOS Desktop Document Value", exc=exc)
+            return value
+    return value
+
+
+@_safe_api_errors("desktop.document")
+def document(module: str, name: str):
+    """Read-only whitelisted detail view for one document gated by branch, company, base_filters, and read permission."""
+    _require_active_client()
+    definition = _definition(module)
+    doc_name = name.strip() if isinstance(name, str) else ""
+    if not doc_name:
+        frappe.throw("Nama dokumen wajib diisi.", frappe.ValidationError)
+
+    detail_spec = get_module_detail_spec(definition["key"])
+    if not detail_spec:
+        frappe.throw("Rincian dokumen tidak tersedia pada modul ini.", frappe.ValidationError)
+
+    company = _company_context()
+    doctype = definition["doctype"]
+    scoped_filters = _server_filters(definition, company["id"], {"name": doc_name})
+    matched = frappe.get_list(
+        doctype,
+        fields=["name"],
+        filters=scoped_filters,
+        limit_page_length=1,
+    )
+    if not matched:
+        frappe.throw("Dokumen tidak ditemukan atau tidak tersedia.", frappe.DoesNotExistError)
+
+    doc = frappe.get_doc(doctype, doc_name)
+    meta = frappe.get_meta(doctype)
+    if meta.has_field("company") and (doc.get("company") or "") != company["id"]:
+        frappe.throw("Dokumen tidak termasuk company aktif.", frappe.PermissionError)
+
+    if not _doc_matches_base_filters(doc, definition["base_filters"]):
+        frappe.throw("Dokumen tidak memenuhi syarat modul ini.", frappe.ValidationError)
+
+    if not frappe.has_permission(doc, ptype="read"):
+        frappe.throw("Akses dokumen ditolak.", frappe.PermissionError)
+
+    fields_out = [
+        {
+            "key": spec["key"],
+            "label": spec["label"],
+            "value": _serialize_detail_value(doc.get(spec["field"]), spec["format"]),
+            "format": spec["format"],
+        }
+        for spec in detail_spec["fields"]
+    ]
+    items_columns_out = [
+        {k: col[k] for k in ("key", "label", "field", "format")}
+        for col in detail_spec["items_columns"]
+    ]
+    items_out = []
+    items_field = detail_spec.get("items_field")
+    if items_field and items_columns_out:
+        for row in doc.get(items_field) or []:
+            items_out.append(
+                {
+                    col["field"]: _serialize_detail_value(row.get(col["field"]), col["format"])
+                    for col in items_columns_out
+                }
+            )
+
+    return {
+        "module": _public_module(definition),
+        "doctype": doctype,
+        "name": doc.name,
+        "company": company,
+        "fields": fields_out,
+        "items_columns": items_columns_out,
+        "items": items_out,
     }
 
 

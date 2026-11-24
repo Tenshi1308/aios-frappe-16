@@ -112,7 +112,7 @@ class TestDesktopModules(IntegrationTestCase):
         self.assertTrue(callable(getattr(desktop_api, "bootstrap", None)))
 
     def test_all_desktop_methods_are_registered_with_frappe_whitelist(self):
-        for method_name in ("bootstrap", "module", "list", "search"):
+        for method_name in ("bootstrap", "module", "list", "search", "document"):
             with self.subTest(method=method_name):
                 method = getattr(desktop_api, method_name)
                 self.assertIn(method, frappe.whitelisted)
@@ -1680,3 +1680,398 @@ class TestDesktopModules(IntegrationTestCase):
         self.assertIsNone(
             _open_domain_event("open_domain", json.dumps({"ok": True, "domain": "inventory"}))
         )
+
+    def test_preset_filters_resolve_server_side_and_reject_unknown_preset(self):
+        from aios_v1.lib.sales_command_center import resolve_period_bounds
+
+        # 1. Catalog exposes preset_labels only (no internal query dicts leaked)
+        catalog_by_key = {m["key"]: m for m in get_module_catalog()}
+        self.assertEqual(
+            [p["key"] for p in catalog_by_key["sales_invoice"]["preset_labels"]],
+            ["current_month", "unpaid"],
+        )
+        self.assertEqual(
+            [p["key"] for p in catalog_by_key["quotation"]["preset_labels"]],
+            ["converted_90d", "open_pending"],
+        )
+        self.assertEqual(
+            [p["key"] for p in catalog_by_key["sales_order"]["preset_labels"]],
+            ["open_orders", "pending_delivery"],
+        )
+        self.assertEqual(
+            [p["key"] for p in catalog_by_key["delivery_note"]["preset_labels"]],
+            ["pending_billing"],
+        )
+        for mod_meta in catalog_by_key.values():
+            self.assertNotIn("presets", mod_meta)
+            for preset_item in mod_meta.get("preset_labels", []):
+                self.assertEqual(set(preset_item.keys()), {"key", "label"})
+
+        # 2. Each preset resolves server-side into expected Frappe filters
+        captured = []
+
+        def fake_get_list(doctype, fields=None, filters=None, **kwargs):
+            captured.append((doctype, fields, dict(filters or {}), kwargs))
+            if fields and isinstance(fields[0], dict):
+                return [{"total": 0, "value": 0}]
+            return []
+
+        month_start, month_end = resolve_period_bounds("current_month")
+        roll_start, roll_end = resolve_period_bounds("rolling_90d")
+
+        cases = [
+            (
+                "sales_order",
+                "Sales Order",
+                "pending_delivery",
+                {
+                    "per_delivered": ["<", 100],
+                    "status": ["in", ["To Deliver and Bill", "To Deliver"]],
+                },
+            ),
+            (
+                "sales_order",
+                "Sales Order",
+                "open_orders",
+                {"status": ["not in", ["Closed", "Completed"]]},
+            ),
+            (
+                "sales_invoice",
+                "Sales Invoice",
+                "current_month",
+                {"posting_date": ["between", [str(month_start), str(month_end)]]},
+            ),
+            (
+                "sales_invoice",
+                "Sales Invoice",
+                "unpaid",
+                {"outstanding_amount": [">", 0]},
+            ),
+            (
+                "quotation",
+                "Quotation",
+                "converted_90d",
+                {
+                    "transaction_date": ["between", [str(roll_start), str(roll_end)]],
+                    "status": ["in", ["Ordered", "Partially Ordered"]],
+                },
+            ),
+            (
+                "quotation",
+                "Quotation",
+                "open_pending",
+                {"status": ["in", ["Open", "Replied"]]},
+            ),
+            (
+                "delivery_note",
+                "Delivery Note",
+                "pending_billing",
+                {
+                    "is_return": 0,
+                    "per_billed": ["<", 100],
+                    "status": ["not in", ["Closed", "Completed", "Return", "Return Issued"]],
+                },
+            ),
+        ]
+
+        with patch("aios_v1.api.desktop.frappe.get_list", side_effect=fake_get_list):
+            for mod_key, doctype, preset_key, expected_subset in cases:
+                with self.subTest(module=mod_key, preset=preset_key):
+                    captured.clear()
+                    frappe.call(
+                        desktop_api.list,
+                        module=mod_key,
+                        doctype=doctype,
+                        filters=json.dumps({"preset": preset_key}),
+                    )
+                    row_call = next(
+                        c for c in captured if c[1] and not isinstance(c[1][0], dict)
+                    )
+                    self.assertEqual(row_call[2]["company"], self.company)
+                    self.assertEqual(row_call[2]["docstatus"], 1)
+                    for fk, fv in expected_subset.items():
+                        self.assertEqual(row_call[2].get(fk), fv)
+
+        # 3. Unknown or cross-module preset must fail loudly
+        with self.assertRaises(frappe.ValidationError):
+            frappe.call(
+                desktop_api.list,
+                module="sales_order",
+                doctype="Sales Order",
+                filters=json.dumps({"preset": "hacked"}),
+            )
+        with self.assertRaises(frappe.ValidationError):
+            frappe.call(
+                desktop_api.list,
+                module="sales_order",
+                doctype="Sales Order",
+                filters=json.dumps({"preset": "unpaid"}),
+            )
+        with self.assertRaises(frappe.ValidationError):
+            frappe.call(
+                desktop_api.module,
+                module="customer",
+                filters=json.dumps({"preset": "open_orders"}),
+            )
+
+        # 4. Branch gate rejects Sales preset queries when Sales is disabled
+        self._with_branches({"finance", "accounting", "purchasing"})
+        with self.assertRaises(frappe.ValidationError) as ctx:
+            frappe.call(
+                desktop_api.module,
+                module="sales_order",
+                filters=json.dumps({"preset": "pending_delivery"}),
+            )
+        self.assertIn("tidak aktif", str(ctx.exception))
+
+    def test_name_filter_filters_exact_or_like_document_name(self):
+        sales_modules = (
+            "sales_invoice",
+            "sales_order",
+            "quotation",
+            "delivery_note",
+            "customer",
+            "item",
+            "item_price",
+        )
+        for mod_key in sales_modules:
+            mod_def = get_module_definition(mod_key)
+            self.assertIsNotNone(mod_def)
+            self.assertIn("name", mod_def["filter_fields"])
+            self.assertEqual(mod_def["filter_fields"]["name"], {"field": "name", "operator": "like"})
+            self.assertTrue(any(f["key"] == "name" for f in mod_def["filters"]))
+
+        rows = [
+            {
+                "name": "SAL-ORD-001",
+                "transaction_date": "2026-11-20",
+                "customer": "CUST-001",
+                "customer_name": "PT Pertama",
+                "status": "To Deliver and Bill",
+                "base_grand_total": 1500000.0,
+                "company": self.company,
+                "docstatus": 1,
+            },
+            {
+                "name": "SAL-ORD-002",
+                "transaction_date": "2026-11-21",
+                "customer": "CUST-002",
+                "customer_name": "PT Kedua",
+                "status": "To Deliver and Bill",
+                "base_grand_total": 2500000.0,
+                "company": self.company,
+                "docstatus": 1,
+            },
+        ]
+        captured = []
+
+        def fake_get_list(doctype, fields=None, filters=None, **kwargs):
+            filters = dict(filters or {})
+            captured.append((doctype, fields, filters, kwargs))
+            selected = [
+                r
+                for r in rows
+                if r["company"] == filters.get("company") and r["docstatus"] == filters.get("docstatus")
+            ]
+            if "name" in filters and isinstance(filters["name"], list):
+                needle = filters["name"][1].strip("%").casefold()
+                selected = [r for r in selected if needle in r["name"].casefold()]
+            if fields and isinstance(fields[0], dict):
+                if "COUNT" in fields[0]:
+                    return [{"total": len(selected), "value": len(selected)}]
+                if "SUM" in fields[0]:
+                    field_name = fields[0]["SUM"]
+                    return [{"value": sum(r.get(field_name, 0) for r in selected)}]
+            return [{f: r.get(f) for f in fields} for r in selected]
+
+        with patch("aios_v1.api.desktop.frappe.get_list", side_effect=fake_get_list):
+            res = frappe.call(
+                desktop_api.list,
+                module="sales_order",
+                doctype="Sales Order",
+                filters={"name": "SAL-ORD-001"},
+            )
+
+        self.assertEqual([r["name"] for r in res["rows"]], ["SAL-ORD-001"])
+        row_call = next(c for c in captured if c[1] and not isinstance(c[1][0], dict))
+        self.assertEqual(row_call[2]["name"], ["like", "%SAL-ORD-001%"])
+
+    def test_document_endpoint_returns_header_and_items_scoped_and_gated(self):
+        frappe.set_user("Administrator")
+        base_meta = frappe.db.get_value(
+            "Company", self.company, ["country", "default_currency"], as_dict=True
+        )
+        currency = (base_meta and base_meta.default_currency) or "IDR"
+        country = (base_meta and base_meta.country) or "Indonesia"
+        other_company = next(
+            (
+                c
+                for c in frappe.get_all("Company", filters={"name": ["!=", self.company]}, pluck="name")
+                if frappe.db.get_value("Warehouse", {"company": c, "is_group": 0, "disabled": 0}, "name")
+            ),
+            None,
+        )
+        if not other_company:
+            other_company = "_Test Doc Endpoint Other Co"
+            if not frappe.db.exists("Company", other_company):
+                frappe.get_doc(
+                    {
+                        "doctype": "Company",
+                        "company_name": other_company,
+                        "abbr": "_TDOC",
+                        "default_currency": currency,
+                        "country": country,
+                        "create_chart_of_accounts_based_on": "Existing Company",
+                        "existing_company": self.company,
+                    }
+                ).insert(ignore_permissions=True)
+
+        customer_name = "_Test Doc Detail Customer"
+        if not frappe.db.exists("Customer", customer_name):
+            cust_group = frappe.db.get_value("Customer Group", {"is_group": 0}, "name") or "All Customer Groups"
+            territory = frappe.db.get_value("Territory", {"is_group": 0}, "name") or "All Territories"
+            frappe.get_doc(
+                {
+                    "doctype": "Customer",
+                    "customer_name": customer_name,
+                    "customer_type": "Company",
+                    "customer_group": cust_group,
+                    "territory": territory,
+                }
+            ).insert(ignore_permissions=True)
+
+        disabled_customer_name = "_Test Doc Detail Disabled Customer"
+        if not frappe.db.exists("Customer", disabled_customer_name):
+            cust_group = frappe.db.get_value("Customer Group", {"is_group": 0}, "name") or "All Customer Groups"
+            territory = frappe.db.get_value("Territory", {"is_group": 0}, "name") or "All Territories"
+            frappe.get_doc(
+                {
+                    "doctype": "Customer",
+                    "customer_name": disabled_customer_name,
+                    "customer_type": "Company",
+                    "customer_group": cust_group,
+                    "territory": territory,
+                    "disabled": 1,
+                }
+            ).insert(ignore_permissions=True)
+
+        item_code = "_TEST-DOC-DETAIL-ITEM"
+        if not frappe.db.exists("Item", item_code):
+            item_group = frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups"
+            uom = frappe.db.get_value("UOM", {"enabled": 1}, "name") or "Unit"
+            frappe.get_doc(
+                {
+                    "doctype": "Item",
+                    "item_code": item_code,
+                    "item_name": "Test Doc Detail Item",
+                    "item_group": item_group,
+                    "stock_uom": uom,
+                    "is_stock_item": 0,
+                    "is_sales_item": 1,
+                    "standard_rate": 150_000.0,
+                }
+            ).insert(ignore_permissions=True)
+
+        price_list = (
+            frappe.db.get_value("Price List", {"selling": 1, "enabled": 1}, "name")
+            or "Standard Selling"
+        )
+        wh_active = frappe.db.get_value("Warehouse", {"company": self.company, "is_group": 0, "disabled": 0}, "name")
+        wh_other = frappe.db.get_value("Warehouse", {"company": other_company, "is_group": 0, "disabled": 0}, "name")
+
+        def make_so(comp, warehouse, submit=True):
+            comp_currency = frappe.db.get_value("Company", comp, "default_currency") or currency
+            doc = frappe.get_doc(
+                {
+                    "doctype": "Sales Order",
+                    "customer": customer_name,
+                    "company": comp,
+                    "transaction_date": frappe.utils.nowdate(),
+                    "delivery_date": frappe.utils.add_days(frappe.utils.nowdate(), 7),
+                    "currency": comp_currency,
+                    "selling_price_list": price_list,
+                    "price_list_currency": comp_currency,
+                    "plc_conversion_rate": 1.0,
+                    "items": [
+                        {
+                            "item_code": item_code,
+                            "qty": 3,
+                            "rate": 150_000.0,
+                            "warehouse": warehouse,
+                        }
+                    ],
+                }
+            )
+            doc.insert(ignore_permissions=True)
+            if submit:
+                doc.submit()
+            return doc
+
+        so_active = make_so(self.company, wh_active, submit=True)
+        so_draft = make_so(self.company, wh_active, submit=False)
+        so_other = make_so(other_company, wh_other, submit=True)
+        frappe.set_user(self.user.name)
+
+        # 1. Submitted active-company Sales Order returns header fields + child items only
+        payload = frappe.call(desktop_api.document, module="sales_order", name=so_active.name)
+        self.assertEqual(payload["doctype"], "Sales Order")
+        self.assertEqual(payload["name"], so_active.name)
+        self.assertEqual(payload["module"]["key"], "sales_order")
+        self.assertNotIn("presets", payload["module"])
+        self.assertEqual(payload["company"]["id"], self.company)
+        self.assertEqual(payload["company"]["currency"], currency)
+        field_map = {f["key"]: f for f in payload["fields"]}
+        self.assertEqual(field_map["name"]["value"], so_active.name)
+        self.assertEqual(field_map["customer"]["value"], customer_name)
+        self.assertEqual(field_map["base_grand_total"]["value"], 450_000.0)
+        self.assertNotIn("owner", field_map)
+        self.assertNotIn("modified_by", field_map)
+        self.assertTrue(payload["items_columns"])
+        self.assertEqual(len(payload["items"]), 1)
+        self.assertEqual(payload["items"][0]["item_code"], item_code)
+        self.assertEqual(payload["items"][0]["qty"], 3.0)
+        self.assertEqual(payload["items"][0]["base_amount"], 450_000.0)
+        allowed_item_fields = {col["field"] for col in payload["items_columns"]}
+        self.assertEqual(set(payload["items"][0].keys()), allowed_item_fields)
+
+        # 2. HTTP GET endpoint works
+        http_resp = self._http_get("document", {"module": "sales_order", "name": so_active.name})
+        self.assertEqual(http_resp.status_code, 200, http_resp.get_data(as_text=True))
+        self.assertEqual(http_resp.json["message"]["name"], so_active.name)
+
+        # 3. Master document without items works; disabled customer rejected by base_filters
+        cust_payload = frappe.call(desktop_api.document, module="customer", name=customer_name)
+        self.assertEqual(cust_payload["doctype"], "Customer")
+        self.assertEqual(cust_payload["items_columns"], [])
+        self.assertEqual(cust_payload["items"], [])
+        with self.assertRaises(frappe.ValidationError):
+            frappe.call(desktop_api.document, module="customer", name=disabled_customer_name)
+
+        # 4. Rejects draft (docstatus != 1), other company doc, and missing doc
+        with self.assertRaises(frappe.ValidationError):
+            frappe.call(desktop_api.document, module="sales_order", name=so_draft.name)
+        with self.assertRaises(frappe.ValidationError):
+            frappe.call(desktop_api.document, module="sales_order", name=so_other.name)
+        with self.assertRaises(frappe.ValidationError):
+            frappe.call(desktop_api.document, module="sales_order", name="SAL-ORD-NONEXISTENT-9999")
+
+        # 5. Enforces frappe.has_permission(doc, ptype="read"), company check, and base_filters defense-in-depth
+        with patch("aios_v1.api.desktop.frappe.has_permission", return_value=False):
+            with self.assertRaises(frappe.PermissionError):
+                frappe.call(desktop_api.document, module="sales_order", name=so_active.name)
+        with patch("aios_v1.api.desktop.frappe.get_list", return_value=[{"name": so_other.name}]):
+            with self.assertRaises(frappe.PermissionError):
+                frappe.call(desktop_api.document, module="sales_order", name=so_other.name)
+        with patch("aios_v1.api.desktop.frappe.get_list", return_value=[{"name": so_draft.name}]):
+            with self.assertRaises(frappe.ValidationError):
+                frappe.call(desktop_api.document, module="sales_order", name=so_draft.name)
+
+        # 6. Non-Sales module without DETAIL_SPECS is rejected fail-closed
+        with self.assertRaises(frappe.ValidationError):
+            frappe.call(desktop_api.document, module="purchase_order", name="PUR-ORD-NONEXISTENT")
+
+        # 7. Branch gate fail-closed when Sales branch is disabled
+        self._with_branches({"finance", "accounting", "purchasing"})
+        with self.assertRaises(frappe.ValidationError) as ctx:
+            frappe.call(desktop_api.document, module="sales_order", name=so_active.name)
+        self.assertIn("tidak aktif", str(ctx.exception))

@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 
+from aios_v1.lib.sales_command_center import SUPPORTED_CARD_PERIODS
 from aios_v1.permissions import ERP_CLIENT_DOCTYPES
 
 _MODULES = (
@@ -28,12 +29,14 @@ _MODULES = (
             {"key": "date_to", "label": "Sampai tanggal", "type": "date"},
             {"key": "status", "label": "Status", "type": "text"},
             {"key": "party", "label": "Customer", "type": "text"},
+            {"key": "name", "label": "Nomor", "type": "text"},
         ),
         "filter_fields": {
             "date_from": {"field": "posting_date", "operator": ">="},
             "date_to": {"field": "posting_date", "operator": "<="},
             "status": {"field": "status", "operator": "="},
             "party": {"field": "customer", "operator": "like"},
+            "name": {"field": "name", "operator": "like"},
         },
         "search_fields": ("name", "customer", "customer_name"),
         "order_field": "posting_date",
@@ -82,12 +85,14 @@ _MODULES = (
             {"key": "date_to", "label": "Sampai tanggal", "type": "date"},
             {"key": "status", "label": "Status", "type": "text"},
             {"key": "party", "label": "Customer", "type": "text"},
+            {"key": "name", "label": "Nomor", "type": "text"},
         ),
         "filter_fields": {
             "date_from": {"field": "transaction_date", "operator": ">="},
             "date_to": {"field": "transaction_date", "operator": "<="},
             "status": {"field": "status", "operator": "="},
             "party": {"field": "customer", "operator": "like"},
+            "name": {"field": "name", "operator": "like"},
         },
         "search_fields": ("name", "customer", "customer_name"),
         "order_field": "transaction_date",
@@ -136,12 +141,14 @@ _MODULES = (
             {"key": "date_to", "label": "Sampai tanggal", "type": "date"},
             {"key": "status", "label": "Status", "type": "text"},
             {"key": "party", "label": "Customer", "type": "text"},
+            {"key": "name", "label": "Nomor", "type": "text"},
         ),
         "filter_fields": {
             "date_from": {"field": "transaction_date", "operator": ">="},
             "date_to": {"field": "transaction_date", "operator": "<="},
             "status": {"field": "status", "operator": "="},
             "party": {"field": "customer_name", "operator": "like"},
+            "name": {"field": "name", "operator": "like"},
         },
         "search_fields": ("name", "party_name", "customer_name"),
         "order_field": "transaction_date",
@@ -190,12 +197,14 @@ _MODULES = (
             {"key": "date_to", "label": "Sampai tanggal", "type": "date"},
             {"key": "status", "label": "Status", "type": "text"},
             {"key": "party", "label": "Customer", "type": "text"},
+            {"key": "name", "label": "Nomor", "type": "text"},
         ),
         "filter_fields": {
             "date_from": {"field": "posting_date", "operator": ">="},
             "date_to": {"field": "posting_date", "operator": "<="},
             "status": {"field": "status", "operator": "="},
             "party": {"field": "customer", "operator": "like"},
+            "name": {"field": "name", "operator": "like"},
         },
         "search_fields": ("name", "customer", "customer_name"),
         "order_field": "posting_date",
@@ -356,8 +365,8 @@ _MODULES = (
             {"key": "party", "label": "Nama customer", "field": "customer_name", "format": "text"},
             {"key": "status", "label": "Nonaktif", "field": "disabled", "format": "boolean"},
         ),
-        "filters": (),
-        "filter_fields": {},
+        "filters": ({"key": "name", "label": "ID", "type": "text"},),
+        "filter_fields": {"name": {"field": "name", "operator": "like"}},
         "search_fields": ("name", "customer_name"),
         "order_field": "customer_name",
         "base_filters": {"disabled": 0},
@@ -413,8 +422,8 @@ _MODULES = (
             {"key": "group", "label": "Grup item", "field": "item_group", "format": "text"},
             {"key": "status", "label": "Nonaktif", "field": "disabled", "format": "boolean"},
         ),
-        "filters": (),
-        "filter_fields": {},
+        "filters": ({"key": "name", "label": "ID", "type": "text"},),
+        "filter_fields": {"name": {"field": "name", "operator": "like"}},
         "search_fields": ("name", "item_name", "item_group"),
         "order_field": "item_name",
         "base_filters": {"disabled": 0},
@@ -443,8 +452,8 @@ _MODULES = (
             {"key": "amount", "label": "Harga", "field": "price_list_rate", "format": "currency"},
             {"key": "valid_from", "label": "Berlaku dari", "field": "valid_from", "format": "date"},
         ),
-        "filters": (),
-        "filter_fields": {},
+        "filters": ({"key": "name", "label": "ID", "type": "text"},),
+        "filter_fields": {"name": {"field": "name", "operator": "like"}},
         "search_fields": ("name", "item_code", "item_name", "price_list"),
         "order_field": "item_name",
         "base_filters": {"selling": 1},
@@ -799,6 +808,260 @@ _MODULES_BY_KEY = {module["key"]: module for module in _MODULES}
 if any(module["doctype"] not in ERP_CLIENT_DOCTYPES for module in _MODULES):
     raise RuntimeError("Desktop module catalog contains a DocType outside ERP_CLIENT_DOCTYPES")
 
+MODULE_PRESET_FILTERS = {
+    "sales_invoice": {
+        "current_month": {
+            "label": "Bulan ini",
+            "date_field": "posting_date",
+            "period": "current_month",
+            "filters": {},
+        },
+        "unpaid": {
+            "label": "Belum dibayar",
+            "filters": {"outstanding_amount": [">", 0]},
+        },
+    },
+    "quotation": {
+        "converted_90d": {
+            "label": "Terkonversi (90 hari)",
+            "date_field": "transaction_date",
+            "period": "rolling_90d",
+            "filters": {"status": ["in", ["Ordered", "Partially Ordered"]]},
+        },
+        "open_pending": {
+            "label": "Menunggu tindak lanjut",
+            "filters": {"status": ["in", ["Open", "Replied"]]},
+        },
+    },
+    "sales_order": {
+        "open_orders": {
+            "label": "Order aktif",
+            "filters": {"status": ["not in", ["Closed", "Completed"]]},
+        },
+        "pending_delivery": {
+            "label": "Pending kirim",
+            "filters": {
+                "per_delivered": ["<", 100],
+                "status": ["in", ["To Deliver and Bill", "To Deliver"]],
+            },
+        },
+    },
+    "delivery_note": {
+        "pending_billing": {
+            "label": "Pending tagih",
+            "filters": {
+                "is_return": 0,
+                "per_billed": ["<", 100],
+                "status": ["not in", ["Closed", "Completed", "Return", "Return Issued"]],
+            },
+        },
+    },
+}
+
+DETAIL_SPECS = {
+    "sales_invoice": {
+        "fields": (
+            {"key": "name", "label": "Nomor", "field": "name", "format": "text"},
+            {"key": "posting_date", "label": "Tanggal", "field": "posting_date", "format": "date"},
+            {"key": "due_date", "label": "Jatuh tempo", "field": "due_date", "format": "date"},
+            {"key": "customer", "label": "ID Customer", "field": "customer", "format": "text"},
+            {"key": "customer_name", "label": "Customer", "field": "customer_name", "format": "text"},
+            {"key": "status", "label": "Status", "field": "status", "format": "text"},
+            {"key": "is_return", "label": "Retur / Credit Note", "field": "is_return", "format": "boolean"},
+            {"key": "po_no", "label": "No. PO Customer", "field": "po_no", "format": "text"},
+            {"key": "base_net_total", "label": "Subtotal", "field": "base_net_total", "format": "currency"},
+            {
+                "key": "base_total_taxes_and_charges",
+                "label": "Pajak",
+                "field": "base_total_taxes_and_charges",
+                "format": "currency",
+            },
+            {"key": "base_grand_total", "label": "Total", "field": "base_grand_total", "format": "currency"},
+            {
+                "key": "outstanding_amount",
+                "label": "Sisa tagihan",
+                "field": "outstanding_amount",
+                "format": "currency",
+            },
+        ),
+        "items_field": "items",
+        "items_doctype": "Sales Invoice Item",
+        "items_columns": (
+            {"key": "item_code", "label": "Kode Item", "field": "item_code", "format": "text"},
+            {"key": "item_name", "label": "Nama Item", "field": "item_name", "format": "text"},
+            {"key": "qty", "label": "Qty", "field": "qty", "format": "number"},
+            {"key": "uom", "label": "Satuan", "field": "uom", "format": "text"},
+            {"key": "base_rate", "label": "Harga", "field": "base_rate", "format": "currency"},
+            {"key": "base_amount", "label": "Jumlah", "field": "base_amount", "format": "currency"},
+            {"key": "warehouse", "label": "Gudang", "field": "warehouse", "format": "text"},
+        ),
+    },
+    "sales_order": {
+        "fields": (
+            {"key": "name", "label": "Nomor", "field": "name", "format": "text"},
+            {"key": "transaction_date", "label": "Tanggal", "field": "transaction_date", "format": "date"},
+            {"key": "delivery_date", "label": "Tanggal kirim", "field": "delivery_date", "format": "date"},
+            {"key": "customer", "label": "ID Customer", "field": "customer", "format": "text"},
+            {"key": "customer_name", "label": "Customer", "field": "customer_name", "format": "text"},
+            {"key": "status", "label": "Status", "field": "status", "format": "text"},
+            {"key": "per_delivered", "label": "Terkirim", "field": "per_delivered", "format": "percent"},
+            {"key": "per_billed", "label": "Tertagih", "field": "per_billed", "format": "percent"},
+            {"key": "po_no", "label": "No. PO Customer", "field": "po_no", "format": "text"},
+            {"key": "base_net_total", "label": "Subtotal", "field": "base_net_total", "format": "currency"},
+            {
+                "key": "base_total_taxes_and_charges",
+                "label": "Pajak",
+                "field": "base_total_taxes_and_charges",
+                "format": "currency",
+            },
+            {"key": "base_grand_total", "label": "Total", "field": "base_grand_total", "format": "currency"},
+        ),
+        "items_field": "items",
+        "items_doctype": "Sales Order Item",
+        "items_columns": (
+            {"key": "item_code", "label": "Kode Item", "field": "item_code", "format": "text"},
+            {"key": "item_name", "label": "Nama Item", "field": "item_name", "format": "text"},
+            {"key": "qty", "label": "Qty", "field": "qty", "format": "number"},
+            {"key": "uom", "label": "Satuan", "field": "uom", "format": "text"},
+            {"key": "base_rate", "label": "Harga", "field": "base_rate", "format": "currency"},
+            {"key": "base_amount", "label": "Jumlah", "field": "base_amount", "format": "currency"},
+            {"key": "delivered_qty", "label": "Terkirim", "field": "delivered_qty", "format": "number"},
+            {"key": "warehouse", "label": "Gudang", "field": "warehouse", "format": "text"},
+        ),
+    },
+    "quotation": {
+        "fields": (
+            {"key": "name", "label": "Nomor", "field": "name", "format": "text"},
+            {"key": "transaction_date", "label": "Tanggal", "field": "transaction_date", "format": "date"},
+            {"key": "valid_till", "label": "Berlaku sampai", "field": "valid_till", "format": "date"},
+            {"key": "quotation_to", "label": "Ditujukan ke", "field": "quotation_to", "format": "text"},
+            {"key": "party_name", "label": "ID Pihak", "field": "party_name", "format": "text"},
+            {"key": "customer_name", "label": "Customer", "field": "customer_name", "format": "text"},
+            {"key": "status", "label": "Status", "field": "status", "format": "text"},
+            {"key": "base_net_total", "label": "Subtotal", "field": "base_net_total", "format": "currency"},
+            {
+                "key": "base_total_taxes_and_charges",
+                "label": "Pajak",
+                "field": "base_total_taxes_and_charges",
+                "format": "currency",
+            },
+            {"key": "base_grand_total", "label": "Total", "field": "base_grand_total", "format": "currency"},
+        ),
+        "items_field": "items",
+        "items_doctype": "Quotation Item",
+        "items_columns": (
+            {"key": "item_code", "label": "Kode Item", "field": "item_code", "format": "text"},
+            {"key": "item_name", "label": "Nama Item", "field": "item_name", "format": "text"},
+            {"key": "qty", "label": "Qty", "field": "qty", "format": "number"},
+            {"key": "uom", "label": "Satuan", "field": "uom", "format": "text"},
+            {"key": "base_rate", "label": "Harga", "field": "base_rate", "format": "currency"},
+            {"key": "base_amount", "label": "Jumlah", "field": "base_amount", "format": "currency"},
+            {"key": "warehouse", "label": "Gudang", "field": "warehouse", "format": "text"},
+        ),
+    },
+    "delivery_note": {
+        "fields": (
+            {"key": "name", "label": "Nomor", "field": "name", "format": "text"},
+            {"key": "posting_date", "label": "Tanggal", "field": "posting_date", "format": "date"},
+            {"key": "customer", "label": "ID Customer", "field": "customer", "format": "text"},
+            {"key": "customer_name", "label": "Customer", "field": "customer_name", "format": "text"},
+            {"key": "status", "label": "Status", "field": "status", "format": "text"},
+            {"key": "is_return", "label": "Retur", "field": "is_return", "format": "boolean"},
+            {"key": "per_billed", "label": "Tertagih", "field": "per_billed", "format": "percent"},
+            {"key": "po_no", "label": "No. PO Customer", "field": "po_no", "format": "text"},
+            {"key": "base_net_total", "label": "Subtotal", "field": "base_net_total", "format": "currency"},
+            {
+                "key": "base_total_taxes_and_charges",
+                "label": "Pajak",
+                "field": "base_total_taxes_and_charges",
+                "format": "currency",
+            },
+            {"key": "base_grand_total", "label": "Total", "field": "base_grand_total", "format": "currency"},
+        ),
+        "items_field": "items",
+        "items_doctype": "Delivery Note Item",
+        "items_columns": (
+            {"key": "item_code", "label": "Kode Item", "field": "item_code", "format": "text"},
+            {"key": "item_name", "label": "Nama Item", "field": "item_name", "format": "text"},
+            {"key": "qty", "label": "Qty", "field": "qty", "format": "number"},
+            {"key": "uom", "label": "Satuan", "field": "uom", "format": "text"},
+            {"key": "base_rate", "label": "Harga", "field": "base_rate", "format": "currency"},
+            {"key": "base_amount", "label": "Jumlah", "field": "base_amount", "format": "currency"},
+            {"key": "warehouse", "label": "Gudang", "field": "warehouse", "format": "text"},
+        ),
+    },
+    "customer": {
+        "fields": (
+            {"key": "name", "label": "ID", "field": "name", "format": "text"},
+            {"key": "customer_name", "label": "Nama customer", "field": "customer_name", "format": "text"},
+            {"key": "customer_group", "label": "Grup customer", "field": "customer_group", "format": "text"},
+            {"key": "territory", "label": "Wilayah", "field": "territory", "format": "text"},
+            {"key": "mobile_no", "label": "No. HP", "field": "mobile_no", "format": "text"},
+            {"key": "email_id", "label": "Email", "field": "email_id", "format": "text"},
+            {"key": "disabled", "label": "Nonaktif", "field": "disabled", "format": "boolean"},
+        ),
+        "items_field": None,
+        "items_doctype": None,
+        "items_columns": (),
+    },
+    "item": {
+        "fields": (
+            {"key": "name", "label": "ID", "field": "name", "format": "text"},
+            {"key": "item_code", "label": "Kode item", "field": "item_code", "format": "text"},
+            {"key": "item_name", "label": "Nama item", "field": "item_name", "format": "text"},
+            {"key": "item_group", "label": "Grup item", "field": "item_group", "format": "text"},
+            {"key": "stock_uom", "label": "Satuan stok", "field": "stock_uom", "format": "text"},
+            {"key": "is_stock_item", "label": "Item stok", "field": "is_stock_item", "format": "boolean"},
+            {"key": "is_sales_item", "label": "Dijual", "field": "is_sales_item", "format": "boolean"},
+            {"key": "standard_rate", "label": "Harga standar", "field": "standard_rate", "format": "currency"},
+            {"key": "disabled", "label": "Nonaktif", "field": "disabled", "format": "boolean"},
+        ),
+        "items_field": None,
+        "items_doctype": None,
+        "items_columns": (),
+    },
+    "item_price": {
+        "fields": (
+            {"key": "name", "label": "ID", "field": "name", "format": "text"},
+            {"key": "item_code", "label": "Kode item", "field": "item_code", "format": "text"},
+            {"key": "item_name", "label": "Nama item", "field": "item_name", "format": "text"},
+            {"key": "price_list", "label": "Price list", "field": "price_list", "format": "text"},
+            {"key": "uom", "label": "Satuan", "field": "uom", "format": "text"},
+            {"key": "customer", "label": "Customer", "field": "customer", "format": "text"},
+            {"key": "price_list_rate", "label": "Harga", "field": "price_list_rate", "format": "currency"},
+            {"key": "valid_from", "label": "Berlaku dari", "field": "valid_from", "format": "date"},
+            {"key": "valid_upto", "label": "Berlaku sampai", "field": "valid_upto", "format": "date"},
+            {"key": "selling", "label": "Harga jual", "field": "selling", "format": "boolean"},
+        ),
+        "items_field": None,
+        "items_doctype": None,
+        "items_columns": (),
+    },
+}
+
+
+def _validate_module_extensions() -> None:
+    for mod_key, presets in MODULE_PRESET_FILTERS.items():
+        if mod_key not in _MODULES_BY_KEY:
+            raise RuntimeError(f"Preset module {mod_key!r} is not in desktop module catalog")
+        for preset_key, spec in presets.items():
+            if not isinstance(spec.get("label"), str) or not spec["label"].strip():
+                raise RuntimeError(f"Preset {mod_key}.{preset_key} must define a label")
+            period = spec.get("period")
+            if period is not None and (period not in SUPPORTED_CARD_PERIODS or not spec.get("date_field")):
+                raise RuntimeError(f"Preset {mod_key}.{preset_key} has invalid period config")
+
+    for mod_key, spec in DETAIL_SPECS.items():
+        if mod_key not in _MODULES_BY_KEY:
+            raise RuntimeError(f"Detail spec module {mod_key!r} is not in desktop module catalog")
+        if not spec.get("fields"):
+            raise RuntimeError(f"Detail spec for {mod_key!r} must define header fields")
+        if spec.get("items_field") and (not spec.get("items_doctype") or not spec.get("items_columns")):
+            raise RuntimeError(f"Detail spec for {mod_key!r} has incomplete items configuration")
+
+
+_validate_module_extensions()
+
 # D8 (Batch B): pemetaan eksplisit modul -> cabang, 1:1 dengan domain yang
 # memuatnya di `desktop_domains.DOMAIN_BRANCH_MAP`. Katalog modul statis tidak
 # menyimpan cabang, jadi peta ini satu-satunya sumber gerbang aktivasi: modul
@@ -876,6 +1139,21 @@ def get_module_definition(module_key: str) -> dict | None:
     return deepcopy(module)
 
 
+def get_module_presets(module_key: str) -> dict:
+    """Return a copy of server-owned preset filter definitions for an active module."""
+    if not get_module_definition(module_key):
+        return {}
+    return deepcopy(MODULE_PRESET_FILTERS.get(module_key, {}))
+
+
+def get_module_detail_spec(module_key: str) -> dict | None:
+    """Return a copy of the read-only detail field specification for an active module."""
+    if not get_module_definition(module_key):
+        return None
+    spec = DETAIL_SPECS.get(module_key)
+    return deepcopy(spec) if spec else None
+
+
 def get_module_catalog() -> list[dict]:
     """Return metadata for branch-active modules only; omit query internals."""
     active = _active_branch_keys()
@@ -891,6 +1169,10 @@ def get_module_catalog() -> list[dict]:
                 for column in module["columns"]
             ],
             "filters": deepcopy(module["filters"]),
+            "preset_labels": [
+                {"key": preset_key, "label": preset["label"]}
+                for preset_key, preset in MODULE_PRESET_FILTERS.get(module["key"], {}).items()
+            ],
             "cards": [
                 {key: card[key] for key in ("key", "label", "format", "scope")}
                 for card in module["cards"]
