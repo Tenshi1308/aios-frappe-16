@@ -330,7 +330,15 @@ class TestSalesCommandCenterFrontendTask7(unittest.TestCase):
 			self.assertIn(label, win_src)
 		self.assertIn("refreshSalesCommandCenter(true)", win_src)
 		self.assertIn("clearProactiveUnread()", win_src)
-		self.assertIn("v-else-if=\"entry\"", win_src)
+		self.assertIn("<ErrorState", win_src)
+		self.assertIn('v-if="error"', win_src)
+		self.assertIn('v-else-if="loading && !entry"', win_src)
+		self.assertIn('v-else-if="entry"', win_src)
+		err_idx = win_src.index("<ErrorState")
+		load_idx = win_src.index('v-else-if="loading && !entry"')
+		entry_idx = win_src.index('v-else-if="entry"')
+		self.assertLess(err_idx, load_idx)
+		self.assertLess(load_idx, entry_idx)
 
 		# Template of DomainWindow.vue must remain strictly domain-agnostic
 		tpl_match = re.search(r"<template>(.*)</template>", win_src, re.DOTALL)

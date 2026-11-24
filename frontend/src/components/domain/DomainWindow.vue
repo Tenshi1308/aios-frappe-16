@@ -160,7 +160,7 @@ onMounted(() => {
       @retry="onRefresh"
     />
 
-    <div v-if="loading && !entry" class="domain-state is-loading">Memuat data bidang…</div>
+    <div v-else-if="loading && !entry" class="domain-state is-loading">Memuat data bidang…</div>
 
     <template v-else-if="entry">
       <section v-if="cards.length" class="domain-cards" aria-label="Ringkasan bidang">
