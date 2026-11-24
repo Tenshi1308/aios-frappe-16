@@ -21,6 +21,8 @@ WINDOW_MANAGER_TS = FRONTEND_SRC / "composables" / "useWindowManager.ts"
 MODULES_STORE_TS = FRONTEND_SRC / "stores" / "modules.ts"
 MODULE_WINDOW_VUE = FRONTEND_SRC / "components" / "module" / "ModuleWindow.vue"
 SALES_MONTHLY_CHART_VUE = FRONTEND_SRC / "components" / "domain" / "SalesMonthlyChart.vue"
+DOCUMENT_DETAIL_WINDOW_VUE = FRONTEND_SRC / "components" / "windows" / "DocumentDetailWindow.vue"
+WINDOW_HOST_VUE = FRONTEND_SRC / "components" / "shell" / "WindowHost.vue"
 
 COLOR_LITERAL_RE = re.compile(
 	r"(?<![\w-])#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(",
@@ -232,6 +234,71 @@ class TestSalesCommandCenterFrontendTask5(unittest.TestCase):
 		self.assertIn("--chart-h:", tokens_src)
 		base_src = BASE_CSS.read_text(encoding="utf-8")
 		self.assertIn("var(--chart-h)", base_src)
+
+
+class TestSalesCommandCenterFrontendTask6(unittest.TestCase):
+	def test_document_detail_window_mounted_in_window_host_and_has_ask_agent_only(self) -> None:
+		self.assertTrue(
+			DOCUMENT_DETAIL_WINDOW_VUE.exists(),
+			"DocumentDetailWindow.vue does not exist",
+		)
+		doc_src = DOCUMENT_DETAIL_WINDOW_VUE.read_text(encoding="utf-8")
+		host_src = WINDOW_HOST_VUE.read_text(encoding="utf-8")
+		base_src = BASE_CSS.read_text(encoding="utf-8")
+
+		# WindowHost mounts DocumentDetailWindow for w.id.startsWith('doc:') with safe indexOf(':', 4) parsing
+		self.assertIn("DocumentDetailWindow", host_src)
+		self.assertIn("<DocumentDetailWindow", host_src)
+		self.assertIn("w.id.startsWith('doc:')", host_src)
+		self.assertIn("indexOf(':', 4)", host_src)
+		# InsightsWindow must stay untouched in Task 6
+		self.assertIn("<InsightsWindow", host_src)
+
+		# DocumentDetailWindow props & store consumption
+		self.assertIn("moduleKey", doc_src)
+		self.assertIn("docName", doc_src)
+		for symbol in (
+			"useModulesStore",
+			"documentFor",
+			"isDocumentLoading",
+			"documentErrorFor",
+			"refreshDocument",
+			"openModule",
+			"useBranchesStore",
+			"useChatStore",
+			"useUiStore",
+			"ErrorState",
+		):
+			self.assertIn(symbol, doc_src, f"DocumentDetailWindow.vue missing {symbol}")
+
+		# Read-only fields & items table, "Buka di daftar modul", and "Tanya agent"
+		self.assertIn("fields", doc_src)
+		self.assertIn("items_columns", doc_src)
+		self.assertIn("items", doc_src)
+		self.assertIn("Buka di daftar modul", doc_src)
+		self.assertIn("filters: { name:", doc_src)
+		self.assertIn("Tanya agent", doc_src)
+		self.assertIn("ui.openAgent()", doc_src)
+		self.assertIn("chat.send(", doc_src)
+		self.assertIn("Tolong jelaskan status dan tindak lanjut untuk dokumen", doc_src)
+
+		# Dynamic branch resolution without hardcoding 'sales' or draft creation
+		self.assertNotIn("'sales'", doc_src)
+		self.assertNotIn('"sales"', doc_src)
+		for forbidden in (
+			"approveDraft",
+			"rejectDraft",
+			"closeDraft",
+			"confirmDraftCashPayment",
+			"create_draft",
+			"createDraft",
+		):
+			self.assertNotIn(forbidden, doc_src, f"DocumentDetailWindow.vue must stay read-only ({forbidden})")
+
+		# Zero hardcoded colors in DocumentDetailWindow.vue & base.css
+		self.assertEqual(COLOR_LITERAL_RE.findall(doc_src), [])
+		self.assertIn(".doc-win", base_src)
+		self.assertEqual(COLOR_LITERAL_RE.findall(base_src), [])
 
 
 if __name__ == "__main__":

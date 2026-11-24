@@ -2859,6 +2859,200 @@ textarea {
   font-size: var(--fs-12-5);
 }
 
+/* ---------- JENDELA RINCIAN DOKUMEN ---------- */
+.doc-win {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  height: 100%;
+  min-height: 260px;
+  color: var(--fg);
+}
+.doc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-10);
+  padding-bottom: var(--space-10);
+  border-bottom: 1px solid var(--line);
+}
+.doc-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  min-width: 0;
+}
+.doc-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-8);
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  flex: none;
+}
+.doc-title h4 {
+  margin: 0;
+  font-size: var(--fs-14);
+  font-weight: var(--fw-700);
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.doc-title small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--fs-11-5);
+}
+.doc-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  padding: var(--space-6) var(--space-10);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-8);
+  background: var(--surface-2);
+  color: var(--fg);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-600);
+  flex: none;
+  transition: background var(--dur-15) ease, opacity var(--dur-15) ease, transform var(--dur-12) ease;
+}
+.doc-refresh:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.doc-refresh:hover:not(:disabled) {
+  background: var(--hover);
+}
+.doc-refresh:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+.doc-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-10);
+  padding: var(--space-8) var(--space-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-8);
+  background: var(--surface-2);
+  font-size: var(--fs-12);
+}
+.doc-error {
+  border-color: var(--bad);
+  background: var(--bad-soft);
+  color: var(--bad);
+  animation: errorShake var(--dur-30) ease-in-out;
+}
+.doc-state {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: var(--space-24) var(--space-12);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-10);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: var(--fs-12-5);
+  text-align: center;
+  animation: fade var(--dur-30) ease;
+}
+.doc-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--space-10);
+}
+.doc-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-10) var(--space-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-10);
+  background: var(--surface-2);
+}
+.doc-field-label {
+  color: var(--muted);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-600);
+}
+.doc-field-value {
+  color: var(--fg);
+  font-size: var(--fs-13);
+  font-weight: var(--fw-600);
+  overflow-wrap: anywhere;
+}
+.doc-field-value.num {
+  font-variant-numeric: tabular-nums;
+}
+.doc-items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  flex: 1;
+  min-height: 0;
+}
+.doc-sec {
+  margin: 0;
+  font-size: var(--fs-12);
+  font-weight: var(--fw-700);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.doc-empty {
+  padding: var(--space-16) var(--space-12);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-10);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: var(--fs-12);
+  text-align: center;
+}
+.doc-table-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-10);
+  background: var(--surface);
+}
+.doc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-12);
+}
+.doc-table th,
+.doc-table td {
+  padding: var(--space-8) var(--space-10);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+.doc-table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-700);
+}
+.doc-table th.num,
+.doc-table td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.doc-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  flex-wrap: wrap;
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--line);
+}
+
 /* ---------- SHARED POLA BARU & TRANSISI VUE ---------- */
 .spin {
   animation: settings-spin var(--dur-90) linear infinite;
@@ -3147,7 +3341,8 @@ textarea {
   .spin,
   .lock-error,
   .ap-history-error,
-  .domain-error {
+  .domain-error,
+  .doc-error {
     animation: none !important;
   }
   .btn:active,
@@ -3161,6 +3356,7 @@ textarea {
   .agent-pill:active,
   .domain-refresh:active,
   .domain-shortcut:active,
+  .doc-refresh:active,
   .ap-handoff-btn:active {
     transform: none !important;
   }

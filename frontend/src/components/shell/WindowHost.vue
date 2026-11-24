@@ -9,6 +9,7 @@ import ApprovalCardWindow from '../windows/ApprovalCardWindow.vue';
 import AboutWindow from '../windows/AboutWindow.vue';
 import ArtifactWindow from '../windows/ArtifactWindow.vue';
 import ChannelFlagsWindow from '../windows/ChannelFlagsWindow.vue';
+import DocumentDetailWindow from '../windows/DocumentDetailWindow.vue';
 import FilesWindow from '../windows/FilesWindow.vue';
 import InsightsWindow from '../windows/InsightsWindow.vue';
 import PendingDraftsWindow from '../windows/PendingDraftsWindow.vue';
@@ -31,6 +32,17 @@ watch(aboutTitle, (nextTitle) => {
 function artifactFileUrl(windowId: string) {
   const artifact = chat.artifactWindows[windowId.slice(9)];
   return artifact?.type === 'FILE' ? artifact.file_url : '';
+}
+
+function parseDocWindowId(windowId: string): { moduleKey: string; docName: string } {
+  const sep = windowId.indexOf(':', 4);
+  if (sep === -1) {
+    return { moduleKey: windowId.slice(4), docName: '' };
+  }
+  return {
+    moduleKey: windowId.slice(4, sep),
+    docName: windowId.slice(sep + 1),
+  };
 }
 
 function openAbout() {
@@ -87,6 +99,11 @@ defineExpose({ openAbout });
             <DomainWindow
               v-else-if="w.id.startsWith('domain:')"
               :domain-key="w.id.slice(7)"
+            />
+            <DocumentDetailWindow
+              v-else-if="w.id.startsWith('doc:')"
+              :module-key="parseDocWindowId(w.id).moduleKey"
+              :doc-name="parseDocWindowId(w.id).docName"
             />
           </div>
           <div class="resize" @pointerdown.stop="wm.startResize($event, w, false)" />
