@@ -20,6 +20,8 @@ MOCK_MODULES_TS = FRONTEND_SRC / "api" / "mock" / "modules.ts"
 WINDOW_MANAGER_TS = FRONTEND_SRC / "composables" / "useWindowManager.ts"
 MODULES_STORE_TS = FRONTEND_SRC / "stores" / "modules.ts"
 MODULE_WINDOW_VUE = FRONTEND_SRC / "components" / "module" / "ModuleWindow.vue"
+DOMAIN_WINDOW_VUE = FRONTEND_SRC / "components" / "domain" / "DomainWindow.vue"
+DOMAIN_COMMAND_SECTION_VUE = FRONTEND_SRC / "components" / "domain" / "DomainCommandSection.vue"
 SALES_MONTHLY_CHART_VUE = FRONTEND_SRC / "components" / "domain" / "SalesMonthlyChart.vue"
 DOCUMENT_DETAIL_WINDOW_VUE = FRONTEND_SRC / "components" / "windows" / "DocumentDetailWindow.vue"
 WINDOW_HOST_VUE = FRONTEND_SRC / "components" / "shell" / "WindowHost.vue"
@@ -298,6 +300,83 @@ class TestSalesCommandCenterFrontendTask6(unittest.TestCase):
 		# Zero hardcoded colors in DocumentDetailWindow.vue & base.css
 		self.assertEqual(COLOR_LITERAL_RE.findall(doc_src), [])
 		self.assertIn(".doc-win", base_src)
+		self.assertEqual(COLOR_LITERAL_RE.findall(base_src), [])
+
+
+class TestSalesCommandCenterFrontendTask7(unittest.TestCase):
+	def test_domain_window_and_command_section_wire_clicks_briefing_chart_and_keep_template_domain_agnostic(
+		self,
+	) -> None:
+		self.assertTrue(
+			DOMAIN_COMMAND_SECTION_VUE.exists(),
+			"DomainCommandSection.vue does not exist",
+		)
+		win_src = DOMAIN_WINDOW_VUE.read_text(encoding="utf-8")
+		cmd_src = DOMAIN_COMMAND_SECTION_VUE.read_text(encoding="utf-8")
+		base_src = BASE_CSS.read_text(encoding="utf-8")
+
+		# DomainWindow wires DomainCommandSection, clickable KPI buttons, percent/delta/breakdown, and unread clear
+		self.assertIn("DomainCommandSection", win_src)
+		self.assertIn("<DomainCommandSection", win_src)
+		self.assertIn('<button', win_src)
+		self.assertIn("domain-card is-clickable", win_src)
+		self.assertIn("onCardClick(card)", win_src)
+		self.assertIn("modules.openModule(", win_src)
+		self.assertIn("preset:", win_src)
+		self.assertIn("'percent'", win_src)
+		self.assertIn("delta_percent", win_src)
+		self.assertIn("card.breakdown", win_src)
+		for label in ("Penuh", "Sebagian", "Tidak konversi", "Menunggu"):
+			self.assertIn(label, win_src)
+		self.assertIn("refreshSalesCommandCenter(true)", win_src)
+		self.assertIn("clearProactiveUnread()", win_src)
+		self.assertIn("v-else-if=\"entry\"", win_src)
+
+		# Template of DomainWindow.vue must remain strictly domain-agnostic
+		tpl_match = re.search(r"<template>(.*)</template>", win_src, re.DOTALL)
+		self.assertIsNotNone(tpl_match)
+		assert tpl_match is not None
+		tpl_src = tpl_match.group(1)
+		self.assertNotRegex(tpl_src, re.compile(r"\b(?:sales|finance|accounting|purchasing)\b", re.IGNORECASE))
+
+		# DomainCommandSection wires SalesMonthlyChart, deterministic briefing, and daily/analytic actions
+		self.assertIn("<SalesMonthlyChart", cmd_src)
+		for symbol in (
+			"headline",
+			"highlights",
+			"detector_counts",
+			"note",
+			"priority_group",
+			"is_demo",
+			"[DEMO]",
+			"formatCurrency",
+			"timing",
+		):
+			self.assertIn(symbol, cmd_src, f"DomainCommandSection.vue missing {symbol}")
+
+		self.assertIn("target.kind === 'document'", cmd_src)
+		self.assertIn("modules.openDocument(", cmd_src)
+		self.assertIn("target.kind === 'module_filter'", cmd_src)
+		self.assertIn("modules.openModule(", cmd_src)
+
+		for forbidden in (
+			"approveDraft",
+			"rejectDraft",
+			"closeDraft",
+			"confirmDraftCashPayment",
+			"create_draft",
+			"createDraft",
+		):
+			self.assertNotIn(forbidden, cmd_src, f"DomainCommandSection.vue must stay read-only ({forbidden})")
+			self.assertNotIn(forbidden, win_src, f"DomainWindow.vue must stay read-only ({forbidden})")
+
+		# Responsive 2-column / 1-column styling and zero hardcoded colors
+		self.assertIn(".domain-command-grid", base_src)
+		self.assertIn("@container", base_src)
+		self.assertIn(".domain-card.is-clickable", base_src)
+		self.assertIn(".domain-badge-demo", base_src)
+		self.assertEqual(COLOR_LITERAL_RE.findall(win_src), [])
+		self.assertEqual(COLOR_LITERAL_RE.findall(cmd_src), [])
 		self.assertEqual(COLOR_LITERAL_RE.findall(base_src), [])
 
 

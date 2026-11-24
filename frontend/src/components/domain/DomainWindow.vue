@@ -11,6 +11,7 @@ import fintoAnalyzeDataImg from '../../assets/branding/finto-analyze-data-transp
 import AgentAvatar from '../base/AgentAvatar.vue';
 import AppIcon from '../base/AppIcon.vue';
 import ErrorState from '../base/ErrorState.vue';
+import DomainCommandSection from './DomainCommandSection.vue';
 
 const isFintoBrand = computed(() => currentBrand.value === 'finto');
 
@@ -26,6 +27,18 @@ const meta = computed(() => entry.value?.domain ?? modules.domainByKey(props.dom
 const loading = computed(() => modules.isDomainLoadingKey(props.domainKey));
 const error = computed(() => modules.domainErrorFor(props.domainKey));
 
+const hasCommandCenter = computed(() => props.domainKey === 'sales');
+const commandCenter = computed(() =>
+  hasCommandCenter.value ? modules.salesCommandCenter : null,
+);
+const commandCenterLoading = computed(() =>
+  hasCommandCenter.value ? modules.salesCommandCenterLoading : false,
+);
+const commandCenterError = computed(() =>
+  hasCommandCenter.value ? modules.salesCommandCenterError : '',
+);
+const isRefreshing = computed(() => loading.value || commandCenterLoading.value);
+
 const cards = computed<DomainCard[]>(() => entry.value?.cards ?? []);
 const domainModules = computed(() => entry.value?.modules ?? []);
 const branch = computed(() => branches.byKey(props.domainKey));
@@ -38,11 +51,55 @@ function formatCard(card: DomainCard): string {
   if (card.format === 'currency') {
     return formatCurrency(card.value, card.currency || entry.value?.company.currency);
   }
+  if (card.format === 'percent') {
+    return `${formatNumber(card.value)}%`;
+  }
   return formatNumber(card.value);
 }
 
+function formatDelta(delta: number): string {
+  const abs = Math.abs(delta).toLocaleString('id-ID', { maximumFractionDigits: 2 });
+  if (delta > 0) return `+${abs}%`;
+  if (delta < 0) return `-${abs}%`;
+  return '0%';
+}
+
+function deltaClass(delta: number): string {
+  if (delta > 0) return 'is-up';
+  if (delta < 0) return 'is-down';
+  return 'is-flat';
+}
+
+function onCardClick(card: DomainCard) {
+  if (!card.action) return;
+  const filters = card.action.preset ? { preset: card.action.preset } : undefined;
+  void modules.openModule(card.action.module, filters ? { filters } : undefined);
+}
+
+function loadDomain(key: string) {
+  if (!modules.domainDataFor(key) && !modules.isDomainLoadingKey(key)) {
+    void modules.refreshDomain(key);
+  }
+  if (hasCommandCenter.value) {
+    if (!modules.salesCommandCenter && !modules.salesCommandCenterLoading) {
+      void modules.refreshSalesCommandCenter();
+    }
+    void chat.clearProactiveUnread();
+  }
+}
+
 async function onRefresh() {
-  await modules.refreshDomain(props.domainKey);
+  const tasks: Promise<unknown>[] = [modules.refreshDomain(props.domainKey)];
+  if (hasCommandCenter.value) {
+    tasks.push(modules.refreshSalesCommandCenter(true));
+    void chat.clearProactiveUnread();
+  }
+  await Promise.all(tasks);
+}
+
+function onRetryCommandCenter() {
+  if (!hasCommandCenter.value) return;
+  void modules.refreshSalesCommandCenter(true);
 }
 
 function onAsk(prompt?: string) {
@@ -58,16 +115,12 @@ function onAsk(prompt?: string) {
 watch(
   () => props.domainKey,
   (key) => {
-    if (!modules.domainDataFor(key)) {
-      void modules.refreshDomain(key);
-    }
+    loadDomain(key);
   },
 );
 
 onMounted(() => {
-  if (!entry.value) {
-    void modules.refreshDomain(props.domainKey);
-  }
+  loadDomain(props.domainKey);
 });
 </script>
 
@@ -89,12 +142,12 @@ onMounted(() => {
       <button
         class="domain-refresh"
         type="button"
-        :disabled="loading"
+        :disabled="isRefreshing"
         aria-label="Muat ulang bidang"
         @click="onRefresh"
       >
-        <AppIcon name="refresh" :size="14" :class="{ spin: loading }" />
-        <span>{{ loading ? 'Memuat…' : 'Refresh' }}</span>
+        <AppIcon name="refresh" :size="14" :class="{ spin: isRefreshing }" />
+        <span>{{ isRefreshing ? 'Memuat…' : 'Refresh' }}</span>
       </button>
     </header>
 
@@ -111,15 +164,90 @@ onMounted(() => {
 
     <template v-else-if="entry">
       <section v-if="cards.length" class="domain-cards" aria-label="Ringkasan bidang">
-        <article v-for="card in cards" :key="card.key" class="domain-card">
-          <span class="domain-card-label">{{ card.label }}</span>
-          <span class="domain-card-value">{{ formatCard(card) }}</span>
-        </article>
+        <template v-for="card in cards" :key="card.key">
+          <button
+            v-if="card.action"
+            type="button"
+            class="domain-card is-clickable"
+            @click="onCardClick(card)"
+          >
+            <span class="domain-card-top">
+              <span class="domain-card-label">{{ card.label }}</span>
+              <span class="domain-card-cue" aria-hidden="true">
+                <AppIcon name="chevron-right" :size="13" />
+              </span>
+            </span>
+            <span class="domain-card-main">
+              <span class="domain-card-value">{{ formatCard(card) }}</span>
+              <span
+                v-if="typeof card.delta_percent === 'number'"
+                class="domain-card-delta"
+                :class="deltaClass(card.delta_percent)"
+              >
+                {{ formatDelta(card.delta_percent) }}
+              </span>
+              <span
+                v-else-if="card.delta_percent === null && card.previous_value !== undefined"
+                class="domain-card-delta is-flat"
+              >
+                Periode lalu 0
+              </span>
+            </span>
+            <span v-if="card.breakdown" class="domain-card-breakdown">
+              <span>Penuh {{ formatNumber(card.breakdown.full_success) }}</span>
+              <span>Sebagian {{ formatNumber(card.breakdown.partial_success) }}</span>
+              <span>Tidak konversi {{ formatNumber(card.breakdown.no_conversion) }}</span>
+              <span>Menunggu {{ formatNumber(card.breakdown.pending_count) }}</span>
+              <span v-if="card.breakdown.qty_conversion_percent !== null">
+                Qty {{ formatNumber(card.breakdown.qty_conversion_percent) }}%
+              </span>
+            </span>
+          </button>
+
+          <article v-else class="domain-card">
+            <span class="domain-card-top">
+              <span class="domain-card-label">{{ card.label }}</span>
+            </span>
+            <span class="domain-card-main">
+              <span class="domain-card-value">{{ formatCard(card) }}</span>
+              <span
+                v-if="typeof card.delta_percent === 'number'"
+                class="domain-card-delta"
+                :class="deltaClass(card.delta_percent)"
+              >
+                {{ formatDelta(card.delta_percent) }}
+              </span>
+              <span
+                v-else-if="card.delta_percent === null && card.previous_value !== undefined"
+                class="domain-card-delta is-flat"
+              >
+                Periode lalu 0
+              </span>
+            </span>
+            <span v-if="card.breakdown" class="domain-card-breakdown">
+              <span>Penuh {{ formatNumber(card.breakdown.full_success) }}</span>
+              <span>Sebagian {{ formatNumber(card.breakdown.partial_success) }}</span>
+              <span>Tidak konversi {{ formatNumber(card.breakdown.no_conversion) }}</span>
+              <span>Menunggu {{ formatNumber(card.breakdown.pending_count) }}</span>
+              <span v-if="card.breakdown.qty_conversion_percent !== null">
+                Qty {{ formatNumber(card.breakdown.qty_conversion_percent) }}%
+              </span>
+            </span>
+          </article>
+        </template>
       </section>
       <div v-else class="empty-note">
         <img v-if="isFintoBrand" class="empty-mascot-sm" :src="fintoAnalyzeDataImg" alt="Fino" />
         <div>Belum ada kartu KPI.</div>
       </div>
+
+      <DomainCommandSection
+        v-if="hasCommandCenter"
+        :data="commandCenter"
+        :loading="commandCenterLoading"
+        :error="commandCenterError"
+        @retry="onRetryCommandCenter"
+      />
 
       <h3 class="sec">Shortcuts</h3>
       <div v-if="domainModules.length" class="domain-shortcuts">
