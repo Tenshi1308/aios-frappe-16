@@ -67,7 +67,15 @@ function onRangeUpdate(val: [string, string] | string[] | null) {
   <div class="finto-date-range">
     <VueDatePicker
       :model-value="internalRange"
-      range
+      :range="{ partialRange: true }"
+      :action-row="{
+        showSelect: true,
+        showCancel: true,
+        showNow: false,
+        showPreview: false,
+        selectBtnLabel: 'Pilih',
+        cancelBtnLabel: 'Batal',
+      }"
       :text-input="{
         format: ['dd/MM/yyyy', 'dd-MM-yyyy', 'dd MM yyyy', 'yyyy-MM-dd'],
         rangeSeparator: ' - ',
@@ -84,7 +92,6 @@ function onRangeUpdate(val: [string, string] | string[] | null) {
       :placeholder="placeholder"
       :aria-labels="{ input: ariaLabel }"
       teleport="body"
-      auto-apply
       @update:model-value="onRangeUpdate"
     />
   </div>

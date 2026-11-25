@@ -2862,6 +2862,44 @@ textarea {
   border: 1px solid var(--teal);
   font-weight: var(--fw-600);
 }
+.dp--action-row {
+  padding: var(--space-8) var(--space-4) var(--space-2);
+  margin-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+.dp--action-buttons {
+  gap: var(--space-6);
+}
+.dp--action-button {
+  height: 28px;
+  padding: 0 var(--space-12);
+  border-radius: var(--radius-6);
+  font-family: var(--font-ui);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-600);
+  margin-inline-start: 0;
+}
+.dp--action-cancel {
+  background: transparent;
+  color: var(--fg);
+  border: 1px solid var(--line);
+}
+.dp--action-cancel:hover {
+  background: var(--hover);
+  border-color: var(--teal-line);
+}
+.dp--action-buttons .dp--action-select {
+  background: var(--accent-strong);
+  color: var(--accent-ink);
+  border: 1px solid transparent;
+}
+.dp--action-buttons .dp--action-select:hover {
+  background: var(--teal-strong);
+}
+.dp--action-buttons .dp--action-select:disabled {
+  background: var(--surface-2);
+  color: var(--muted);
+}
 .desk-state {
   flex: 1;
   display: grid;

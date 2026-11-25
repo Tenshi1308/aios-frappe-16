@@ -998,5 +998,21 @@ class TestUnifikasiRonde4Guards(unittest.TestCase):
 		self.assertIn("height: 32px;", mod_src)
 
 
+class TestUnifikasiRonde5_6Guards(unittest.TestCase):
+	def test_datepicker_uses_action_row_pilih_batal_instead_of_auto_apply(self) -> None:
+		dr_src = (FRONTEND_SRC / "components" / "base" / "FintoDateRange.vue").read_text(encoding="utf-8")
+		self.assertNotIn("auto-apply", dr_src)
+		self.assertIn(':range="{ partialRange: true }"', dr_src)
+		self.assertIn(":action-row=", dr_src)
+		self.assertIn("selectBtnLabel: 'Pilih'", dr_src)
+		self.assertIn("cancelBtnLabel: 'Batal'", dr_src)
+		self.assertIn("showSelect: true", dr_src)
+		self.assertIn("showCancel: true", dr_src)
+
+		base_src = BASE_CSS.read_text(encoding="utf-8")
+		for selector in (".dp--action-row", ".dp--action-select", ".dp--action-cancel"):
+			self.assertIn(selector, base_src, f"base.css missing Finto action-row style for {selector}")
+
+
 if __name__ == "__main__":
 	unittest.main()
