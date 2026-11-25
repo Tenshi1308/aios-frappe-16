@@ -716,19 +716,6 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
                   {{ data.quota.limit > 0 ? formatNumber(data.quota.limit) : '—' }} token
                 </span>
               </div>
-              <div class="doc-field">
-                <span class="doc-field-label">Sisa kuota site</span>
-                <span class="doc-field-value num">
-                  {{ data.quota.remaining !== null ? `${formatNumber(data.quota.remaining)} token` : '—' }}
-                </span>
-              </div>
-            </div>
-          </section>
-
-          <!-- Reset Kuota Site -->
-          <section class="settings-card" aria-label="Reset kuota site">
-            <div class="card-head">
-              <h3 class="sec">Jadwal reset kuota site</h3>
             </div>
 
             <div v-if="isResetUnscheduled" class="reset-warn" role="status">
@@ -736,11 +723,9 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
             </div>
             <div v-else-if="isWaitingNextReset" class="reset-info" role="status">
               <b>Menunggu reset berikutnya</b>
-              <span v-if="data.reset.at_label" class="reset-time">pukul {{ data.reset.at_label }}</span>
             </div>
             <div v-else class="reset-info" role="status">
               <b>{{ countdownText }}</b>
-              <span v-if="data.reset.at_label" class="reset-time">pukul {{ data.reset.at_label }}</span>
             </div>
           </section>
         </div>
@@ -1665,12 +1650,7 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-10);
-  font-size: var(--fs-13);
-}
-
-.reset-time {
-  font-family: var(--font-mono);
-  font-size: var(--fs-12);
+  font-size: var(--fs-12-5);
   color: var(--muted);
 }
 

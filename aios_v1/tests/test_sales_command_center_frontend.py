@@ -925,6 +925,19 @@ class TestUnifikasiRonde3Guards(unittest.TestCase):
 		self.assertIn("theme-tri-thumb", design_section)
 		self.assertNotIn("tetap diatur terpisah pada halaman Umum", design_section)
 
+	def test_compact_quota_card_without_remaining_or_clock(self) -> None:
+		settings_src = SETTINGS_WINDOW_VUE.read_text(encoding="utf-8")
+		self.assertNotIn("Sisa kuota site", settings_src)
+		self.assertNotIn("Jadwal reset kuota site", settings_src)
+		self.assertNotIn("pukul {{ data.reset.at_label }}", settings_src)
+		self.assertNotIn(".reset-time", settings_src)
+
+		quota_section = settings_src.split('aria-label="Kuota site"')[1].split("</section>")[0]
+		self.assertIn("Terpakai / limit", quota_section)
+		self.assertIn("countdownText", quota_section)
+		self.assertIn("isResetUnscheduled", quota_section)
+		self.assertIn("isWaitingNextReset", quota_section)
+
 
 if __name__ == "__main__":
 	unittest.main()
