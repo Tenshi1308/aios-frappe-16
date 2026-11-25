@@ -1070,5 +1070,22 @@ class TestHardcodeAuditFrontendGuards(unittest.TestCase):
 		self.assertIn("ctx.parsed.y == null ? '—'", chart_src)
 
 
+class TestUnifikasiRonde7Guards(unittest.TestCase):
+	def test_module_table_default_pagination_is_20_and_never_25(self) -> None:
+		api_src = (FRONTEND_SRC / "api" / "modules.ts").read_text(encoding="utf-8")
+		self.assertIn("return { page: 1, page_size: 20, total: 0, total_pages: 0 };", api_src)
+		self.assertIn("page_size: Math.max(1, Math.trunc(asNumber(raw.page_size, 20))),", api_src)
+		self.assertNotIn("page_size: 25", api_src)
+		self.assertNotIn("raw.page_size, 25", api_src)
+
+		mod_src = MODULE_WINDOW_VUE.read_text(encoding="utf-8")
+		self.assertIn("page_size: 20", mod_src)
+		self.assertNotIn("page_size: 25", mod_src)
+
+		mock_src = (FRONTEND_SRC / "api" / "mock" / "modules.ts").read_text(encoding="utf-8")
+		self.assertEqual(mock_src.count("params.pageSize ?? 20"), 2)
+		self.assertNotIn("params.pageSize ?? 25", mock_src)
+
+
 if __name__ == "__main__":
 	unittest.main()

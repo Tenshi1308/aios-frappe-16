@@ -59,6 +59,11 @@ class TestHardcodeAuditBackendGuards(unittest.TestCase):
         src = DRAFT_MANAGER_PY.read_text(encoding="utf-8")
         self.assertNotIn("_PPN_RATE", src)
 
+    def test_desktop_api_default_page_size_is_20(self) -> None:
+        src = DESKTOP_API_PY.read_text(encoding="utf-8")
+        self.assertIn("DEFAULT_PAGE_SIZE = 20", src)
+        self.assertNotIn("DEFAULT_PAGE_SIZE = 25", src)
+
 
 if __name__ == "__main__":
     unittest.main()
