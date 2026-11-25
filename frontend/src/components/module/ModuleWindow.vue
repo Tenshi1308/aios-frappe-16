@@ -315,7 +315,12 @@ async function onChangePage(targetPage: number) {
         aria-label="Filter dokumen"
         @submit.prevent="onApplyFilter"
       >
-        <label v-for="f in filterDefs" :key="f.key" class="mod-filter-field">
+        <label
+          v-for="f in filterDefs"
+          :key="f.key"
+          class="mod-filter-field"
+          :class="{ 'is-date-range': f.type === 'date_range' }"
+        >
           <span>{{ f.label }}</span>
           <FintoDateRange
             v-if="f.type === 'date_range'"
@@ -516,6 +521,10 @@ async function onChangePage(targetPage: number) {
   gap: var(--space-4);
   flex: 1 1 130px;
   min-width: 120px;
+}
+.mod-filter-field.is-date-range {
+  flex: 1.6 1 235px;
+  min-width: 225px;
 }
 .mod-filter-field span {
   color: var(--muted);

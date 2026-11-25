@@ -968,6 +968,25 @@ class TestUnifikasiRonde4Guards(unittest.TestCase):
 			f"Expected --accent-ink in all 6 theme blocks in tokens.css, found {len(matches)}",
 		)
 
+	def test_finto_date_range_calendar_styled_with_finto_tokens_and_unclipped_width(self) -> None:
+		base_src = BASE_CSS.read_text(encoding="utf-8")
+		self.assertNotIn("var(--good)", base_src)
+		self.assertNotIn("var(--line-2)", base_src)
+		for selector in (
+			".dp__menu",
+			".dp__cell_inner",
+			".dp__range_start",
+			".dp__range_end",
+			".dp__today",
+			".dp__inner_nav",
+			".dp__calendar_header_item",
+		):
+			self.assertIn(selector, base_src, f"base.css missing Finto calendar override for {selector}")
+
+		mod_src = MODULE_WINDOW_VUE.read_text(encoding="utf-8")
+		self.assertIn("is-date-range", mod_src)
+		self.assertIn("min-width: 225px", mod_src)
+
 
 if __name__ == "__main__":
 	unittest.main()
