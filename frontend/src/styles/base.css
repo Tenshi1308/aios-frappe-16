@@ -1247,11 +1247,6 @@ textarea {
   gap: var(--space-12);
   margin-top: var(--space-6);
 }
-.fl-head h4 {
-  margin: 0;
-  font-size: var(--fs-13);
-  font-weight: var(--fw-700);
-}
 .fl-head span {
   font-size: var(--fs-12);
   color: var(--muted);
@@ -1366,13 +1361,8 @@ textarea {
 .fl-input input:focus {
   outline: none;
 }
-.sr-group h5 {
+.sr-group .sec {
   margin: var(--space-4) 0 var(--space-6);
-  font-size: var(--fs-11-5);
-  font-weight: var(--fw-700);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--muted);
 }
 .sr-item {
   display: flex;

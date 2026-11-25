@@ -662,7 +662,7 @@ class TestSalesCommandCenterPaginationContract(unittest.TestCase):
 
 		# StartMenu Bidang uses AppIcon synced with DesktopView (not AgentAvatar in mod-grid)
 		start_src = START_MENU_VUE.read_text(encoding="utf-8")
-		bidang_section = start_src.split('class="mod-grid"')[1].split("<h4>AI agents</h4>")[0]
+		bidang_section = start_src.split('class="mod-grid"')[1].split('<h3 class="sec">AI agents</h3>')[0]
 		self.assertIn("<AppIcon", bidang_section)
 		self.assertIn("d.icon", bidang_section)
 		self.assertNotIn("AgentAvatar", bidang_section)
@@ -794,6 +794,33 @@ class TestUnifikasiRonde2Guards(unittest.TestCase):
 		self.assertIn("doc-table", files_src)
 		self.assertNotIn("files-list-head", files_src)
 		self.assertNotIn("files-row", files_src)
+
+	def test_shell_headings_use_h3_sec_and_permanent_guards(self) -> None:
+		start_src = START_MENU_VUE.read_text(encoding="utf-8")
+		self.assertIn('<h3 class="sec">Bidang</h3>', start_src)
+		self.assertIn('<h3 class="sec">AI agents</h3>', start_src)
+		self.assertNotIn("<h4>", start_src)
+
+		search_src = (FRONTEND_SRC / "components" / "shell" / "SearchFlyout.vue").read_text(encoding="utf-8")
+		self.assertIn('<h3 class="sec">', search_src)
+		self.assertNotIn("<h5>", search_src)
+
+		base_src = BASE_CSS.read_text(encoding="utf-8")
+		self.assertNotIn(".fl-head h4", base_src)
+		self.assertNotIn(".sr-group h5", base_src)
+		self.assertIn(".sr-group .sec", base_src)
+
+		table_tag_re = re.compile(r"<table\b[^>]*>", re.IGNORECASE)
+		competing_cls_re = re.compile(
+			r"\.(?!doc-table\b|desk-refresh\b|desk-error\b|tg-error\b|persona-error\b|is-error\b)"
+			r"[a-z]+-(?:table|dl|refresh|empty|error|section-title)\b"
+		)
+		for vue_path in (FRONTEND_SRC / "components").rglob("*.vue"):
+			content = vue_path.read_text(encoding="utf-8")
+			for m in table_tag_re.finditer(content):
+				self.assertIn("doc-table", m.group(0), f"Non-doc-table <table> in {vue_path}")
+			bad = competing_cls_re.findall(content)
+			self.assertEqual(bad, [], f"Competing scoped pattern {bad} found in {vue_path}")
 
 
 if __name__ == "__main__":

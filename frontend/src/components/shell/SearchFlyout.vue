@@ -133,7 +133,7 @@ function ask(text: string) {
       </label>
       <template v-if="!query.trim()">
         <div v-if="modules.modules.length" class="sr-group">
-          <h5>Modul</h5>
+          <h3 class="sec">Modul</h3>
           <div class="sr-empty">
             <button
               v-for="m in modules.modules"
@@ -148,7 +148,7 @@ function ask(text: string) {
           </div>
         </div>
         <div class="sr-group">
-          <h5>Atau tanyakan</h5>
+          <h3 class="sec">Atau tanyakan</h3>
           <div class="sr-empty">
             <button v-for="p in branches.suggestions(selectedKey)" :key="p" class="chip" @click="ask(p)">
               {{ p }}
@@ -161,7 +161,7 @@ function ask(text: string) {
       </template>
       <template v-else>
         <div class="sr-group">
-          <h5>Tanyakan agent</h5>
+          <h3 class="sec">Tanyakan agent</h3>
           <button class="sr-item first" @click="ask(query)">
             <AgentAvatar v-if="suggestedBranch" :branch-key="suggestedBranch.key" :name="suggestedBranch.name" />
             <span class="t">Tanya {{ suggestedAgentName }}: “{{ query }}”</span>
@@ -169,7 +169,7 @@ function ask(text: string) {
           </button>
         </div>
         <div class="sr-group">
-          <h5>Modul</h5>
+          <h3 class="sec">Modul</h3>
           <template v-if="moduleResults.length">
             <button
               v-for="item in moduleResults"
@@ -188,7 +188,7 @@ function ask(text: string) {
           <div v-else class="empty-note">Tidak ada modul yang cocok.</div>
         </div>
         <div v-if="documentResults.length || (!modules.searchLoading && !modules.searchError)" class="sr-group">
-          <h5>Dokumen</h5>
+          <h3 class="sec">Dokumen</h3>
           <template v-if="documentResults.length">
             <button
               v-for="doc in documentResults"

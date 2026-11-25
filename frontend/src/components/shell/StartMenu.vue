@@ -53,7 +53,7 @@ function openSettings() {
       </button>
 
       <div class="fl-head">
-        <h4>Bidang</h4>
+        <h3 class="sec">Bidang</h3>
         <span v-if="modules.domains.length">{{ modules.domains.length }} bidang aktif</span>
       </div>
       <div v-if="modules.domains.length" class="mod-grid">
@@ -85,7 +85,7 @@ function openSettings() {
       </div>
 
       <div class="fl-head">
-        <h4>AI agents</h4>
+        <h3 class="sec">AI agents</h3>
         <span>{{ branches.branches.length }} cabang aktif</span>
       </div>
       <div class="agent-row">
