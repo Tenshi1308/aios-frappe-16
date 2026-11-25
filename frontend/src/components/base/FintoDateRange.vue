@@ -13,7 +13,7 @@ const props = withDefaults(
     ariaLabel?: string;
   }>(),
   {
-    placeholder: 'YYYY-MM-DD – YYYY-MM-DD',
+    placeholder: 'DD/MM/YYYY - DD/MM/YYYY',
     disabled: false,
     ariaLabel: 'Rentang tanggal',
   },
@@ -69,12 +69,13 @@ function onRangeUpdate(val: [string, string] | string[] | null) {
       :model-value="internalRange"
       range
       :text-input="{
-        format: 'yyyy-MM-dd',
-        rangeSeparator: ' – ',
+        format: ['dd/MM/yyyy', 'dd-MM-yyyy', 'dd MM yyyy', 'yyyy-MM-dd'],
+        rangeSeparator: ' - ',
         enterSubmit: true,
         tabSubmit: true,
       }"
-      :formats="{ input: 'yyyy-MM-dd' }"
+      :formats="{ input: 'dd/MM/yyyy' }"
+      :input-attrs="{ clearable: false }"
       :time-config="{ enableTimePicker: false }"
       model-type="yyyy-MM-dd"
       :locale="idLocale"

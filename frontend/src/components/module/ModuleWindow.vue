@@ -532,7 +532,8 @@ async function onChangePage(targetPage: number) {
   font-weight: var(--fw-600);
 }
 .mod-filter-field input {
-  padding: var(--space-6) var(--space-8);
+  height: 32px;
+  padding: var(--space-5) var(--space-8);
   border: 1px solid var(--line);
   border-radius: var(--radius-6);
   background: var(--surface);

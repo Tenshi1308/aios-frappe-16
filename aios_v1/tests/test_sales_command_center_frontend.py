@@ -973,19 +973,29 @@ class TestUnifikasiRonde4Guards(unittest.TestCase):
 		self.assertNotIn("var(--good)", base_src)
 		self.assertNotIn("var(--line-2)", base_src)
 		for selector in (
-			".dp__menu",
-			".dp__cell_inner",
-			".dp__range_start",
-			".dp__range_end",
-			".dp__today",
-			".dp__inner_nav",
-			".dp__calendar_header_item",
+			".dp--theme-light",
+			".dp--theme-dark",
+			".dp--menu",
+			".dp--input",
+			".dp--cell-inner",
+			".dp--active",
+			".dp--today",
+			".dp--inner-nav",
+			".dp--calendar-header-item",
 		):
 			self.assertIn(selector, base_src, f"base.css missing Finto calendar override for {selector}")
+
+		dr_src = (FRONTEND_SRC / "components" / "base" / "FintoDateRange.vue").read_text(encoding="utf-8")
+		self.assertIn("dd/MM/yyyy", dr_src)
+		self.assertIn("clearable: false", dr_src)
+
+		sel_src = (FRONTEND_SRC / "components" / "base" / "FintoSelect.vue").read_text(encoding="utf-8")
+		self.assertIn("height: 32px;", sel_src)
 
 		mod_src = MODULE_WINDOW_VUE.read_text(encoding="utf-8")
 		self.assertIn("is-date-range", mod_src)
 		self.assertIn("min-width: 225px", mod_src)
+		self.assertIn("height: 32px;", mod_src)
 
 
 if __name__ == "__main__":
