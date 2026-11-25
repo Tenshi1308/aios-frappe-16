@@ -1023,6 +1023,13 @@ class TestUnifikasiRonde5_6Guards(unittest.TestCase):
 		for selector in (".dp--preset-dates", ".dp--preset-range"):
 			self.assertIn(selector, base_src, f"base.css missing Finto preset style for {selector}")
 
+	def test_datepicker_preserves_manual_ddmmyyyy_and_single_day_normalization(self) -> None:
+		dr_src = (FRONTEND_SRC / "components" / "base" / "FintoDateRange.vue").read_text(encoding="utf-8")
+		self.assertIn("dd/MM/yyyy", dr_src)
+		self.assertIn("enterSubmit: true", dr_src)
+		self.assertIn("tabSubmit: true", dr_src)
+		self.assertIn("val[1] ?? start", dr_src)
+
 
 if __name__ == "__main__":
 	unittest.main()
