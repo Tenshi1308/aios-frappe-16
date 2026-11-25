@@ -1046,6 +1046,11 @@ class TestUnifikasiRonde5_6Guards(unittest.TestCase):
 		self.assertIn('empty-label="Semua status"', mod_src)
 		self.assertIn("if (def.key === 'status') return def.options ?? [];", mod_src)
 
+	def test_settings_window_finto_select_remains_single_select(self) -> None:
+		settings_src = SETTINGS_WINDOW_VUE.read_text(encoding="utf-8")
+		self.assertIn("<FintoSelect", settings_src)
+		self.assertNotIn("multi", "\n".join(re.findall(r"<FintoSelect[\s\S]*?/>", settings_src)))
+
 
 if __name__ == "__main__":
 	unittest.main()
