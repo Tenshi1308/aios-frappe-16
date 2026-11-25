@@ -72,9 +72,11 @@ const SAVE_COMPANY_PERSONA_API = '/api/method/aios_v1.api.desktop.save_company_p
 const ALLOWED_FILTER_KEYS: ReadonlySet<ModuleFilterKey> = new Set([
   'date_from',
   'date_to',
+  'date_range',
   'status',
   'party',
   'name',
+  'q',
   'preset',
 ]);
 
@@ -115,7 +117,8 @@ function asCardScope(value: unknown): ModuleCardScope {
 }
 
 function asFilterType(value: unknown): ModuleFilterType {
-  return value === 'date' ? 'date' : 'text';
+  if (value === 'date' || value === 'date_range' || value === 'select') return value;
+  return 'text';
 }
 
 function mapColumns(raw: unknown): ModuleColumn[] {
@@ -141,11 +144,23 @@ function mapFilters(raw: unknown): ModuleFilterDef[] {
         f.key !== 'preset' &&
         ALLOWED_FILTER_KEYS.has(f.key as ModuleFilterKey),
     )
-    .map((f) => ({
-      key: f.key,
-      label: asString(f.label, f.key),
-      type: asFilterType(f.type),
-    }));
+    .map((f) => {
+      const options = Array.isArray(f.options)
+        ? f.options
+            .filter(isRecord)
+            .filter((o) => typeof o.value === 'string')
+            .map((o) => ({
+              value: o.value as string,
+              label: asString(o.label, o.value as string),
+            }))
+        : undefined;
+      return {
+        key: f.key,
+        label: asString(f.label, f.key),
+        type: asFilterType(f.type),
+        ...(options?.length ? { options } : {}),
+      };
+    });
 }
 
 function mapPresetLabels(raw: unknown): ModulePresetLabel[] {
