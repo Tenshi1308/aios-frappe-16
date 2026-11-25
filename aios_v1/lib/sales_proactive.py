@@ -11,16 +11,103 @@ from aios_v1.lib.connector import notify, telegram_client
 from aios_v1.lib.draft_manager import _format_currency_amount
 from aios_v1.lib.error_utils import log_exception
 
-HEARTBEAT_TIMEOUT_SECONDS = 300
 SALES_BRANCH = "sales"
 INSIGHT_LOG_DOCTYPE = "AIOS Proactive Insight Log"
 
-# Thresholds locked by Ten for Stage 1
-QUOTATION_SOON_DAYS = 3
-QUOTATION_EXPIRED_GRACE_DAYS = 7
-SO_WARNING_DAYS = 2
-SO_OVERDUE_MIN_DAYS = 1
-DN_UNBILLED_MIN_AGE_DAYS = 3
+# Peta nilai bawaan ambang detektor (locked by Ten; dibaca dinamis lewat get_detector_threshold)
+_DEFAULT_THRESHOLDS: dict[str, tuple[str, float]] = {
+    "HEARTBEAT_TIMEOUT_SECONDS": ("Heartbeat Timeout (detik)", 300.0),
+    "QUOTATION_SOON_DAYS": ("Quotation Segera Expired (hari)", 3.0),
+    "QUOTATION_EXPIRED_GRACE_DAYS": ("Grace Period Quotation Expired (hari)", 7.0),
+    "SO_WARNING_DAYS": ("Peringatan Pengiriman SO (hari)", 2.0),
+    "SO_OVERDUE_MIN_DAYS": ("Minimum SO Terlambat (hari)", 1.0),
+    "DN_UNBILLED_MIN_AGE_DAYS": ("Minimum Usia Surat Jalan Belum Ditagih (hari)", 3.0),
+    "CHURN_DAYS": ("Ambang Churn Customer (hari)", 75.0),
+    "CHURN_DEDUP_DAYS": ("Jendela Dedup Churn (hari)", 7.0),
+    "PATTERN_MIN_PURCHASES": ("Minimum Pembelian Pola Belanja", 3.0),
+    "PATTERN_WINDOW_DAYS": ("Jendela Pengingat Pola Belanja (hari)", 7.0),
+    "PRICING_DISCOUNT_THRESHOLD": ("Ambang Anomali Diskon/Harga (%)", 20.0),
+    "DRAFTING_VALID_DAYS": ("Masa Berlaku Draf Quotation (hari)", 14.0),
+    "DRAFTING_LOOKBACK_DAYS": ("Lookback Draf Proaktif (hari)", 180.0),
+    "CHURN_LOOKBACK_DAYS": ("Lookback Riwayat Churn (hari)", 730.0),
+    "DUP_WINDOW_DAYS": ("Jendela Deteksi Duplikat (hari)", 1.0),
+    "DUP_SAME_CREATOR_GAP_SECONDS": ("Selang Duplikat Pembuat Sama (detik)", 3600.0),
+    "VALUE_ANOMALY_MULTIPLIER": ("Pengali Anomali Nilai Transaksi", 3.0),
+    "VALUE_ANOMALY_MIN_HISTORY": ("Minimum Riwayat Invoice Anomali Nilai", 3.0),
+    "NEW_CUSTOMER_AGE_DAYS": ("Batas Usia Customer Baru (hari)", 30.0),
+    "SITE_MEDIAN_MIN_INVOICES": ("Minimum Invoice Median Site", 3.0),
+    "SO_FAR_FUTURE_DAYS": ("Batas Delivery Date Terlalu Jauh (hari)", 365.0),
+    "TRANSACTION_DEDUP_DAYS": ("Jendela Dedup Anomali Transaksi (hari)", 7.0),
+    "ANOMALY_RECENT_DAYS": ("Jendela Invoice Terbaru Anomali (hari)", 30.0),
+    "SUMMARY_TOP_N": ("Batas Top-N Ringkasan Proaktif", 10.0),
+}
+
+HEARTBEAT_TIMEOUT_SECONDS = int(_DEFAULT_THRESHOLDS["HEARTBEAT_TIMEOUT_SECONDS"][1])
+QUOTATION_SOON_DAYS = int(_DEFAULT_THRESHOLDS["QUOTATION_SOON_DAYS"][1])
+QUOTATION_EXPIRED_GRACE_DAYS = int(_DEFAULT_THRESHOLDS["QUOTATION_EXPIRED_GRACE_DAYS"][1])
+SO_WARNING_DAYS = int(_DEFAULT_THRESHOLDS["SO_WARNING_DAYS"][1])
+SO_OVERDUE_MIN_DAYS = int(_DEFAULT_THRESHOLDS["SO_OVERDUE_MIN_DAYS"][1])
+DN_UNBILLED_MIN_AGE_DAYS = int(_DEFAULT_THRESHOLDS["DN_UNBILLED_MIN_AGE_DAYS"][1])
+CHURN_DAYS = int(_DEFAULT_THRESHOLDS["CHURN_DAYS"][1])
+CHURN_DEDUP_DAYS = int(_DEFAULT_THRESHOLDS["CHURN_DEDUP_DAYS"][1])
+PATTERN_MIN_PURCHASES = int(_DEFAULT_THRESHOLDS["PATTERN_MIN_PURCHASES"][1])
+PATTERN_WINDOW_DAYS = int(_DEFAULT_THRESHOLDS["PATTERN_WINDOW_DAYS"][1])
+PRICING_DISCOUNT_THRESHOLD = float(_DEFAULT_THRESHOLDS["PRICING_DISCOUNT_THRESHOLD"][1])
+DRAFTING_VALID_DAYS = int(_DEFAULT_THRESHOLDS["DRAFTING_VALID_DAYS"][1])
+DRAFTING_LOOKBACK_DAYS = int(_DEFAULT_THRESHOLDS["DRAFTING_LOOKBACK_DAYS"][1])
+CHURN_LOOKBACK_DAYS = int(_DEFAULT_THRESHOLDS["CHURN_LOOKBACK_DAYS"][1])
+DUP_WINDOW_DAYS = int(_DEFAULT_THRESHOLDS["DUP_WINDOW_DAYS"][1])
+DUP_SAME_CREATOR_GAP_SECONDS = int(_DEFAULT_THRESHOLDS["DUP_SAME_CREATOR_GAP_SECONDS"][1])
+VALUE_ANOMALY_MULTIPLIER = int(_DEFAULT_THRESHOLDS["VALUE_ANOMALY_MULTIPLIER"][1])
+VALUE_ANOMALY_MIN_HISTORY = int(_DEFAULT_THRESHOLDS["VALUE_ANOMALY_MIN_HISTORY"][1])
+NEW_CUSTOMER_AGE_DAYS = int(_DEFAULT_THRESHOLDS["NEW_CUSTOMER_AGE_DAYS"][1])
+SITE_MEDIAN_MIN_INVOICES = int(_DEFAULT_THRESHOLDS["SITE_MEDIAN_MIN_INVOICES"][1])
+SO_FAR_FUTURE_DAYS = int(_DEFAULT_THRESHOLDS["SO_FAR_FUTURE_DAYS"][1])
+TRANSACTION_DEDUP_DAYS = int(_DEFAULT_THRESHOLDS["TRANSACTION_DEDUP_DAYS"][1])
+ANOMALY_RECENT_DAYS = int(_DEFAULT_THRESHOLDS["ANOMALY_RECENT_DAYS"][1])
+SUMMARY_TOP_N = int(_DEFAULT_THRESHOLDS["SUMMARY_TOP_N"][1])
+
+
+def default_detector_thresholds() -> list[dict]:
+    """Nilai ambang bawaan saat Single DocType belum menyimpan baris ambang."""
+    return [
+        {"threshold_key": key, "label": label, "value": value}
+        for key, (label, value) in _DEFAULT_THRESHOLDS.items()
+    ]
+
+
+def get_detector_thresholds() -> list[dict]:
+    """Read detector threshold settings from AIOS Proactive Detector Setting with default backfill."""
+    if not frappe.db.exists("DocType", "AIOS Proactive Detector Setting"):
+        return default_detector_thresholds()
+    doc = frappe.get_single("AIOS Proactive Detector Setting")
+    rows = [row.as_dict() for row in (doc.get("thresholds") or [])]
+    known = {str(row.get("threshold_key") or "").strip() for row in rows}
+    for key, (label, value) in _DEFAULT_THRESHOLDS.items():
+        if key not in known:
+            rows.append({"threshold_key": key, "label": label, "value": value})
+    return rows
+
+
+def get_detector_threshold(key: str) -> float:
+    """Read one detector threshold from AIOS Proactive Detector Setting, falling back to locked default."""
+    if key not in _DEFAULT_THRESHOLDS:
+        raise KeyError(f"Unknown proactive detector threshold key: {key}")
+    default_val = float(_DEFAULT_THRESHOLDS[key][1])
+    if not frappe.db.exists("DocType", "AIOS Proactive Detector Setting"):
+        return default_val
+    try:
+        doc = frappe.get_single("AIOS Proactive Detector Setting")
+        for row in doc.get("thresholds") or []:
+            if str(row.get("threshold_key") or "").strip() == key and row.get("value") is not None:
+                return float(row.get("value"))
+    except Exception as exc:
+        log_exception("AIOS Get Detector Threshold", exc=exc, context=f"key={key}")
+    return default_val
+
+
+def _get_threshold_int(key: str) -> int:
+    return round(get_detector_threshold(key))
 
 
 def _resolve_company(company: str | None = None) -> str:
@@ -82,10 +169,10 @@ def evaluate_quotation_rows(rows: list[dict], today: date | None = None) -> list
         valid_till = getdate(valid_till_raw)
         delta_days = (valid_till - ref_today).days
 
-        if 0 <= delta_days <= QUOTATION_SOON_DAYS:
+        if 0 <= delta_days <= _get_threshold_int("QUOTATION_SOON_DAYS"):
             severity = "expiring_soon"
             label = f"berlaku {delta_days} hari lagi ({valid_till})" if delta_days > 0 else f"berakhir hari ini ({valid_till})"
-        elif -QUOTATION_EXPIRED_GRACE_DAYS <= delta_days < 0:
+        elif -_get_threshold_int("QUOTATION_EXPIRED_GRACE_DAYS") <= delta_days < 0:
             severity = "expired_recent"
             label = f"kedaluwarsa {abs(delta_days)} hari lalu ({valid_till})"
         else:
@@ -136,10 +223,10 @@ def evaluate_so_rows(rows: list[dict], today: date | None = None) -> list[dict]:
         delivery_dt = getdate(delivery_raw)
         delta_days = (delivery_dt - ref_today).days
 
-        if delta_days <= -SO_OVERDUE_MIN_DAYS:
+        if delta_days <= -_get_threshold_int("SO_OVERDUE_MIN_DAYS"):
             severity = "overdue"
             timing_label = f"terlambat {abs(delta_days)} hari (target {delivery_dt})"
-        elif 0 <= delta_days <= SO_WARNING_DAYS:
+        elif 0 <= delta_days <= _get_threshold_int("SO_WARNING_DAYS"):
             severity = "warning"
             timing_label = f"waspada kirim {delta_days} hari lagi ({delivery_dt})" if delta_days > 0 else f"jatuh tempo kirim hari ini ({delivery_dt})"
         else:
@@ -195,7 +282,7 @@ def evaluate_dn_rows(rows: list[dict], today: date | None = None) -> list[dict]:
             continue
         posting_dt = getdate(posting_raw)
         age_days = (ref_today - posting_dt).days
-        if age_days < DN_UNBILLED_MIN_AGE_DAYS:
+        if age_days < _get_threshold_int("DN_UNBILLED_MIN_AGE_DAYS"):
             continue
 
         customer = str(row.get("customer_name") or row.get("customer") or "-")
@@ -228,8 +315,8 @@ def scan_quotation_followup(company: str | None = None, today: date | None = Non
     """Query live Quotation rows and evaluate follow-up findings."""
     comp = _resolve_company(company)
     ref_today = getdate(today or nowdate())
-    min_date = add_days(ref_today, -QUOTATION_EXPIRED_GRACE_DAYS)
-    max_date = add_days(ref_today, QUOTATION_SOON_DAYS)
+    min_date = add_days(ref_today, -_get_threshold_int("QUOTATION_EXPIRED_GRACE_DAYS"))
+    max_date = add_days(ref_today, _get_threshold_int("QUOTATION_SOON_DAYS"))
 
     rows = frappe.get_all(
         "Quotation",
@@ -276,7 +363,7 @@ def scan_so_fulfillment(company: str | None = None, today: date | None = None) -
     """Query live Sales Order rows and evaluate fulfillment monitor findings."""
     comp = _resolve_company(company)
     ref_today = getdate(today or nowdate())
-    max_date = add_days(ref_today, SO_WARNING_DAYS)
+    max_date = add_days(ref_today, _get_threshold_int("SO_WARNING_DAYS"))
 
     rows = frappe.get_all(
         "Sales Order",
@@ -306,7 +393,7 @@ def scan_delivered_unbilled(company: str | None = None, today: date | None = Non
     """Query live Delivery Note rows and evaluate delivered-but-unbilled findings."""
     comp = _resolve_company(company)
     ref_today = getdate(today or nowdate())
-    max_posting_date = add_days(ref_today, -DN_UNBILLED_MIN_AGE_DAYS)
+    max_posting_date = add_days(ref_today, -_get_threshold_int("DN_UNBILLED_MIN_AGE_DAYS"))
 
     rows = frappe.get_all(
         "Delivery Note",
@@ -357,7 +444,7 @@ def _heartbeat_cache_key(user: str) -> str:
 def record_desk_heartbeat(user: str) -> str:
     """Record lightweight Desk presence ping (zero LLM, zero token cost)."""
     ts = now_datetime().isoformat()
-    frappe.cache.set_value(_heartbeat_cache_key(user), ts, expires_in_sec=HEARTBEAT_TIMEOUT_SECONDS * 2)
+    frappe.cache.set_value(_heartbeat_cache_key(user), ts, expires_in_sec=_get_threshold_int("HEARTBEAT_TIMEOUT_SECONDS") * 2)
     return ts
 
 
@@ -369,7 +456,7 @@ def is_user_away_from_desk(user: str, now_dt: datetime | None = None) -> bool:
     try:
         last_dt = get_datetime(raw)
         ref_now = now_dt or now_datetime()
-        return (ref_now - last_dt).total_seconds() >= HEARTBEAT_TIMEOUT_SECONDS
+        return (ref_now - last_dt).total_seconds() >= _get_threshold_int("HEARTBEAT_TIMEOUT_SECONDS")
     except Exception as exc:
         log_exception("AIOS Sales Heartbeat Parse", exc=exc, context=f"user={user}")
         return True
@@ -493,11 +580,11 @@ def build_proactive_summary(findings: list[dict], insight_date: str | None = Non
         findings,
         key=lambda f: (-float(f.get("base_grand_total") or 0.0), str(f.get("name") or "")),
     )
-    top = ranked[:SUMMARY_TOP_N]
+    top = ranked[:_get_threshold_int("SUMMARY_TOP_N")]
     overflow = len(ranked) - len(top)
     if top:
         lines.append("")
-        lines.append(f"{SUMMARY_TOP_N} Temuan Teratas (nilai terbesar):")
+        lines.append(f"{_get_threshold_int("SUMMARY_TOP_N")} Temuan Teratas (nilai terbesar):")
         for idx, item in enumerate(top, start=1):
             demo_prefix = "[DEMO] " if (item.get("is_demo") or _is_demo_row(item)) else ""
             doc_name = str(item.get("name") or "-")
@@ -702,18 +789,6 @@ def run_daily_sales_proactive_scan(company: str | None = None, today: date | Non
 # Tahap 2 — Churn, Purchase Pattern, Pricing Anomaly, Drafting, scheduler
 # ---------------------------------------------------------------------------
 
-# Thresholds locked by Ten (K1-K7)
-CHURN_DAYS = 75
-CHURN_DEDUP_DAYS = 7
-PATTERN_MIN_PURCHASES = 3
-PATTERN_WINDOW_DAYS = 7
-PRICING_DISCOUNT_THRESHOLD = 20.0
-DRAFTING_VALID_DAYS = 14
-# ponytail: jendela lookback Churn/Drafting dipilih builder (730/180 hari) supaya
-# pemindaian tidak menyeret seluruh riwayat; angkanya bisa diubah Ten tanpa
-# menyentuh logika.
-DRAFTING_LOOKBACK_DAYS = 180
-CHURN_LOOKBACK_DAYS = 730
 
 DETECTOR_KEYS = (
     "quotation_followup",
@@ -743,7 +818,7 @@ def _median_interval_days(purchase_dates: list) -> int | None:
     mid = len(gaps) // 2
     if len(gaps) % 2 == 1:
         return int(gaps[mid])
-    return int(round((gaps[mid - 1] + gaps[mid]) / 2.0))
+    return round((gaps[mid - 1] + gaps[mid]) / 2.0)
 
 
 def evaluate_churn_rows(
@@ -751,7 +826,7 @@ def evaluate_churn_rows(
 ) -> list[dict]:
     """Evaluate per-customer purchase recency rows into churn findings (K1)."""
     ref_today = getdate(today or nowdate())
-    limit_days = int(threshold_days if threshold_days is not None else CHURN_DAYS)
+    limit_days = int(threshold_days if threshold_days is not None else _get_threshold_int("CHURN_DAYS"))
     findings: list[dict] = []
 
     for row in rows:
@@ -811,7 +886,7 @@ def is_churn_deduped(customer: str, user: str, insight_date: str | None = None) 
     for raw in sent_dates:
         if not raw:
             continue
-        if 0 <= (target - getdate(raw)).days < CHURN_DEDUP_DAYS:
+        if 0 <= (target - getdate(raw)).days < _get_threshold_int("CHURN_DEDUP_DAYS"):
             return True
     return False
 
@@ -827,13 +902,13 @@ def evaluate_purchase_pattern_rows(rows: list[dict], today: date | None = None) 
         dates = [d for d in (row.get("purchase_dates") or []) if d]
         if not customer or not item_code:
             continue
-        if len(dates) < PATTERN_MIN_PURCHASES:
+        if len(dates) < _get_threshold_int("PATTERN_MIN_PURCHASES"):
             continue
         median = _median_interval_days(dates)
         if median is None:
             continue
         last_dt = max(getdate(d) for d in dates)
-        due_date = getdate(add_days(last_dt, median - PATTERN_WINDOW_DAYS))
+        due_date = getdate(add_days(last_dt, median - _get_threshold_int("PATTERN_WINDOW_DAYS")))
         if ref_today < due_date:
             continue
 
@@ -890,10 +965,10 @@ def evaluate_pricing_anomaly_rows(rows: list[dict], today: date | None = None) -
         discount_pct = float(row.get("discount_percentage") or 0.0)
         deviation = (rate - price_list_rate) / price_list_rate * 100.0
 
-        if discount_pct > PRICING_DISCOUNT_THRESHOLD:
+        if discount_pct > get_detector_threshold("PRICING_DISCOUNT_THRESHOLD"):
             anomaly_type = "discount"
             deviation_percent = -abs(discount_pct)
-        elif deviation > PRICING_DISCOUNT_THRESHOLD:
+        elif deviation > get_detector_threshold("PRICING_DISCOUNT_THRESHOLD"):
             anomaly_type = "overprice"
             deviation_percent = round(deviation, 2)
         else:
@@ -937,7 +1012,7 @@ def build_drafting_payload(row: dict, doctype: str, today: date | None = None) -
         raise ValueError(f"DocType draf tidak didukung untuk Drafting: {doctype}")
 
     ref_today = getdate(today or nowdate())
-    valid_till = str(add_days(ref_today, DRAFTING_VALID_DAYS))
+    valid_till = str(add_days(ref_today, _get_threshold_int("DRAFTING_VALID_DAYS")))
     customer = str(row.get("customer") or "").strip()
     items = [
         {
@@ -1035,7 +1110,7 @@ def scan_churn(company: str | None = None, today: date | None = None) -> list[di
           AND si.posting_date >= %(min_date)s
         GROUP BY si.customer
         """,
-        {"company": comp, "min_date": str(add_days(ref_today, -CHURN_LOOKBACK_DAYS))},
+        {"company": comp, "min_date": str(add_days(ref_today, -_get_threshold_int("CHURN_LOOKBACK_DAYS")))},
         as_dict=True,
     )
     return evaluate_churn_rows(rows or [], today=ref_today)
@@ -1062,7 +1137,7 @@ def scan_purchase_pattern(company: str | None = None, today: date | None = None)
           AND si.posting_date >= %(min_date)s
         GROUP BY si.customer, sii.item_code, si.posting_date
         """,
-        {"company": comp, "min_date": str(add_days(ref_today, -CHURN_LOOKBACK_DAYS))},
+        {"company": comp, "min_date": str(add_days(ref_today, -_get_threshold_int("CHURN_LOOKBACK_DAYS")))},
         as_dict=True,
     )
 
@@ -1099,7 +1174,7 @@ def scan_pricing_anomaly(company: str | None = None, today: date | None = None) 
     """Scan item rows in Quotation / Sales Order / Sales Invoice against price_list_rate."""
     comp = _resolve_company(company)
     ref_today = getdate(today or nowdate())
-    min_date = str(add_days(ref_today, -DRAFTING_LOOKBACK_DAYS))
+    min_date = str(add_days(ref_today, -_get_threshold_int("DRAFTING_LOOKBACK_DAYS")))
     targets = (
         ("Quotation", "Quotation Item", "transaction_date"),
         ("Sales Order", "Sales Order Item", "transaction_date"),
@@ -1154,7 +1229,7 @@ def scan_drafting(company: str | None = None, today: date | None = None) -> list
         """,
         {
             "company": comp,
-            "min_date": str(add_days(ref_today, -DRAFTING_LOOKBACK_DAYS)),
+            "min_date": str(add_days(ref_today, -_get_threshold_int("DRAFTING_LOOKBACK_DAYS"))),
         },
         as_dict=True,
     )
@@ -1186,21 +1261,6 @@ def scan_drafting(company: str | None = None, today: date | None = None) -> list
 # ---------------------------------------------------------------------------
 
 TRANSACTION_ANOMALY_KEY = "transaction_anomaly"  # TN14
-# Thresholds locked by Ten (TN7-TN12, 22 Nov 2026)
-DUP_WINDOW_DAYS = 1  # TN7: jendela pasangan duplikat (hari)
-DUP_SAME_CREATOR_GAP_SECONDS = 3600  # mitigasi Ten 16:00: pembuat sama & selang < 1 jam -> dicurigai
-VALUE_ANOMALY_MULTIPLIER = 3  # TN9: total > median historis customer x 3
-VALUE_ANOMALY_MIN_HISTORY = 3  # TN9: di bawah 3 invoice riwayat tidak dinilai
-NEW_CUSTOMER_AGE_DAYS = 30  # TN11 A3a: usia customer < 30 hari
-SITE_MEDIAN_MIN_INVOICES = 3  # TN11 A3a: minimum 3 invoice site sebagai pembanding
-SO_FAR_FUTURE_DAYS = 365  # TN10 A2b: delivery_date lebih dari today+365
-TRANSACTION_DEDUP_DAYS = 7  # TN12: dedup berjendela 7 hari pola is_churn_deduped
-# ponytail: kandidat anomali nilai/tanggal/customer hanya invoice terbaru supaya
-# temuan lama tidak dikirim ulang selamanya (riwayat pembanding tetap 730 hari);
-# angkanya bisa diubah Ten tanpa menyentuh logika.
-ANOMALY_RECENT_DAYS = 30
-# Pengaman ringkasan (Ten 22 Nov 16:15): cap top-10 berlaku untuk semua ringkasan.
-SUMMARY_TOP_N = 10
 
 
 def _median(values: list) -> float | None:
@@ -1251,10 +1311,10 @@ def evaluate_duplicate_rows(rows: list[dict], today: date | None = None) -> list
             get_datetime(newest.get("creation")) - get_datetime(oldest.get("creation"))
         ).total_seconds()
         # TN7: jendela pasangan 1 hari (diukur dari creation).
-        if gap_seconds > DUP_WINDOW_DAYS * 86400:
+        if gap_seconds > _get_threshold_int("DUP_WINDOW_DAYS") * 86400:
             continue
         # Mitigasi Ten: selang di atas 1 jam atau pembuat beda = sengaja pesan lagi.
-        if gap_seconds >= DUP_SAME_CREATOR_GAP_SECONDS:
+        if gap_seconds >= _get_threshold_int("DUP_SAME_CREATOR_GAP_SECONDS"):
             continue
         if str(oldest.get("owner") or "") != str(newest.get("owner") or ""):
             continue
@@ -1304,7 +1364,7 @@ def evaluate_value_anomaly_rows(rows: list[dict], today: date | None = None) -> 
         if not customer:
             continue
         history = [float(v) for v in (row.get("history_totals") or []) if v is not None]
-        if len(history) < VALUE_ANOMALY_MIN_HISTORY:
+        if len(history) < _get_threshold_int("VALUE_ANOMALY_MIN_HISTORY"):
             continue
         median = _median(history)
         if median is None or median <= 0:
@@ -1313,7 +1373,7 @@ def evaluate_value_anomaly_rows(rows: list[dict], today: date | None = None) -> 
         for cand in row.get("candidates") or []:
             name = str(cand.get("name") or "")
             total = float(cand.get("total") or 0.0)
-            if not name or total <= median * VALUE_ANOMALY_MULTIPLIER:
+            if not name or total <= median * get_detector_threshold("VALUE_ANOMALY_MULTIPLIER"):
                 continue
             is_demo = _is_demo_row({"customer_name": customer_name, "name": name})
             prefix = "[DEMO] " if is_demo else ""
@@ -1330,7 +1390,7 @@ def evaluate_value_anomaly_rows(rows: list[dict], today: date | None = None) -> 
                     "is_demo": is_demo,
                     "summary": (
                         f"{prefix}Nilai Tidak Biasa {name} ({customer_name}) — total "
-                        f"{_format_currency_amount(total)}, lebih dari {VALUE_ANOMALY_MULTIPLIER}x "
+                        f"{_format_currency_amount(total)}, lebih dari {get_detector_threshold("VALUE_ANOMALY_MULTIPLIER")}x "
                         f"median historis customer ({_format_currency_amount(median)}). "
                         f"Periksa kembali qty atau harga sebelum ditagih."
                     ),
@@ -1390,7 +1450,7 @@ def evaluate_far_future_delivery_rows(rows: list[dict], today: date | None = Non
             continue
         delivery_dt = getdate(delivery_raw)
         delta_days = (delivery_dt - ref_today).days
-        if delta_days <= SO_FAR_FUTURE_DAYS:
+        if delta_days <= _get_threshold_int("SO_FAR_FUTURE_DAYS"):
             continue
         customer_name = str(row.get("customer_name") or "-")
         total = float(row.get("base_grand_total") or 0.0)
@@ -1477,13 +1537,13 @@ def evaluate_customer_anomaly_rows(
             if site_median is None or site_median <= 0:
                 continue
             age_days = int(row.get("creation_days") or 0)
-            if age_days >= NEW_CUSTOMER_AGE_DAYS:
+            if age_days >= _get_threshold_int("NEW_CUSTOMER_AGE_DAYS"):
                 continue
-            if total <= site_median * VALUE_ANOMALY_MULTIPLIER:
+            if total <= site_median * get_detector_threshold("VALUE_ANOMALY_MULTIPLIER"):
                 continue
             label = (
                 f"customer baru ({age_days} hari) dengan invoice {_format_currency_amount(total)}, "
-                f"lebih dari {VALUE_ANOMALY_MULTIPLIER}x median site "
+                f"lebih dari {get_detector_threshold("VALUE_ANOMALY_MULTIPLIER")}x median site "
                 f"({_format_currency_amount(site_median)})"
             )
         else:
@@ -1536,7 +1596,7 @@ def is_transaction_anomaly_deduped(
     for raw in sent_dates:
         if not raw:
             continue
-        if 0 <= (target - getdate(raw)).days < TRANSACTION_DEDUP_DAYS:
+        if 0 <= (target - getdate(raw)).days < _get_threshold_int("TRANSACTION_DEDUP_DAYS"):
             return True
     return False
 
@@ -1546,10 +1606,10 @@ def scan_transaction_anomaly(company: str | None = None, today: date | None = No
     (future posting / far-future delivery / invoice before delivery), customer_anomaly."""
     comp = _resolve_company(company)
     ref_today = getdate(today or nowdate())
-    recent_min = str(add_days(ref_today, -ANOMALY_RECENT_DAYS))
+    recent_min = str(add_days(ref_today, -_get_threshold_int("ANOMALY_RECENT_DAYS")))
     findings: list[dict] = []
 
-    # Kandidat SI terbaru (jendela ANOMALY_RECENT_DAYS) — base semua sub-jenis SI.
+    # Kandidat SI terbaru (jendela _get_threshold_int("ANOMALY_RECENT_DAYS")) — base semua sub-jenis SI.
     si_rows = frappe.get_all(
         "Sales Invoice",
         filters={
@@ -1640,7 +1700,7 @@ def scan_transaction_anomaly(company: str | None = None, today: date | None = No
             "company": comp,
             "docstatus": 1,
             "is_return": 0,
-            "posting_date": [">=", str(add_days(ref_today, -CHURN_LOOKBACK_DAYS))],
+            "posting_date": [">=", str(add_days(ref_today, -_get_threshold_int("CHURN_LOOKBACK_DAYS")))],
         },
         fields=["customer", "customer_name", "base_grand_total"],
         limit_page_length=0,
@@ -1680,7 +1740,7 @@ def scan_transaction_anomaly(company: str | None = None, today: date | None = No
 
     # Median seluruh invoice site (TN11 A3a: minimum 3 invoice sebagai pembanding).
     site_totals = [float(h.get("base_grand_total") or 0.0) for h in history]
-    site_median = _median(site_totals) if len(site_totals) >= SITE_MEDIAN_MIN_INVOICES else None
+    site_median = _median(site_totals) if len(site_totals) >= _get_threshold_int("SITE_MEDIAN_MIN_INVOICES") else None
 
     # A2c: SI bertaut DN aktif dengan posting lebih awal dari pengirimannya.
     backdated = frappe.db.sql(
@@ -1714,7 +1774,7 @@ def scan_transaction_anomaly(company: str | None = None, today: date | None = No
             "company": comp,
             "docstatus": 1,
             "status": ["not in", ["Cancelled", "Closed"]],
-            "delivery_date": [">", str(add_days(ref_today, SO_FAR_FUTURE_DAYS))],
+            "delivery_date": [">", str(add_days(ref_today, _get_threshold_int("SO_FAR_FUTURE_DAYS")))],
         },
         fields=["name", "customer", "customer_name", "delivery_date", "base_grand_total"],
         limit_page_length=0,
@@ -1725,7 +1785,7 @@ def scan_transaction_anomaly(company: str | None = None, today: date | None = No
     customer_anomaly_rows = []
     new_customers = frappe.get_all(
         "Customer",
-        filters={"creation": [">=", str(add_days(ref_today, -NEW_CUSTOMER_AGE_DAYS))]},
+        filters={"creation": [">=", str(add_days(ref_today, -_get_threshold_int("NEW_CUSTOMER_AGE_DAYS")))]},
         fields=["name", "customer_name", "creation"],
         limit_page_length=0,
     )
@@ -1883,9 +1943,9 @@ def predict_customer_churn_risk(customer: str, days_since_last_order: int | None
 
     if days is None:
         risk_level = "UNKNOWN"
-    elif days >= CHURN_DAYS:
+    elif days >= _get_threshold_int("CHURN_DAYS"):
         risk_level = "HIGH"
-    elif days >= CHURN_DAYS // 2:
+    elif days >= _get_threshold_int("CHURN_DAYS") // 2:
         risk_level = "MEDIUM"
     else:
         risk_level = "LOW"
@@ -1901,7 +1961,7 @@ def predict_customer_churn_risk(customer: str, days_since_last_order: int | None
         "customer_name": frappe.db.get_value("Customer", customer, "customer_name") or customer,
         "days_since_last_order": days,
         "last_order_date": str(last_date) if last_date else None,
-        "churn_threshold_days": CHURN_DAYS,
+        "churn_threshold_days": _get_threshold_int("CHURN_DAYS"),
         "risk_level": risk_level,
         "recommendation": recommendation,
     }

@@ -4,7 +4,8 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
-  "detectors"
+  "detectors",
+  "thresholds"
  ],
  "fields": [
   {
@@ -12,6 +13,12 @@
    "fieldtype": "Table",
    "label": "Detector Schedules",
    "options": "AIOS Proactive Detector Schedule"
+  },
+  {
+   "fieldname": "thresholds",
+   "fieldtype": "Table",
+   "label": "Detector Thresholds",
+   "options": "AIOS Proactive Detector Threshold"
   }
  ],
  "issingle": 1,

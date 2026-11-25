@@ -22,3 +22,14 @@ class AIOSProactiveDetectorSetting(Document):
                 frappe.throw(f"Jam jalan untuk {key} harus antara 0 dan 23.")
             if str(row.frequency or "").lower() == "weekly" and not str(row.day_of_week or "").strip():
                 frappe.throw(f"Detektor {key} berjadwal mingguan tetapi hari belum dipilih.")
+
+        seen_thresholds = set()
+        for row in self.get("thresholds") or []:
+            tkey = str(row.threshold_key or "").strip()
+            if not tkey:
+                frappe.throw("Setiap baris ambang wajib memiliki threshold_key.")
+            if tkey in seen_thresholds:
+                frappe.throw(f"Ambang {tkey} muncul lebih dari sekali.")
+            seen_thresholds.add(tkey)
+            if row.value is None:
+                frappe.throw(f"Nilai ambang untuk {tkey} wajib diisi.")

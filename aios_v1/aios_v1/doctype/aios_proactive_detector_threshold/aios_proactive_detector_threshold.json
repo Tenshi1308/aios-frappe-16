@@ -1,0 +1,39 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "threshold_key",
+  "label",
+  "value"
+ ],
+ "fields": [
+  {
+   "fieldname": "threshold_key",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Threshold Key",
+   "reqd": 1
+  },
+  {
+   "fieldname": "label",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Label"
+  },
+  {
+   "fieldname": "value",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Value",
+   "reqd": 1
+  }
+ ],
+ "istable": 1,
+ "module": "AIOS V1",
+ "name": "AIOS Proactive Detector Threshold",
+ "permissions": [],
+ "track_changes": 0
+}

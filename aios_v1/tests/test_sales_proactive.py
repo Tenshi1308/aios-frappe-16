@@ -671,3 +671,35 @@ class TestSalesProactiveSessionPerScan(IntegrationTestCase):
             frappe.db.count("AIOS Conversation", {"user": user, "branch": "sales"}),
             conv_count_before,
         )
+
+
+class TestSalesProactiveThresholds(IntegrationTestCase):
+    def test_detector_threshold_doctype_and_accessor_override_and_fallback(self):
+        from aios_v1.lib.sales_proactive import (
+            _DEFAULT_THRESHOLDS,
+            get_detector_threshold,
+            get_detector_thresholds,
+        )
+
+        self.assertTrue(frappe.db.exists("DocType", "AIOS Proactive Detector Threshold"))
+        child_meta = frappe.get_meta("AIOS Proactive Detector Threshold")
+        self.assertEqual(child_meta.istable, 1)
+        for fieldname in ("threshold_key", "label", "value"):
+            self.assertIsNotNone(child_meta.get_field(fieldname))
+
+        parent_meta = frappe.get_meta("AIOS Proactive Detector Setting")
+        tf = parent_meta.get_field("thresholds")
+        self.assertIsNotNone(tf)
+        self.assertEqual(tf.fieldtype, "Table")
+        self.assertEqual(tf.options, "AIOS Proactive Detector Threshold")
+
+        rows = get_detector_thresholds()
+        self.assertEqual(len(rows), len(_DEFAULT_THRESHOLDS))
+        self.assertEqual(get_detector_threshold("PRICING_DISCOUNT_THRESHOLD"), 20.0)
+        self.assertEqual(get_detector_threshold("CHURN_DAYS"), 75.0)
+
+        setting = frappe.get_single("AIOS Proactive Detector Setting")
+        setting.append("thresholds", {"threshold_key": "CHURN_DAYS", "label": "Churn Days", "value": 90.0})
+        setting.save(ignore_permissions=True)
+        self.assertEqual(get_detector_threshold("CHURN_DAYS"), 90.0)
+
