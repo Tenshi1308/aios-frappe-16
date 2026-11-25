@@ -39,7 +39,7 @@ from aios_v1.lib.tool_registry import _resolve_allowed_company
 from aios_v1.permissions import ERP_CLIENT_DOCTYPES
 from aios_v1.plugin_manager.registry import get_public_branches
 
-DEFAULT_PAGE_SIZE = 25
+DEFAULT_PAGE_SIZE = 20
 DEFAULT_COMMAND_ACTIONS_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 100
 DEFAULT_SEARCH_LIMIT = 20

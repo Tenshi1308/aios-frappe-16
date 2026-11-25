@@ -628,7 +628,7 @@ export async function fetchModule(
   const mod = MOCK_MODULES.find((item) => item.key === key) ?? MOCK_MODULES[0];
   const rows = MOCK_ROWS_BY_MODULE[mod.key] ?? MOCK_ROWS_BY_MODULE.sales_invoice;
   const page = Math.max(1, params.page ?? 1);
-  const pageSize = Math.max(1, params.pageSize ?? 25);
+  const pageSize = Math.max(1, params.pageSize ?? 20);
   return {
     module: mod,
     cards: [
@@ -667,7 +667,7 @@ export async function fetchList(
   const mod = MOCK_MODULES.find((item) => item.key === key) ?? MOCK_MODULES[0];
   const rows = MOCK_ROWS_BY_MODULE[mod.key] ?? MOCK_ROWS_BY_MODULE.sales_invoice;
   const page = Math.max(1, params.page ?? 1);
-  const pageSize = Math.max(1, params.pageSize ?? 25);
+  const pageSize = Math.max(1, params.pageSize ?? 20);
   return {
     module: mod,
     doctype: doctype || mod.doctype,

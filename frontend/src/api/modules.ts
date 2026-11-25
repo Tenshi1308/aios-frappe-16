@@ -354,11 +354,11 @@ function mapRows(raw: unknown, columns: ModuleColumn[]): ModuleRow[] {
 
 function mapPagination(raw: unknown): Pagination {
   if (!isRecord(raw)) {
-    return { page: 1, page_size: 25, total: 0, total_pages: 0 };
+    return { page: 1, page_size: 20, total: 0, total_pages: 0 };
   }
   return {
     page: Math.max(1, Math.trunc(asNumber(raw.page, 1))),
-    page_size: Math.max(1, Math.trunc(asNumber(raw.page_size, 25))),
+    page_size: Math.max(1, Math.trunc(asNumber(raw.page_size, 20))),
     total: Math.max(0, Math.trunc(asNumber(raw.total, 0))),
     total_pages: Math.max(0, Math.trunc(asNumber(raw.total_pages, 0))),
   };

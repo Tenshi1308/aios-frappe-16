@@ -51,7 +51,7 @@ const columns = computed<ModuleColumn[]>(() => {
 });
 const rows = computed<ModuleRow[]>(() => entry.value?.rows ?? []);
 const pagination = computed(
-  () => entry.value?.pagination ?? { page: 1, page_size: 25, total: 0, total_pages: 0 },
+  () => entry.value?.pagination ?? { page: 1, page_size: 20, total: 0, total_pages: 0 },
 );
 const filterDefs = computed<ModuleFilterDef[]>(() => meta.value?.filters ?? []);
 
