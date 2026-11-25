@@ -737,6 +737,16 @@ class TestUnifikasiRonde2Guards(unittest.TestCase):
 		self.assertIn("<thead>", xlsx_section)
 		self.assertIn("<th ", xlsx_section)
 
+	def test_chat_input_aligned_to_780px_thread(self) -> None:
+		base_src = BASE_CSS.read_text(encoding="utf-8")
+		for selector in (r"\.ap-ctx", r"\.ap-input", r"\.ap-foot"):
+			match = re.search(rf"{selector}\s*\{{([^}}]*)\}}", base_src, re.DOTALL)
+			self.assertIsNotNone(match, f"Missing CSS rule for {selector}")
+			assert match is not None
+			body = match.group(1)
+			self.assertIn("max-width: 780px", body, f"{selector} missing max-width: 780px")
+			self.assertIn("margin-inline: auto", body, f"{selector} missing margin-inline: auto")
+
 
 if __name__ == "__main__":
 	unittest.main()
