@@ -8,6 +8,7 @@
 
 import json
 import re
+from pathlib import Path
 
 import frappe
 from frappe.utils import add_to_date, get_datetime, now_datetime
@@ -523,11 +524,25 @@ def _ensure_customer_for_draft(payload: dict, company: str) -> str | None:
     return created_cust_name
 
 
-_PPN_RATE = 11.0
+def _get_erpnext_country_sales_tax_spec(country: str = "Indonesia") -> tuple[str, float]:
+    """Read official default Sales Tax account name & rate for `country` from ERPNext setup data."""
+    import erpnext
+
+    tax_json = Path(erpnext.__file__).resolve().parent / "setup" / "setup_wizard" / "data" / "country_wise_tax.json"
+    if not tax_json.exists():
+        raise DraftExecutionError("TAX_SPEC_MISSING", "Data pajak negara ERPNext tidak ditemukan.")
+    payload = json.loads(tax_json.read_text(encoding="utf-8"))
+    country_cfg = payload.get(country) or {}
+    sales_tax = country_cfg.get("Sales Tax") or {}
+    account_name = str(sales_tax.get("account_name") or "").strip()
+    tax_rate = float(sales_tax.get("tax_rate") or 0)
+    if not account_name or tax_rate <= 0:
+        raise DraftExecutionError("TAX_SPEC_INVALID", f"Spesifikasi pajak penjualan ERPNext untuk {country} tidak valid.")
+    return account_name, tax_rate
 
 
-def _pick_ppn_11_template(company: str) -> str | None:
-    """Cari Sales Taxes and Charges Template aktif milik company dengan PPN 11% On Net Total."""
+def _pick_sales_tax_template(company: str) -> str | None:
+    """Cari Sales Taxes and Charges Template aktif milik company dengan pajak On Net Total."""
     candidates = frappe.get_all(
         "Sales Taxes and Charges Template",
         filters={"company": company, "disabled": 0},
@@ -541,7 +556,7 @@ def _pick_ppn_11_template(company: str) -> str | None:
             tax
             for tax in (tpl_doc.get("taxes") or [])
             if tax.charge_type == "On Net Total"
-            and abs(float(tax.rate or 0) - _PPN_RATE) < 1e-6
+            and float(tax.rate or 0) > 0
             and int(tax.included_in_print_rate or 0) == 0
         ]
         if not matching_rows:
@@ -569,11 +584,11 @@ def _pick_ppn_11_template(company: str) -> str | None:
 
 
 def _resolve_sales_tax_template(company: str) -> str:
-    """Resolve or create the official ERPNext PPN 11% Sales Taxes and Charges Template for `company`."""
+    """Resolve or create the official ERPNext Sales Taxes and Charges Template for `company`."""
     if not company:
         raise DraftExecutionError("COMPANY_NOT_CONFIGURED", "Company default belum dikonfigurasi.")
 
-    template_name = _pick_ppn_11_template(company)
+    template_name = _pick_sales_tax_template(company)
     if not template_name:
         from erpnext.setup.setup_wizard.operations.taxes_setup import (
             make_taxes_and_charges_template,
@@ -585,8 +600,9 @@ def _resolve_sales_tax_template(company: str) -> str:
         except Exception as exc:
             log_exception("AIOS Setup Taxes And Charges", exc=exc, context=f"company={company}")
 
-        template_name = _pick_ppn_11_template(company)
+        template_name = _pick_sales_tax_template(company)
         if not template_name:
+            account_name, tax_rate = _get_erpnext_country_sales_tax_spec("Indonesia")
             try:
                 make_taxes_and_charges_template(
                     company,
@@ -594,21 +610,21 @@ def _resolve_sales_tax_template(company: str) -> str:
                     {
                         "title": "Sales Tax",
                         "is_default": 1,
-                        "taxes": [{"account_head": {"account_name": "PPN Keluaran", "tax_rate": _PPN_RATE}}],
+                        "taxes": [{"account_head": {"account_name": account_name, "tax_rate": tax_rate}}],
                     },
                 )
             except Exception as exc:
                 log_exception("AIOS Make Sales Tax Template", exc=exc, context=f"company={company}")
                 raise DraftExecutionError(
                     "TAX_TEMPLATE_SETUP_FAILED",
-                    f"Gagal menyiapkan template PPN 11% untuk company {company}.",
+                    f"Gagal menyiapkan template pajak penjualan untuk company {company}.",
                 ) from exc
-            template_name = _pick_ppn_11_template(company)
+            template_name = _pick_sales_tax_template(company)
 
     if not template_name:
         raise DraftExecutionError(
             "TAX_TEMPLATE_MISSING",
-            f"Template pajak PPN 11% tidak ditemukan untuk company {company}.",
+            f"Template pajak penjualan tidak ditemukan untuk company {company}.",
         )
 
     if not frappe.db.exists(

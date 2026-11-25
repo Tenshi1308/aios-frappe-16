@@ -808,3 +808,21 @@ class TestDraftTargetBranchGating(IntegrationTestCase):
             # Selain gerbang target, penolakan validasi lain diperbolehkan
             # (mis. Sales Order bukan dokumen nyata di site tes).
             pass
+
+
+class TestDraftManagerDynamicTaxRate(IntegrationTestCase):
+    def test_ppn_rate_is_read_from_erpnext_without_hardcoded_constant(self):
+        from aios_v1.lib import draft_manager
+
+        self.assertFalse(hasattr(draft_manager, "_PPN_RATE"))
+        account_name, tax_rate = draft_manager._get_erpnext_country_sales_tax_spec("Indonesia")
+        self.assertTrue(account_name)
+        self.assertGreater(tax_rate, 0)
+
+        company = frappe.defaults.get_global_default("company") or frappe.db.get_value("Company", {}, "name")
+        self.assertTrue(company)
+        tpl_name = draft_manager._resolve_sales_tax_template(company)
+        self.assertTrue(tpl_name)
+        tpl_doc = frappe.get_doc("Sales Taxes and Charges Template", tpl_name)
+        rates = [float(t.rate or 0) for t in (tpl_doc.get("taxes") or []) if t.charge_type == "On Net Total"]
+        self.assertTrue(rates and rates[0] > 0)
