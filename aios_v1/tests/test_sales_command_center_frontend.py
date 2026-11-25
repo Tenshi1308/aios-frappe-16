@@ -727,6 +727,16 @@ class TestUnifikasiRonde2Guards(unittest.TestCase):
 		self.assertIn("<FintoSelect", settings_src)
 		self.assertIn("newStaffPersona", settings_src)
 
+	def test_artifact_xlsx_uses_thead_like_csv(self) -> None:
+		artifact_src = (FRONTEND_SRC / "components" / "windows" / "ArtifactWindow.vue").read_text(
+			encoding="utf-8"
+		)
+		self.assertIn("sheetRows[0]", artifact_src)
+		self.assertIn("sheetRows.slice(1)", artifact_src)
+		xlsx_section = artifact_src.split("mode === 'xlsx'")[1]
+		self.assertIn("<thead>", xlsx_section)
+		self.assertIn("<th ", xlsx_section)
+
 
 if __name__ == "__main__":
 	unittest.main()

@@ -108,8 +108,11 @@ onMounted(loadPreview);
       />
       <div v-else-if="mode === 'xlsx' && sheetRows.length" class="doc-table-wrap">
         <table class="doc-table">
+          <thead>
+            <tr><th v-for="(h, i) in sheetRows[0]" :key="i">{{ h }}</th></tr>
+          </thead>
           <tbody>
-            <tr v-for="(row, ri) in sheetRows" :key="ri">
+            <tr v-for="(row, ri) in sheetRows.slice(1)" :key="ri">
               <td v-for="(cell, ci) in row" :key="ci">{{ cell }}</td>
             </tr>
           </tbody>
