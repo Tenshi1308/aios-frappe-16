@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { VueDatePicker } from '@vuepic/vue-datepicker';
-import '@vuepic/vue-datepicker/dist/main.css';
 import { id as idLocale } from 'date-fns/locale';
 import { currentTheme, systemPrefersDark } from '../../utils/theme';
 
