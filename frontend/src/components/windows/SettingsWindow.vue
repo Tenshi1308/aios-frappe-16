@@ -621,20 +621,20 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
               <h3 class="sec">Profil pengguna</h3>
               <span class="status-pill">{{ data.profile.status }}</span>
             </div>
-            <dl class="meta-grid">
-              <div class="meta-item">
-                <dt>Nama</dt>
-                <dd>{{ data.profile.name }}</dd>
+            <div class="doc-fields">
+              <div class="doc-field">
+                <span class="doc-field-label">Nama</span>
+                <span class="doc-field-value">{{ data.profile.name }}</span>
               </div>
-              <div class="meta-item">
-                <dt>Persona</dt>
-                <dd>{{ data.profile.persona ?? '—' }}</dd>
+              <div class="doc-field">
+                <span class="doc-field-label">Persona</span>
+                <span class="doc-field-value">{{ data.profile.persona ?? '—' }}</span>
               </div>
-              <div class="meta-item">
-                <dt>Status</dt>
-                <dd>{{ data.profile.status }}</dd>
+              <div class="doc-field">
+                <span class="doc-field-label">Status</span>
+                <span class="doc-field-value">{{ data.profile.status }}</span>
               </div>
-            </dl>
+            </div>
           </section>
 
           <!-- Tema Tampilan -->
@@ -668,16 +668,16 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
               <h3 class="sec">Company aktif</h3>
               <span class="currency-pill">{{ data.company.currency }}</span>
             </div>
-            <dl class="meta-grid">
-              <div class="meta-item">
-                <dt>Nama company</dt>
-                <dd>{{ data.company.name }}</dd>
+            <div class="doc-fields">
+              <div class="doc-field">
+                <span class="doc-field-label">Nama company</span>
+                <span class="doc-field-value">{{ data.company.name }}</span>
               </div>
-              <div class="meta-item">
-                <dt>Mata uang</dt>
-                <dd>{{ data.company.currency }}</dd>
+              <div class="doc-field">
+                <span class="doc-field-label">Mata uang</span>
+                <span class="doc-field-value">{{ data.company.currency }}</span>
               </div>
-            </dl>
+            </div>
           </section>
 
           <!-- Kuota Site -->
@@ -704,21 +704,21 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
               />
             </div>
 
-            <dl class="meta-grid quota-grid">
-              <div class="meta-item">
-                <dt>Terpakai / limit</dt>
-                <dd class="mono">
+            <div class="doc-fields">
+              <div class="doc-field">
+                <span class="doc-field-label">Terpakai / limit</span>
+                <span class="doc-field-value num">
                   {{ formatNumber(data.quota.used) }} /
                   {{ data.quota.limit > 0 ? formatNumber(data.quota.limit) : '—' }} token
-                </dd>
+                </span>
               </div>
-              <div class="meta-item">
-                <dt>Sisa kuota site</dt>
-                <dd class="mono">
+              <div class="doc-field">
+                <span class="doc-field-label">Sisa kuota site</span>
+                <span class="doc-field-value num">
                   {{ data.quota.remaining !== null ? `${formatNumber(data.quota.remaining)} token` : '—' }}
-                </dd>
+                </span>
               </div>
-            </dl>
+            </div>
           </section>
 
           <!-- Reset Kuota Site -->
@@ -1605,36 +1605,6 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
 }
 
 .quota-pct {
-  font-family: var(--font-mono);
-}
-
-.meta-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  gap: var(--space-10);
-  margin: 0;
-}
-
-.meta-item {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.meta-item dt {
-  font-size: var(--fs-11);
-  font-weight: var(--fw-600);
-  color: var(--muted);
-}
-
-.meta-item dd {
-  margin: 0;
-  font-size: var(--fs-13-5);
-  font-weight: var(--fw-600);
-  color: var(--fg);
-}
-
-.meta-item dd.mono {
   font-family: var(--font-mono);
 }
 

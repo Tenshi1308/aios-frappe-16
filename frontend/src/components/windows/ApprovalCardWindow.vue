@@ -579,16 +579,42 @@ onUnmounted(() => {
     <div v-if="loading" class="ac-note is-loading">Memuat draft…</div>
     <div v-else-if="error" class="ac-note">{{ error }}</div>
     <template v-else-if="draft">
-      <div class="ac-meta">
-        <span><b>Nomor Draf:</b> {{ draft.name || props.draftId }}</span>
-        <span><b>Aksi:</b> {{ draft.type }}</span>
-        <span><b>Doctype:</b> {{ payload?.doctype ?? '—' }}</span>
-        <span v-if="draft.branch"><b>Cabang:</b> {{ draft.branch }}</span>
-        <span><b>Status:</b> {{ draft.status }}</span>
-        <span v-if="executedDocumentName"><b>Nomor Sales Order:</b> {{ executedDocumentName }}</span>
-        <span v-if="draft.created_by_agent"><b>Dibuat oleh:</b> {{ draft.created_by_agent }}</span>
-        <span><b>Kedaluwarsa:</b> {{ formatDateTime(draft.expires_at) }}</span>
-        <span v-if="isExpired" class="ac-expired-badge">Kedaluwarsa</span>
+      <div class="doc-fields">
+        <div class="doc-field">
+          <span class="doc-field-label">Nomor Draf</span>
+          <span class="doc-field-value">{{ draft.name || props.draftId }}</span>
+        </div>
+        <div class="doc-field">
+          <span class="doc-field-label">Aksi</span>
+          <span class="doc-field-value">{{ draft.type }}</span>
+        </div>
+        <div class="doc-field">
+          <span class="doc-field-label">Doctype</span>
+          <span class="doc-field-value">{{ payload?.doctype ?? '—' }}</span>
+        </div>
+        <div v-if="draft.branch" class="doc-field">
+          <span class="doc-field-label">Cabang</span>
+          <span class="doc-field-value">{{ draft.branch }}</span>
+        </div>
+        <div class="doc-field">
+          <span class="doc-field-label">Status</span>
+          <span class="doc-field-value">{{ draft.status }}</span>
+        </div>
+        <div v-if="executedDocumentName" class="doc-field">
+          <span class="doc-field-label">Nomor Sales Order</span>
+          <span class="doc-field-value">{{ executedDocumentName }}</span>
+        </div>
+        <div v-if="draft.created_by_agent" class="doc-field">
+          <span class="doc-field-label">Dibuat oleh</span>
+          <span class="doc-field-value">{{ draft.created_by_agent }}</span>
+        </div>
+        <div class="doc-field">
+          <span class="doc-field-label">Kedaluwarsa</span>
+          <span class="doc-field-value">
+            {{ formatDateTime(draft.expires_at) }}
+            <span v-if="isExpired" class="ac-expired-badge">Kedaluwarsa</span>
+          </span>
+        </div>
       </div>
 
       <div v-if="payload?.before" class="ac-json">
@@ -747,7 +773,6 @@ onUnmounted(() => {
   height: 100%;
   overflow: auto;
 }
-.ac-meta,
 .ac-json,
 .ac-section,
 .ac-note,
@@ -762,7 +787,6 @@ onUnmounted(() => {
   color: var(--fg);
   font-size: var(--fs-12);
 }
-.ac-meta,
 .ac-json,
 .ac-section,
 .ac-fallback {
@@ -770,13 +794,6 @@ onUnmounted(() => {
 }
 .ac-note {
   animation: fade var(--dur-30) ease;
-}
-.ac-meta {
-  align-items: center;
-}
-.ac-meta span b {
-  color: var(--muted);
-  font-weight: var(--fw-600);
 }
 .ac-expired-badge {
   padding: 1px var(--space-6);

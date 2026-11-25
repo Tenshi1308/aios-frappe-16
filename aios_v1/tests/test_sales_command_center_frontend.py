@@ -747,6 +747,13 @@ class TestUnifikasiRonde2Guards(unittest.TestCase):
 			self.assertIn("max-width: 780px", body, f"{selector} missing max-width: 780px")
 			self.assertIn("margin-inline: auto", body, f"{selector} missing margin-inline: auto")
 
+	def test_settings_meta_grid_replaced_with_doc_field(self) -> None:
+		settings_src = SETTINGS_WINDOW_VUE.read_text(encoding="utf-8")
+		self.assertNotIn("meta-grid", settings_src)
+		self.assertNotIn("meta-item", settings_src)
+		self.assertIn("doc-fields", settings_src)
+		self.assertIn("doc-field", settings_src)
+
 
 if __name__ == "__main__":
 	unittest.main()

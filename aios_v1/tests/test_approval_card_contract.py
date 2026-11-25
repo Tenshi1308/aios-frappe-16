@@ -145,9 +145,9 @@ class TestApprovalCardContract(unittest.TestCase):
         self.assertIn("isExecutedSalesOrder.value", script)
         self.assertIn("resObj?.name", script)
         self.assertIn("resObj?.document", script)
-        self.assertIn("<b>Nomor Draf:</b>", template)
-        so_span = '<span v-if="executedDocumentName"><b>Nomor Sales Order:</b> {{ executedDocumentName }}</span>'
-        self.assertEqual(template.count(so_span), 2)
+        self.assertIn("Nomor Draf", template)
+        self.assertEqual(template.count("Nomor Sales Order"), 2)
+        self.assertNotIn("ac-meta", source)
 
         for expected in (
             "Tolak",
