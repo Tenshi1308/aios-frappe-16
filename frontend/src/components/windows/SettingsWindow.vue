@@ -229,6 +229,35 @@ const loading = computed(() => modules.settingsLoading);
 const error = computed(() => modules.settingsError);
 const themeSaving = computed(() => modules.themeSaving);
 
+const themeIndex = computed(() => {
+  const opts = data.value?.theme.options ?? [];
+  const idx = opts.indexOf(data.value?.theme.value ?? 'Automatic');
+  return idx >= 0 ? idx : 0;
+});
+
+function onThemeKeydown(e: KeyboardEvent, idx: number) {
+  const opts = data.value?.theme.options ?? [];
+  if (!opts.length) return;
+  let target = idx;
+  if (e.key === 'ArrowLeft') {
+    e.preventDefault();
+    target = (idx - 1 + opts.length) % opts.length;
+  } else if (e.key === 'ArrowRight') {
+    e.preventDefault();
+    target = (idx + 1) % opts.length;
+  } else if (e.key === 'Home') {
+    e.preventDefault();
+    target = 0;
+  } else if (e.key === 'End') {
+    e.preventDefault();
+    target = opts.length - 1;
+  } else {
+    return;
+  }
+  const next = opts[target];
+  if (next) selectTheme(next);
+}
+
 function themeLabel(opt: SettingsTheme): string {
   return THEME_LABELS[opt];
 }
@@ -637,31 +666,6 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
             </div>
           </section>
 
-          <!-- Tema Tampilan -->
-          <section class="settings-card" aria-label="Tema tampilan">
-            <div class="card-head">
-              <h3 class="sec">Tema tampilan</h3>
-              <span class="theme-pill">{{ activeThemeBadge }}</span>
-            </div>
-            <div class="theme-group" role="radiogroup" aria-label="Pilihan tema tampilan">
-              <button
-                v-for="opt in data.theme.options"
-                :key="opt"
-                type="button"
-                role="radio"
-                class="theme-opt-btn"
-                :class="{ active: data.theme.value === opt }"
-                :aria-checked="data.theme.value === opt"
-                :aria-label="themeLabel(opt)"
-                :title="themeLabel(opt)"
-                :disabled="themeSaving"
-                @click="selectTheme(opt)"
-              >
-                <AppIcon :name="themeIcon(opt)" :size="16" />
-              </button>
-            </div>
-          </section>
-
           <!-- Company Aktif -->
           <section class="settings-card" aria-label="Company aktif">
             <div class="card-head">
@@ -753,7 +757,7 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
             </div>
 
             <p class="tg-info-text">
-              Pilih identitas visual desktop. Mode Warna (Otomatis, Terang, atau Gelap) tetap diatur terpisah pada halaman Umum.
+              Pilih identitas visual desktop dan mode warna tampilan.
             </p>
 
             <div class="handoff-options" role="radiogroup" aria-label="Pilihan desain tampilan">
@@ -779,6 +783,38 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
             <p v-if="modules.brandSettingsError" class="tg-error" role="alert">
               {{ modules.brandSettingsError }}
             </p>
+          </section>
+
+          <!-- Tema Tampilan -->
+          <section class="settings-card" aria-label="Tema tampilan">
+            <div class="card-head">
+              <h3 class="sec">Tema tampilan</h3>
+              <span class="theme-pill">{{ activeThemeBadge }}</span>
+            </div>
+            <div class="theme-tri-toggle" role="radiogroup" aria-label="Pilihan tema tampilan">
+              <span
+                class="theme-tri-thumb"
+                aria-hidden="true"
+                :style="{ transform: `translateX(${themeIndex * 100}%)` }"
+              />
+              <button
+                v-for="(opt, idx) in data.theme.options"
+                :key="opt"
+                type="button"
+                role="radio"
+                class="theme-tri-opt"
+                :class="{ active: data.theme.value === opt }"
+                :aria-checked="data.theme.value === opt"
+                :aria-label="themeLabel(opt)"
+                :title="themeLabel(opt)"
+                :disabled="themeSaving"
+                @click="selectTheme(opt)"
+                @keydown="onThemeKeydown($event, idx)"
+              >
+                <AppIcon :name="themeIcon(opt)" :size="15" />
+                <span>{{ themeLabel(opt) }}</span>
+              </button>
+            </div>
           </section>
         </div>
 
@@ -1470,51 +1506,57 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
   color: var(--ok);
 }
 
-.theme-group {
+.theme-tri-toggle {
+  position: relative;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: var(--space-6);
-  padding: var(--space-4);
-  border-radius: var(--radius-8);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: var(--space-3);
+  border-radius: var(--radius-pill);
   border: 1px solid var(--line);
   background: var(--surface-2);
 }
 
-.theme-opt-btn {
+.theme-tri-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / 3);
+  height: calc(100% - 6px);
+  border-radius: var(--radius-pill);
+  background: var(--teal);
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--dur-18) ease;
+  pointer-events: none;
+}
+
+.theme-tri-opt {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 34px;
-  padding: 0;
-  border-radius: var(--radius-6);
-  border: 1px solid transparent;
+  gap: var(--space-6);
+  height: 32px;
+  padding: 0 var(--space-8);
+  border: none;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--muted);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-600);
   cursor: pointer;
-  transition:
-    background var(--dur-15) ease,
-    color var(--dur-15) ease,
-    border-color var(--dur-15) ease,
-    transform var(--dur-12) ease;
+  transition: color var(--dur-15) ease;
 }
 
-.theme-opt-btn:active:not(:disabled) {
-  transform: scale(0.97);
-}
-
-.theme-opt-btn:hover:not(:disabled):not(.active) {
-  background: var(--hover);
+.theme-tri-opt:hover:not(:disabled):not(.active) {
   color: var(--fg);
 }
 
-.theme-opt-btn.active {
-  border-color: var(--line);
-  background: var(--surface);
-  color: var(--accent);
-  box-shadow: var(--shadow-sm);
+.theme-tri-opt.active {
+  color: var(--accent-ink);
 }
 
-.theme-opt-btn:disabled {
+.theme-tri-opt:disabled {
   opacity: 0.6;
   cursor: default;
 }
@@ -2211,8 +2253,10 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
   .persona-error {
     animation: none;
   }
+  .theme-tri-thumb {
+    transition: none;
+  }
   .settings-retry-btn:active,
-  .theme-opt-btn:active,
   .handoff-opt-btn:active,
   .btn-primary-tg-icon:active,
   .btn-secondary-copy-icon:active,

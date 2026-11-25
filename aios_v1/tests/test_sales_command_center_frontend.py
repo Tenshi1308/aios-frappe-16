@@ -910,6 +910,21 @@ class TestUnifikasiRonde3Guards(unittest.TestCase):
 		self.assertIn("white-space: nowrap", label_match.group(1))
 		self.assertIn("text-overflow: ellipsis", label_match.group(1))
 
+	def test_theme_3pos_toggle_moved_to_design_tab(self) -> None:
+		settings_src = SETTINGS_WINDOW_VUE.read_text(encoding="utf-8")
+		general_section = settings_src.split("<!-- Halaman UMUM -->")[1].split("<!-- Halaman DESAIN -->")[0]
+		design_section = settings_src.split("<!-- Halaman DESAIN -->")[1].split("<!-- Halaman PERCAKAPAN -->")[0]
+
+		self.assertNotIn("Tema tampilan", general_section)
+		self.assertNotIn("theme-group", general_section)
+		self.assertNotIn("theme-opt-btn", settings_src)
+
+		self.assertIn("Tema tampilan", design_section)
+		self.assertIn('role="radiogroup"', design_section)
+		self.assertIn("theme-tri-toggle", design_section)
+		self.assertIn("theme-tri-thumb", design_section)
+		self.assertNotIn("tetap diatur terpisah pada halaman Umum", design_section)
+
 
 if __name__ == "__main__":
 	unittest.main()
