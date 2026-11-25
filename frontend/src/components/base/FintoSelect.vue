@@ -4,13 +4,20 @@ import AppIcon from './AppIcon.vue';
 
 // Dropdown kustom bergaya Finto: teal + dark + rounded, list dibatasi tinggi
 // layar dan di-scroll di dalam (bukan memanjang), dengan transisi motion Finto.
-const props = defineProps<{
-  modelValue: string | number;
-  options: Array<{ value: string | number; label: string }>;
-  ariaLabel: string;
-  disabled?: boolean;
-  icon?: string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    modelValue: string | number;
+    options: Array<{ value: string | number; label: string }>;
+    ariaLabel: string;
+    disabled?: boolean;
+    icon?: string;
+    multi?: boolean;
+    emptyLabel?: string;
+  }>(),
+  {
+    emptyLabel: 'Semua status',
+  },
+);
 
 const emit = defineEmits<{
   'update:modelValue': [value: string | number];
@@ -18,6 +25,7 @@ const emit = defineEmits<{
 
 const open = ref(false);
 const rootEl = ref<HTMLElement | null>(null);
+const popEl = ref<HTMLElement | null>(null);
 const listEl = ref<HTMLElement | null>(null);
 const triggerEl = ref<HTMLElement | null>(null);
 const popStyle = ref<Record<string, string>>({});
@@ -25,6 +33,29 @@ const popStyle = ref<Record<string, string>>({});
 const current = computed(
   () => props.options.find((o) => String(o.value) === String(props.modelValue)) ?? props.options[0],
 );
+
+const selectedSet = computed(() => {
+  if (!props.multi) return new Set<string>([String(props.modelValue)]);
+  const raw = String(props.modelValue ?? '');
+  return new Set(
+    raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+});
+
+function isSelected(value: string | number): boolean {
+  return selectedSet.value.has(String(value));
+}
+
+const displayLabel = computed(() => {
+  if (!props.multi) return current.value?.label ?? '';
+  const matched = props.options.filter((o) => selectedSet.value.has(String(o.value)));
+  if (matched.length === 0) return props.emptyLabel;
+  if (matched.length === 1) return matched[0].label;
+  return `${matched[0].label} +${matched.length - 1}`;
+});
 
 // Dropdown di-teleport ke <body> supaya tidak terpotong container
 // ber-overflow (mis. .settings-pane dengan overflow-y: auto).
@@ -65,12 +96,31 @@ function scrollToSelected() {
 }
 
 function pick(value: string | number) {
-  emit('update:modelValue', value);
-  open.value = false;
+  if (!props.multi) {
+    emit('update:modelValue', value);
+    open.value = false;
+    return;
+  }
+  const key = String(value);
+  const next = new Set(selectedSet.value);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  const ordered = props.options
+    .map((o) => String(o.value))
+    .filter((v) => next.has(v));
+  emit('update:modelValue', ordered.join(', '));
 }
 
 function onDocClick(e: MouseEvent) {
-  if (open.value && rootEl.value && !rootEl.value.contains(e.target as Node)) open.value = false;
+  const target = e.target as Node;
+  if (
+    open.value &&
+    rootEl.value &&
+    !rootEl.value.contains(target) &&
+    (!popEl.value || !popEl.value.contains(target))
+  ) {
+    open.value = false;
+  }
 }
 
 function onKeydown(e: KeyboardEvent) {
@@ -81,11 +131,14 @@ function onKeydown(e: KeyboardEvent) {
     }
     return;
   }
-  const idx = props.options.findIndex((o) => String(o.value) === String(props.modelValue));
   if (e.key === 'Escape') {
     e.preventDefault();
     open.value = false;
-  } else if (e.key === 'ArrowDown') {
+    return;
+  }
+  if (props.multi) return;
+  const idx = props.options.findIndex((o) => String(o.value) === String(props.modelValue));
+  if (e.key === 'ArrowDown') {
     e.preventDefault();
     const next = props.options[Math.min(props.options.length - 1, idx + 1)];
     if (next) emit('update:modelValue', next.value);
@@ -122,29 +175,47 @@ onBeforeUnmount(() => {
       @keydown="onKeydown"
     >
       <AppIcon v-if="icon" :name="icon" :size="13" />
-      <span class="finto-select-value">{{ current?.label ?? '' }}</span>
+      <span class="finto-select-value">{{ displayLabel }}</span>
       <AppIcon name="arrow-right" :size="12" class="finto-select-caret" />
     </button>
 
     <Teleport to="body">
     <Transition name="finto-select-pop">
-      <div v-if="open" class="finto-select-pop" :style="popStyle">
-        <ul ref="listEl" class="finto-select-list" role="listbox" :aria-label="ariaLabel">
+      <div v-if="open" ref="popEl" class="finto-select-pop" :style="popStyle">
+        <ul
+          ref="listEl"
+          class="finto-select-list"
+          role="listbox"
+          :aria-label="ariaLabel"
+          :aria-multiselectable="multi || undefined"
+        >
           <li
             v-for="opt in options"
             :key="String(opt.value)"
             role="option"
-            :aria-selected="String(opt.value) === String(modelValue)"
-            :class="{ 'is-selected': String(opt.value) === String(modelValue) }"
+            :aria-selected="isSelected(opt.value)"
+            :class="{ 'is-selected': isSelected(opt.value), 'is-multi': multi }"
             @click.stop="pick(opt.value)"
           >
-            <span>{{ opt.label }}</span>
-            <AppIcon
-              v-if="String(opt.value) === String(modelValue)"
-              name="check"
-              :size="12"
-              class="finto-select-check"
-            />
+            <template v-if="multi">
+              <span
+                class="finto-select-box"
+                :class="{ 'is-checked': isSelected(opt.value) }"
+                aria-hidden="true"
+              >
+                <AppIcon v-if="isSelected(opt.value)" name="check" :size="11" />
+              </span>
+              <span class="finto-select-opt-label">{{ opt.label }}</span>
+            </template>
+            <template v-else>
+              <span>{{ opt.label }}</span>
+              <AppIcon
+                v-if="isSelected(opt.value)"
+                name="check"
+                :size="12"
+                class="finto-select-check"
+              />
+            </template>
           </li>
         </ul>
       </div>
@@ -262,6 +333,39 @@ onBeforeUnmount(() => {
 
 .finto-select-check {
   flex: none;
+}
+
+.finto-select-list li.is-multi {
+  justify-content: flex-start;
+  gap: var(--space-8);
+}
+
+.finto-select-box {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--radius-4);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--accent-ink);
+  transition:
+    background var(--dur-12) ease,
+    border-color var(--dur-12) ease;
+}
+
+.finto-select-box.is-checked {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+
+.finto-select-opt-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Transisi buka/tutup sesuai motion Finto. */

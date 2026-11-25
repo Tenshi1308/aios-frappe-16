@@ -1030,6 +1030,16 @@ class TestUnifikasiRonde5_6Guards(unittest.TestCase):
 		self.assertIn("tabSubmit: true", dr_src)
 		self.assertIn("val[1] ?? start", dr_src)
 
+	def test_finto_select_supports_multi_checkbox_mode_with_honest_summary(self) -> None:
+		sel_src = (FRONTEND_SRC / "components" / "base" / "FintoSelect.vue").read_text(encoding="utf-8")
+		self.assertIn("multi?: boolean", sel_src)
+		self.assertIn("emptyLabel?: string", sel_src)
+		self.assertIn("finto-select-box", sel_src)
+		self.assertIn("popEl", sel_src)
+		self.assertIn("aria-multiselectable", sel_src)
+		self.assertIn("+${matched.length - 1}", sel_src)
+		self.assertIsNone(re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(", sel_src), "FintoSelect.vue contains hardcoded color")
+
 
 if __name__ == "__main__":
 	unittest.main()
