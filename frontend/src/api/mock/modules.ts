@@ -873,8 +873,8 @@ export async function regenerateClientStaffInvite(
 
 const MOCK_DETECTOR_SCHEDULES: DetectorSchedule[] = [
   { detector_key: 'quotation_followup', label: 'Follow-up Penawaran', enabled: 1, frequency: 'daily', run_hour: 6, day_of_week: '' },
-  { detector_key: 'so_fulfillment', label: 'Monitor Pengiriman SO', enabled: 1, frequency: 'daily', run_hour: 6, day_of_week: '' },
-  { detector_key: 'delivered_unbilled', label: 'Surat Jalan Belum Ditagih', enabled: 1, frequency: 'daily', run_hour: 6, day_of_week: '' },
+  { detector_key: 'so_fulfillment', label: 'Pengiriman SO', enabled: 1, frequency: 'daily', run_hour: 6, day_of_week: '' },
+  { detector_key: 'delivered_unbilled', label: 'Surat Jalan', enabled: 1, frequency: 'daily', run_hour: 6, day_of_week: '' },
   { detector_key: 'churn_reactivation', label: 'Churn & Reaktivasi', enabled: 1, frequency: 'weekly', run_hour: 7, day_of_week: 'Monday' },
   { detector_key: 'purchase_pattern_reorder', label: 'Pola Pembelian', enabled: 1, frequency: 'weekly', run_hour: 7, day_of_week: 'Monday' },
   { detector_key: 'pricing_discount_anomaly', label: 'Anomali Harga', enabled: 1, frequency: 'daily', run_hour: 8, day_of_week: '' },

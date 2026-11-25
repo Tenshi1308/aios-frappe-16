@@ -885,6 +885,31 @@ class TestUnifikasiRonde3Guards(unittest.TestCase):
 		self.assertIn("or_filters", desktop_api_src)
 		self.assertIn('search_fields', desktop_api_src)
 
+	def test_shortened_detector_labels_in_registries_and_mock(self) -> None:
+		sp_src = (REPO_ROOT / "aios_v1" / "lib" / "sales_proactive.py").read_text(encoding="utf-8")
+		labels_block = sp_src.split("_DETECTOR_LABELS = (")[1].split("\n)\n")[0]
+		schedule_block = sp_src.split("_DEFAULT_SCHEDULE = {")[1].split("\n}\n")[0]
+		for block in (labels_block, schedule_block):
+			self.assertIn("Pengiriman SO", block)
+			self.assertIn("Surat Jalan", block)
+			self.assertNotIn("Monitor Pengiriman SO", block)
+			self.assertNotIn("Surat Jalan Belum Ditagih", block)
+
+		mock_src = MOCK_MODULES_TS.read_text(encoding="utf-8")
+		self.assertIn("label: 'Pengiriman SO'", mock_src)
+		self.assertIn("label: 'Surat Jalan'", mock_src)
+		self.assertNotIn("Monitor Pengiriman SO", mock_src)
+		self.assertNotIn("Surat Jalan Belum Ditagih", mock_src)
+
+		cmd_src = DOMAIN_COMMAND_SECTION_VUE.read_text(encoding="utf-8")
+		self.assertIn(':title="formatDetectorChipFull(det)"', cmd_src)
+		base_src = BASE_CSS.read_text(encoding="utf-8")
+		label_match = re.search(r"\.domain-detector-label\s*\{([^}]*)\}", base_src, re.DOTALL)
+		self.assertIsNotNone(label_match)
+		assert label_match is not None
+		self.assertIn("white-space: nowrap", label_match.group(1))
+		self.assertIn("text-overflow: ellipsis", label_match.group(1))
+
 
 if __name__ == "__main__":
 	unittest.main()

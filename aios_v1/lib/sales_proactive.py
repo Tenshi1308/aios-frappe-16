@@ -410,8 +410,8 @@ def _insert_desk_insight_message(user: str, content: str, insight_date: str | No
 
 _DETECTOR_LABELS = (
     ("quotation_followup", "Follow-up Penawaran"),
-    ("so_fulfillment", "Monitor Pengiriman SO"),
-    ("delivered_unbilled", "Surat Jalan Belum Ditagih"),
+    ("so_fulfillment", "Pengiriman SO"),
+    ("delivered_unbilled", "Surat Jalan"),
     ("churn_reactivation", "Churn & Reaktivasi"),
     ("purchase_pattern_reorder", "Pola Pembelian"),
     ("pricing_discount_anomaly", "Anomali Harga"),
@@ -1794,8 +1794,8 @@ def is_detector_due(setting: dict, now_dt=None) -> bool:
 
 _DEFAULT_SCHEDULE = {
     "quotation_followup": ("Follow-up Penawaran", 6),
-    "so_fulfillment": ("Monitor Pengiriman SO", 6),
-    "delivered_unbilled": ("Surat Jalan Belum Ditagih", 6),
+    "so_fulfillment": ("Pengiriman SO", 6),
+    "delivered_unbilled": ("Surat Jalan", 6),
     "churn_reactivation": ("Churn & Reaktivasi", 7),
     "purchase_pattern_reorder": ("Pola Pembelian", 7),
     "pricing_discount_anomaly": ("Anomali Harga", 8),
