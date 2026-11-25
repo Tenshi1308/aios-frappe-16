@@ -1013,6 +1013,16 @@ class TestUnifikasiRonde5_6Guards(unittest.TestCase):
 		for selector in (".dp--action-row", ".dp--action-select", ".dp--action-cancel"):
 			self.assertIn(selector, base_src, f"base.css missing Finto action-row style for {selector}")
 
+	def test_datepicker_has_compact_preset_dates_inside_calendar(self) -> None:
+		dr_src = (FRONTEND_SRC / "components" / "base" / "FintoDateRange.vue").read_text(encoding="utf-8")
+		self.assertIn(':preset-dates="presetDates"', dr_src)
+		for label in ("Hari ini", "7 hari", "Bulan ini", "Bulan lalu"):
+			self.assertIn(f"'{label}'", dr_src)
+
+		base_src = BASE_CSS.read_text(encoding="utf-8")
+		for selector in (".dp--preset-dates", ".dp--preset-range"):
+			self.assertIn(selector, base_src, f"base.css missing Finto preset style for {selector}")
+
 
 if __name__ == "__main__":
 	unittest.main()

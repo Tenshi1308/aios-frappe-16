@@ -30,6 +30,24 @@ const isDark = computed(
     (currentTheme.value === 'Automatic' && systemPrefersDark.value),
 );
 
+const presetDates = computed(() => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const d = now.getDate();
+  const today = new Date(y, m, d);
+  const sevenDaysAgo = new Date(y, m, d - 6);
+  const monthStart = new Date(y, m, 1);
+  const prevMonthStart = new Date(y, m - 1, 1);
+  const prevMonthEnd = new Date(y, m, 0);
+  return [
+    { label: 'Hari ini', value: [today, today] },
+    { label: '7 hari', value: [sevenDaysAgo, today] },
+    { label: 'Bulan ini', value: [monthStart, today] },
+    { label: 'Bulan lalu', value: [prevMonthStart, prevMonthEnd] },
+  ];
+});
+
 const internalRange = ref<[string, string] | null>(
   props.dateFrom || props.dateTo ? [props.dateFrom || props.dateTo, props.dateTo || props.dateFrom] : null,
 );
@@ -68,6 +86,7 @@ function onRangeUpdate(val: [string, string] | string[] | null) {
     <VueDatePicker
       :model-value="internalRange"
       :range="{ partialRange: true }"
+      :preset-dates="presetDates"
       :action-row="{
         showSelect: true,
         showCancel: true,
