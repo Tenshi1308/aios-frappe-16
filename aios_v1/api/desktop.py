@@ -333,11 +333,7 @@ def _server_filters(module: dict, company_id: str, client_filters: dict | None =
         frappe.throw("Cakupan company tidak dapat dipastikan.", frappe.ValidationError)
     if client_filters:
         filters.update(client_filters)
-    return filters, or_filters
-
-
-def _read_filters(module: dict, value) -> dict:
-    return _read_filter_query(module, value)[0]
+    return filters
 
 
 def _page_values(page, page_size) -> tuple[int, int]:
