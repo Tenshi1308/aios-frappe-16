@@ -959,6 +959,15 @@ class TestUnifikasiRonde4Guards(unittest.TestCase):
 		self.assertIn("var(--radius-6)", trigger_block)
 		self.assertNotIn("var(--radius-pill)", trigger_block)
 
+	def test_accent_ink_token_defined_for_all_themes(self) -> None:
+		tokens_src = TOKENS_CSS.read_text(encoding="utf-8")
+		matches = re.findall(r"--accent-ink\s*:", tokens_src)
+		self.assertGreaterEqual(
+			len(matches),
+			6,
+			f"Expected --accent-ink in all 6 theme blocks in tokens.css, found {len(matches)}",
+		)
+
 
 if __name__ == "__main__":
 	unittest.main()

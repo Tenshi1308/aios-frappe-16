@@ -20,6 +20,7 @@
   --accent-strong: #a8650a;
   --accent-soft: rgba(201, 125, 18, 0.13);
   --on-accent: #1b1206;
+  --accent-ink: #ffffff;
   /* Teal aksen kontrol (dropdown Insight Proaktif) — selaras --wall-2. */
   --teal: #0f766e;
   --teal-strong: #0b5d56;
@@ -217,6 +218,11 @@
     --accent-strong: #f6bb63;
     --accent-soft: rgba(240, 164, 58, 0.16);
     --on-accent: #1b1206;
+    --accent-ink: #0b131b;
+    --teal: #2dd4bf;
+    --teal-strong: #5eead4;
+    --teal-soft: rgba(45, 212, 191, 0.16);
+    --teal-line: rgba(45, 212, 191, 0.32);
     --ok: #43c08a;
     --ok-soft: rgba(67, 192, 138, 0.14);
     --warn: #f0b443;
@@ -267,6 +273,7 @@
   --accent-strong: #f6bb63;
   --accent-soft: rgba(240, 164, 58, 0.16);
   --on-accent: #1b1206;
+  --accent-ink: #0b131b;
   --teal: #2dd4bf;
   --teal-strong: #5eead4;
   --teal-soft: rgba(45, 212, 191, 0.16);
@@ -363,6 +370,7 @@
   --accent-strong: #0b4fd4;
   --accent-soft: rgba(14, 99, 255, 0.12);
   --on-accent: #f3f7fb;
+  --accent-ink: #ffffff;
   --agent-accent-sales: var(--fos-blue);
   --agent-accent-finance: var(--fos-cyan);
   --agent-accent-accounting: var(--fos-violet);
@@ -461,6 +469,7 @@
     --accent-strong: #00d4c8;
     --accent-soft: rgba(0, 212, 200, 0.16);
     --on-accent: #f3f7fb;
+    --accent-ink: #06111f;
     --hover: rgba(255, 255, 255, 0.07);
     --press: rgba(255, 255, 255, 0.12);
     --boot-bg:
@@ -529,6 +538,7 @@
   --accent-strong: #00d4c8;
   --accent-soft: rgba(0, 212, 200, 0.16);
   --on-accent: #f3f7fb;
+  --accent-ink: #06111f;
   --hover: rgba(255, 255, 255, 0.07);
   --press: rgba(255, 255, 255, 0.12);
   --boot-bg:
