@@ -24,7 +24,7 @@ const BASE_TABS: MenuTab[] = [
   { id: 'design', label: 'Desain', icon: 'desk' },
   { id: 'conversation', label: 'Percakapan', icon: 'arrow-right' },
   { id: 'connector', label: 'Konektor', icon: 'link' },
-  { id: 'personalization', label: 'Personalisasi', icon: 'sparkle' },
+  { id: 'personalization', label: 'Personalisasi', icon: 'sliders' },
 ];
 
 const OWNER_TABS: MenuTab[] = [
@@ -44,7 +44,7 @@ const PROACTIVE_TAB: MenuTab = {
 const PET_TAB: MenuTab = {
   id: 'pet',
   label: 'Pet Fino',
-  icon: 'sparkle',
+  icon: 'paw',
 };
 
 const THEME_LABELS: Record<SettingsTheme, string> = {

@@ -938,6 +938,17 @@ class TestUnifikasiRonde3Guards(unittest.TestCase):
 		self.assertIn("isResetUnscheduled", quota_section)
 		self.assertIn("isWaitingNextReset", quota_section)
 
+	def test_distinct_settings_nav_icons_registered_in_app_icon(self) -> None:
+		settings_src = SETTINGS_WINDOW_VUE.read_text(encoding="utf-8")
+		self.assertIn("id: 'personalization', label: 'Personalisasi', icon: 'sliders'", settings_src)
+		self.assertIn("id: 'proactive',\n  label: 'Insight Proaktif',\n  icon: 'sparkle'", settings_src)
+		self.assertIn("id: 'pet',\n  label: 'Pet Fino',\n  icon: 'paw'", settings_src)
+
+		app_icon_src = (FRONTEND_SRC / "components" / "base" / "AppIcon.vue").read_text(encoding="utf-8")
+		self.assertIn("sliders:", app_icon_src)
+		self.assertIn("paw:", app_icon_src)
+		self.assertIn("sparkle:", app_icon_src)
+
 
 if __name__ == "__main__":
 	unittest.main()
