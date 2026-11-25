@@ -116,7 +116,7 @@ onMounted(() => {
           <span class="files-crumb-current">{{ selectedConversationTitle }}</span>
         </template>
       </nav>
-      <button class="files-refresh" type="button" :disabled="chat.myFilesLoading" @click="refreshFiles">
+      <button class="desk-refresh" type="button" :disabled="chat.myFilesLoading" @click="refreshFiles">
         <AppIcon name="refresh" :size="14" :class="{ spin: chat.myFilesLoading }" />
         Refresh
       </button>
@@ -219,7 +219,6 @@ onMounted(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.files-refresh,
 .files-tree-branch,
 .files-tree-conversation,
 .files-row {
@@ -228,27 +227,8 @@ onMounted(() => {
   font: inherit;
   cursor: pointer;
 }
-.files-refresh {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-6);
-  padding: var(--space-5) var(--space-9);
-  border-color: var(--line);
-  border-radius: var(--radius-6);
-  background: var(--surface-2);
-  font-size: var(--fs-11);
-  transition: background var(--dur-15) ease, opacity var(--dur-15) ease, transform var(--dur-12) ease;
-}
-.files-refresh:active:not(:disabled) {
-  transform: scale(0.97);
-}
-.files-refresh:hover:not(:disabled),
 .files-row:hover {
   background: var(--hover);
-}
-.files-refresh:disabled {
-  cursor: wait;
-  opacity: 0.65;
 }
 .files-layout {
   display: grid;
@@ -353,9 +333,6 @@ onMounted(() => {
 @media (prefers-reduced-motion: reduce) {
   .files-error {
     animation: none;
-  }
-  .files-refresh:active {
-    transform: none;
   }
 }
 .files-row > span:not(.files-name) {

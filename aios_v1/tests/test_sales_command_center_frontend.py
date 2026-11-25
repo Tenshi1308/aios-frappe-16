@@ -686,5 +686,35 @@ class TestSalesCommandCenterPaginationContract(unittest.TestCase):
 			self.assertNotIn("/app/", content, f"Forbidden /app/ redirect found in {vue_path}")
 
 
+class TestUnifikasiRonde2Guards(unittest.TestCase):
+	"""Permanent static pytest guards for Finto Desk UI unification (Ronde 2)."""
+
+	def test_unified_desk_refresh_button_and_refresh_icon(self) -> None:
+		base_src = BASE_CSS.read_text(encoding="utf-8")
+		self.assertIn(".desk-refresh", base_src)
+		self.assertIn(".desk-refresh.is-icon", base_src)
+		for legacy_css in (".domain-refresh", ".doc-refresh"):
+			self.assertNotIn(legacy_css, base_src, f"Legacy {legacy_css} still in base.css")
+
+		for path, forbidden_cls in (
+			(MODULE_WINDOW_VUE, ".mod-refresh"),
+			(FRONTEND_SRC / "components" / "windows" / "FilesWindow.vue", ".files-refresh"),
+			(SETTINGS_WINDOW_VUE, ".settings-refresh-btn"),
+			(CHANNEL_FLAGS_WINDOW_VUE, ".cf-btn {"),
+		):
+			src = path.read_text(encoding="utf-8")
+			self.assertIn("desk-refresh", src, f"{path.name} missing desk-refresh")
+			self.assertNotIn(forbidden_cls, src, f"{path.name} still defines {forbidden_cls}")
+
+		for icon_win in (PENDING_DRAFTS_WINDOW_VUE, CHANNEL_FLAGS_WINDOW_VUE):
+			src = icon_win.read_text(encoding="utf-8")
+			self.assertIn("desk-refresh is-icon", src, f"{icon_win.name} missing desk-refresh is-icon")
+			self.assertIn('name="refresh"', src, f"{icon_win.name} must use refresh icon")
+			self.assertNotIn('name="history"', src, f"{icon_win.name} still uses history icon")
+
+		cf_src = CHANNEL_FLAGS_WINDOW_VUE.read_text(encoding="utf-8")
+		self.assertNotIn('button-class="cf-btn"', cf_src)
+
+
 if __name__ == "__main__":
 	unittest.main()

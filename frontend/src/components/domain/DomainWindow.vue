@@ -181,7 +181,7 @@ onMounted(() => {
         </div>
       </div>
       <button
-        class="domain-refresh"
+        class="desk-refresh"
         type="button"
         :disabled="isRefreshing"
         aria-label="Muat ulang bidang"

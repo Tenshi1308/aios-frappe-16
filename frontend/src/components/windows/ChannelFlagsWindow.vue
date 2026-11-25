@@ -151,8 +151,15 @@ onUnmounted(() => window.clearInterval(timer));
       <span>
         <b>{{ badge }}</b> item menunggu ditinjau ({{ flagTotal }} percakapan ditandai, {{ orderTotal }} draf pesanan).
       </span>
-      <button class="cf-btn" aria-label="Muat ulang" :disabled="loading" @click="load()">
-        <AppIcon name="history" :size="15" />
+      <button
+        type="button"
+        class="desk-refresh is-icon"
+        aria-label="Muat ulang"
+        title="Muat ulang"
+        :disabled="loading"
+        @click="load()"
+      >
+        <AppIcon name="refresh" :size="15" :class="{ spin: loading }" />
       </button>
     </div>
 
@@ -161,7 +168,6 @@ onUnmounted(() => window.clearInterval(timer));
       :message="error"
       :loading="loading"
       container-class="cf-error"
-      button-class="cf-btn"
       @retry="load()"
     />
 
@@ -249,24 +255,6 @@ onUnmounted(() => window.clearInterval(timer));
   color: var(--muted);
   font-size: var(--fs-12);
   flex-shrink: 0;
-}
-.cf-btn {
-  display: inline-flex;
-  align-items: center;
-  padding: var(--space-4) var(--space-8);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-6);
-  background: var(--surface-2);
-  color: var(--fg);
-  font-size: var(--fs-12);
-  cursor: pointer;
-  transition: background var(--dur-15) ease, opacity var(--dur-15) ease, transform var(--dur-12) ease;
-}
-.cf-btn:active:not(:disabled) {
-  transform: scale(0.97);
-}
-.cf-btn:hover:not(:disabled) {
-  background: var(--hover);
 }
 .cf-error {
   display: flex;
@@ -403,7 +391,6 @@ onUnmounted(() => window.clearInterval(timer));
   .cf-error {
     animation: none;
   }
-  .cf-btn:active,
   .cf-btn-open:active,
   .cf-close:active {
     transform: none;

@@ -205,7 +205,7 @@ async function onChangePage(targetPage: number) {
         </div>
       </div>
       <button
-        class="mod-refresh"
+        class="desk-refresh"
         type="button"
         :disabled="loading"
         aria-label="Muat ulang modul"
@@ -368,29 +368,6 @@ async function onChangePage(targetPage: number) {
   color: var(--muted);
   font-size: var(--fs-11-5);
 }
-.mod-refresh {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-6);
-  padding: var(--space-6) var(--space-10);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-8);
-  background: var(--surface-2);
-  color: var(--fg);
-  font-size: var(--fs-12);
-  font-weight: var(--fw-600);
-  transition: background var(--dur-15) ease, opacity var(--dur-15) ease, transform var(--dur-12) ease;
-}
-.mod-refresh:active:not(:disabled) {
-  transform: scale(0.97);
-}
-.mod-refresh:hover:not(:disabled) {
-  background: var(--hover);
-}
-.mod-refresh:disabled {
-  opacity: 0.65;
-  cursor: wait;
-}
 .mod-banner {
   display: flex;
   align-items: center;
@@ -517,9 +494,6 @@ async function onChangePage(targetPage: number) {
   .mod-error,
   .mod-filter-error {
     animation: none;
-  }
-  .mod-refresh:active {
-    transform: none;
   }
 }
 </style>

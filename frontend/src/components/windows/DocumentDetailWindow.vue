@@ -139,7 +139,7 @@ function onAskAgent() {
         </div>
       </div>
       <button
-        class="doc-refresh"
+        class="desk-refresh"
         type="button"
         :disabled="loading"
         aria-label="Muat ulang dokumen"

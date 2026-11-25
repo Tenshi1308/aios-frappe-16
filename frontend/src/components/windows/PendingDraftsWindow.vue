@@ -127,12 +127,13 @@ onMounted(() => {
       <span>Draft menunggu persetujuanmu — aksi tulis ke ERPNext hanya jalan setelah kamu setujui.</span>
       <button
         type="button"
-        class="icon-btn"
+        class="desk-refresh is-icon"
         aria-label="Muat ulang daftar"
+        title="Muat ulang daftar"
         :disabled="isLoading"
         @click="reloadActive()"
       >
-        <AppIcon name="history" :size="15" />
+        <AppIcon name="refresh" :size="15" :class="{ spin: isLoading }" />
       </button>
     </div>
 

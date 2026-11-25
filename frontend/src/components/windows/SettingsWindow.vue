@@ -593,7 +593,7 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
         <div class="settings-nav-footer">
           <button
             type="button"
-            class="settings-refresh-btn"
+            class="desk-refresh is-icon"
             :disabled="loading"
             aria-label="Muat ulang pengaturan"
             title="Muat ulang pengaturan"
@@ -1334,7 +1334,6 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
   box-sizing: border-box;
 }
 
-.settings-refresh-btn,
 .settings-retry-btn {
   display: inline-flex;
   align-items: center;
@@ -1349,19 +1348,12 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
   transition: background var(--dur-15) ease, transform var(--dur-12) ease;
 }
 
-.settings-refresh-btn:active:not(:disabled),
 .settings-retry-btn:active:not(:disabled) {
   transform: scale(0.95);
 }
 
-.settings-refresh-btn:hover:not(:disabled),
 .settings-retry-btn:hover {
   background: var(--hover);
-}
-
-.settings-refresh-btn:disabled {
-  opacity: 0.6;
-  cursor: default;
 }
 
 .settings-error {
@@ -2273,7 +2265,6 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
   .persona-error {
     animation: none;
   }
-  .settings-refresh-btn:active,
   .settings-retry-btn:active,
   .theme-opt-btn:active,
   .handoff-opt-btn:active,
