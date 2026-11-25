@@ -848,6 +848,43 @@ class TestUnifikasiRonde3Guards(unittest.TestCase):
 		self.assertIn("width: 100%", prompts_match.group(1))
 		self.assertIn("margin-inline: auto", prompts_match.group(1))
 
+	def test_compact_module_filters_and_400ms_debounce(self) -> None:
+		pkg = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))
+		self.assertIn("@vuepic/vue-datepicker", pkg.get("dependencies", {}))
+
+		date_range_vue = FRONTEND_SRC / "components" / "base" / "FintoDateRange.vue"
+		self.assertTrue(date_range_vue.exists(), "FintoDateRange.vue missing")
+		dr_src = date_range_vue.read_text(encoding="utf-8")
+		self.assertIn("@vuepic/vue-datepicker", dr_src)
+		self.assertIn("teleport", dr_src)
+		self.assertIn(":dark", dr_src)
+		self.assertIn("text-input", dr_src)
+		self.assertEqual(COLOR_LITERAL_RE.findall(dr_src), [])
+
+		mod_src = MODULE_WINDOW_VUE.read_text(encoding="utf-8")
+		self.assertIn("<FintoDateRange", mod_src)
+		self.assertIn("<FintoSelect", mod_src)
+		self.assertNotIn('type="date"', mod_src)
+		self.assertNotIn(":type=\"f.type === 'date'", mod_src)
+		self.assertNotIn(">Terapkan<", mod_src)
+		self.assertNotIn(">\n            Reset\n", mod_src)
+		self.assertIn('name="x"', mod_src)
+		self.assertIn("400", mod_src)
+
+		search_src = (FRONTEND_SRC / "components" / "shell" / "SearchFlyout.vue").read_text(encoding="utf-8")
+		self.assertIn("400", search_src)
+		self.assertNotIn("180", search_src)
+
+		dm_src = (REPO_ROOT / "aios_v1" / "lib" / "desktop_modules.py").read_text(encoding="utf-8")
+		self.assertIn('"type": "date_range"', dm_src)
+		self.assertIn('"type": "select"', dm_src)
+		self.assertIn('"key": "q"', dm_src)
+		self.assertIn("frappe.get_meta", dm_src)
+
+		desktop_api_src = (REPO_ROOT / "aios_v1" / "api" / "desktop.py").read_text(encoding="utf-8")
+		self.assertIn("or_filters", desktop_api_src)
+		self.assertIn('search_fields', desktop_api_src)
+
 
 if __name__ == "__main__":
 	unittest.main()

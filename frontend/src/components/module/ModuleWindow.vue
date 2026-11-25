@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useModulesStore } from '../../stores/modules';
 import type {
   ModuleCard,
@@ -14,6 +14,8 @@ import { currentBrand } from '../../utils/theme';
 import fintoAnalyzeDataImg from '../../assets/branding/finto-analyze-data-transparent.png';
 import AppIcon from '../base/AppIcon.vue';
 import ErrorState from '../base/ErrorState.vue';
+import FintoDateRange from '../base/FintoDateRange.vue';
+import FintoSelect from '../base/FintoSelect.vue';
 import PaginationBar from '../base/PaginationBar.vue';
 
 const isFintoBrand = computed(() => currentBrand.value === 'finto');
@@ -21,13 +23,17 @@ const isFintoBrand = computed(() => currentBrand.value === 'finto');
 const props = defineProps<{ moduleKey: string }>();
 
 const modules = useModulesStore();
+const FILTER_DEBOUNCE_MS = 400;
+let filterTimer: number | undefined;
 
-const filterDraft = reactive<Record<ModuleFilterKey, string>>({
+const filterDraft = reactive<Record<string, string>>({
   date_from: '',
   date_to: '',
+  date_range: '',
   status: '',
   party: '',
   name: '',
+  q: '',
   preset: '',
 });
 const filterError = ref('');
@@ -56,24 +62,40 @@ const cardCurrency = computed(() => {
 
 function syncDraftFromStore() {
   filterError.value = '';
-  const saved = entry.value?.filters ?? {};
+  const saved = (entry.value?.filters ?? {}) as Record<string, string | undefined>;
   filterDraft.date_from = saved.date_from ?? '';
   filterDraft.date_to = saved.date_to ?? '';
   filterDraft.status = saved.status ?? '';
   filterDraft.party = saved.party ?? '';
   filterDraft.name = saved.name ?? '';
+  filterDraft.q = saved.q ?? '';
   filterDraft.preset = '';
+  for (const def of filterDefs.value) {
+    if (def.type !== 'date_range' && !(def.key in filterDraft)) {
+      filterDraft[def.key] = saved[def.key] ?? '';
+    } else if (def.type === 'text' && saved[def.key] !== undefined) {
+      filterDraft[def.key] = saved[def.key] ?? '';
+    }
+  }
 }
 
 watch(
   () => props.moduleKey,
   (key) => {
+    if (filterTimer) {
+      window.clearTimeout(filterTimer);
+      filterTimer = undefined;
+    }
     syncDraftFromStore();
     if (!modules.dataFor(key) && !modules.isLoadingKey(key)) {
       void modules.refreshModule(key, { page: 1, filters: {} });
     }
   },
 );
+
+onUnmounted(() => {
+  if (filterTimer) window.clearTimeout(filterTimer);
+});
 
 watch(
   () => entry.value?.filters,
@@ -130,17 +152,57 @@ function formatCell(row: ModuleRow, col: ModuleColumn): string {
 function currentFiltersPayload(): ModuleFilters {
   const payload: ModuleFilters = {};
   for (const def of filterDefs.value) {
+    if (def.type === 'date_range') {
+      const from = filterDraft.date_from?.trim();
+      const to = filterDraft.date_to?.trim();
+      if (from) payload.date_from = from;
+      if (to) payload.date_to = to;
+      continue;
+    }
     const val = filterDraft[def.key]?.trim();
-    if (val) payload[def.key] = val;
+    if (val) (payload as Record<string, string>)[def.key] = val;
   }
   return payload;
 }
 
 function hasActiveFilter(): boolean {
-  return filterDefs.value.some((def) => !!filterDraft[def.key]?.trim());
+  return filterDefs.value.some((def) => {
+    if (def.type === 'date_range') {
+      return Boolean(filterDraft.date_from?.trim() || filterDraft.date_to?.trim());
+    }
+    return Boolean(filterDraft[def.key]?.trim());
+  });
+}
+
+function statusOptionsFor(def: ModuleFilterDef) {
+  return [{ value: '', label: 'Semua status' }, ...(def.options ?? [])];
+}
+
+function onDateRangeUpdate(range: { dateFrom: string; dateTo: string }) {
+  filterDraft.date_from = range.dateFrom;
+  filterDraft.date_to = range.dateTo;
+  void onApplyFilter();
+}
+
+function onSelectFilterChange(key: ModuleFilterKey, val: string) {
+  filterDraft[key] = val;
+  void onApplyFilter();
+}
+
+function onTextFilterInput() {
+  filterError.value = '';
+  if (filterTimer) window.clearTimeout(filterTimer);
+  filterTimer = window.setTimeout(() => {
+    filterTimer = undefined;
+    void onApplyFilter();
+  }, FILTER_DEBOUNCE_MS);
 }
 
 async function onApplyFilter() {
+  if (filterTimer) {
+    window.clearTimeout(filterTimer);
+    filterTimer = undefined;
+  }
   const dFrom = filterDraft.date_from?.trim();
   const dTo = filterDraft.date_to?.trim();
   if (dFrom && dTo && dFrom > dTo) {
@@ -152,8 +214,14 @@ async function onApplyFilter() {
 }
 
 async function onResetFilter() {
+  if (filterTimer) {
+    window.clearTimeout(filterTimer);
+    filterTimer = undefined;
+  }
   filterError.value = '';
   filterDraft.preset = '';
+  filterDraft.date_from = '';
+  filterDraft.date_to = '';
   for (const def of filterDefs.value) {
     filterDraft[def.key] = '';
   }
@@ -249,28 +317,44 @@ async function onChangePage(targetPage: number) {
       >
         <label v-for="f in filterDefs" :key="f.key" class="mod-filter-field">
           <span>{{ f.label }}</span>
+          <FintoDateRange
+            v-if="f.type === 'date_range'"
+            :date-from="filterDraft.date_from"
+            :date-to="filterDraft.date_to"
+            :disabled="loading"
+            :aria-label="f.label"
+            @update:range="onDateRangeUpdate"
+            @error="filterError = $event"
+          />
+          <FintoSelect
+            v-else-if="f.type === 'select'"
+            :model-value="filterDraft[f.key]"
+            :options="statusOptionsFor(f)"
+            :ariaLabel="f.label"
+            :disabled="loading"
+            @update:model-value="onSelectFilterChange(f.key, String($event))"
+          />
           <input
+            v-else
             v-model="filterDraft[f.key]"
-            :type="f.type === 'date' ? 'date' : 'text'"
+            type="text"
             :placeholder="f.label"
             :aria-label="f.label"
-            :max="f.key === 'date_from' && filterDraft.date_to ? filterDraft.date_to : undefined"
-            :min="f.key === 'date_to' && filterDraft.date_from ? filterDraft.date_from : undefined"
-            @input="filterError = ''"
+            @input="onTextFilterInput"
+            @keydown.enter.prevent="onApplyFilter"
           />
         </label>
-        <div class="mod-filter-actions">
-          <button class="btn agent" type="submit" :disabled="loading">Terapkan</button>
-          <button
-            v-if="hasActiveFilter()"
-            class="btn ghost"
-            type="button"
-            :disabled="loading"
-            @click="onResetFilter"
-          >
-            Reset
-          </button>
-        </div>
+        <button
+          v-if="hasActiveFilter()"
+          class="btn ghost mod-filter-reset"
+          type="button"
+          :disabled="loading"
+          title="Reset filter"
+          aria-label="Reset filter"
+          @click="onResetFilter"
+        >
+          <AppIcon name="x" :size="14" />
+        </button>
         <div v-if="filterError" class="mod-filter-error" role="alert">
           {{ filterError }}
         </div>
@@ -447,10 +531,13 @@ async function onChangePage(targetPage: number) {
   font-size: var(--fs-12);
   transition: border-color var(--dur-15) ease;
 }
-.mod-filter-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-6);
+.mod-filter-reset {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
 }
 .mod-filter-error {
   width: 100%;

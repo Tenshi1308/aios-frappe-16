@@ -2748,6 +2748,50 @@ textarea {
 .desk-banner.desk-error {
   animation: fade var(--dur-30) ease;
 }
+.finto-date-range {
+  width: 100%;
+}
+.finto-date-range .dp__input {
+  height: 32px;
+  padding: var(--space-5) var(--space-8) var(--space-5) 30px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-6);
+  background: var(--surface);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: var(--fs-12);
+}
+.finto-date-range .dp__input:focus {
+  border-color: var(--accent);
+}
+.dp__theme_light,
+.dp__theme_dark {
+  --dp-background-color: var(--surface);
+  --dp-text-color: var(--fg);
+  --dp-hover-color: var(--hover);
+  --dp-hover-text-color: var(--fg);
+  --dp-hover-icon-color: var(--fg);
+  --dp-primary-color: var(--accent-strong);
+  --dp-primary-disabled-color: var(--muted);
+  --dp-primary-text-color: var(--accent-ink);
+  --dp-secondary-color: var(--muted);
+  --dp-border-color: var(--line);
+  --dp-menu-border-color: var(--line);
+  --dp-border-color-hover: var(--accent);
+  --dp-border-color-focus: var(--accent);
+  --dp-disabled-color: var(--surface-2);
+  --dp-scroll-bar-background: var(--surface-2);
+  --dp-scroll-bar-color: var(--line-2);
+  --dp-success-color: var(--good);
+  --dp-danger-color: var(--bad);
+  --dp-highlight-color: var(--accent-soft);
+  --dp-range-between-dates-background-color: var(--accent-soft);
+  --dp-range-between-dates-text-color: var(--fg);
+  --dp-range-between-border-color: transparent;
+  --dp-font-family: inherit;
+  --dp-font-size: var(--fs-12);
+  --dp-border-radius: var(--radius-8);
+}
 .desk-state {
   flex: 1;
   display: grid;

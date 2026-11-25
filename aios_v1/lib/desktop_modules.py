@@ -26,11 +26,9 @@ _MODULES = (
             },
         ),
         "filters": (
-            {"key": "date_from", "label": "Dari tanggal", "type": "date"},
-            {"key": "date_to", "label": "Sampai tanggal", "type": "date"},
-            {"key": "status", "label": "Status", "type": "text"},
-            {"key": "party", "label": "Customer", "type": "text"},
-            {"key": "name", "label": "Nomor", "type": "text"},
+            {"key": "date_range", "label": "Tanggal", "type": "date_range"},
+            {"key": "status", "label": "Status", "type": "select"},
+            {"key": "q", "label": "Cari ID / Customer", "type": "text"},
         ),
         "filter_fields": {
             "date_from": {"field": "posting_date", "operator": ">="},
@@ -82,11 +80,9 @@ _MODULES = (
             },
         ),
         "filters": (
-            {"key": "date_from", "label": "Dari tanggal", "type": "date"},
-            {"key": "date_to", "label": "Sampai tanggal", "type": "date"},
-            {"key": "status", "label": "Status", "type": "text"},
-            {"key": "party", "label": "Customer", "type": "text"},
-            {"key": "name", "label": "Nomor", "type": "text"},
+            {"key": "date_range", "label": "Tanggal", "type": "date_range"},
+            {"key": "status", "label": "Status", "type": "select"},
+            {"key": "q", "label": "Cari ID / Customer", "type": "text"},
         ),
         "filter_fields": {
             "date_from": {"field": "transaction_date", "operator": ">="},
@@ -138,11 +134,9 @@ _MODULES = (
             },
         ),
         "filters": (
-            {"key": "date_from", "label": "Dari tanggal", "type": "date"},
-            {"key": "date_to", "label": "Sampai tanggal", "type": "date"},
-            {"key": "status", "label": "Status", "type": "text"},
-            {"key": "party", "label": "Customer", "type": "text"},
-            {"key": "name", "label": "Nomor", "type": "text"},
+            {"key": "date_range", "label": "Tanggal", "type": "date_range"},
+            {"key": "status", "label": "Status", "type": "select"},
+            {"key": "q", "label": "Cari ID / Customer", "type": "text"},
         ),
         "filter_fields": {
             "date_from": {"field": "transaction_date", "operator": ">="},
@@ -194,11 +188,9 @@ _MODULES = (
             },
         ),
         "filters": (
-            {"key": "date_from", "label": "Dari tanggal", "type": "date"},
-            {"key": "date_to", "label": "Sampai tanggal", "type": "date"},
-            {"key": "status", "label": "Status", "type": "text"},
-            {"key": "party", "label": "Customer", "type": "text"},
-            {"key": "name", "label": "Nomor", "type": "text"},
+            {"key": "date_range", "label": "Tanggal", "type": "date_range"},
+            {"key": "status", "label": "Status", "type": "select"},
+            {"key": "q", "label": "Cari ID / Customer", "type": "text"},
         ),
         "filter_fields": {
             "date_from": {"field": "posting_date", "operator": ">="},
@@ -250,10 +242,9 @@ _MODULES = (
             },
         ),
         "filters": (
-            {"key": "date_from", "label": "Dari tanggal", "type": "date"},
-            {"key": "date_to", "label": "Sampai tanggal", "type": "date"},
-            {"key": "status", "label": "Status", "type": "text"},
-            {"key": "party", "label": "Supplier", "type": "text"},
+            {"key": "date_range", "label": "Tanggal", "type": "date_range"},
+            {"key": "status", "label": "Status", "type": "select"},
+            {"key": "q", "label": "Cari ID / Supplier", "type": "text"},
         ),
         "filter_fields": {
             "date_from": {"field": "posting_date", "operator": ">="},
@@ -311,10 +302,9 @@ _MODULES = (
             },
         ),
         "filters": (
-            {"key": "date_from", "label": "Dari tanggal", "type": "date"},
-            {"key": "date_to", "label": "Sampai tanggal", "type": "date"},
-            {"key": "status", "label": "Status", "type": "text"},
-            {"key": "party", "label": "Pihak", "type": "text"},
+            {"key": "date_range", "label": "Tanggal", "type": "date_range"},
+            {"key": "status", "label": "Status", "type": "select"},
+            {"key": "q", "label": "Cari ID / Pihak", "type": "text"},
         ),
         "filter_fields": {
             "date_from": {"field": "posting_date", "operator": ">="},
@@ -366,7 +356,7 @@ _MODULES = (
             {"key": "party", "label": "Nama customer", "field": "customer_name", "format": "text"},
             {"key": "status", "label": "Nonaktif", "field": "disabled", "format": "boolean"},
         ),
-        "filters": ({"key": "name", "label": "ID", "type": "text"},),
+        "filters": ({"key": "q", "label": "Cari ID / Nama", "type": "text"},),
         "filter_fields": {"name": {"field": "name", "operator": "like"}},
         "search_fields": ("name", "customer_name"),
         "order_field": "customer_name",
@@ -423,7 +413,7 @@ _MODULES = (
             {"key": "group", "label": "Grup item", "field": "item_group", "format": "text"},
             {"key": "status", "label": "Nonaktif", "field": "disabled", "format": "boolean"},
         ),
-        "filters": ({"key": "name", "label": "ID", "type": "text"},),
+        "filters": ({"key": "q", "label": "Cari ID / Nama", "type": "text"},),
         "filter_fields": {"name": {"field": "name", "operator": "like"}},
         "search_fields": ("name", "item_name", "item_group"),
         "order_field": "item_name",
@@ -453,7 +443,7 @@ _MODULES = (
             {"key": "amount", "label": "Harga", "field": "price_list_rate", "format": "currency"},
             {"key": "valid_from", "label": "Berlaku dari", "field": "valid_from", "format": "date"},
         ),
-        "filters": ({"key": "name", "label": "ID", "type": "text"},),
+        "filters": ({"key": "q", "label": "Cari ID / Nama", "type": "text"},),
         "filter_fields": {"name": {"field": "name", "operator": "like"}},
         "search_fields": ("name", "item_code", "item_name", "price_list"),
         "order_field": "item_name",
@@ -484,10 +474,9 @@ _MODULES = (
             {"key": "amount", "label": "Total debit", "field": "total_debit", "format": "currency"},
         ),
         "filters": (
-            {"key": "date_from", "label": "Dari tanggal", "type": "date"},
-            {"key": "date_to", "label": "Sampai tanggal", "type": "date"},
+            {"key": "date_range", "label": "Tanggal", "type": "date_range"},
             {"key": "voucher_type", "label": "Jenis", "type": "text"},
-            {"key": "party", "label": "Pihak", "type": "text"},
+            {"key": "q", "label": "Cari ID / Pihak", "type": "text"},
         ),
         "filter_fields": {
             "date_from": {"field": "posting_date", "operator": ">="},
@@ -535,10 +524,9 @@ _MODULES = (
             {"key": "credit", "label": "Kredit", "field": "credit", "format": "currency"},
         ),
         "filters": (
-            {"key": "date_from", "label": "Dari tanggal", "type": "date"},
-            {"key": "date_to", "label": "Sampai tanggal", "type": "date"},
+            {"key": "date_range", "label": "Tanggal", "type": "date_range"},
             {"key": "account", "label": "Akun", "type": "text"},
-            {"key": "party", "label": "Pihak", "type": "text"},
+            {"key": "q", "label": "Cari ID / Pihak", "type": "text"},
         ),
         "filter_fields": {
             "date_from": {"field": "posting_date", "operator": ">="},
@@ -659,10 +647,9 @@ _MODULES = (
             },
         ),
         "filters": (
-            {"key": "date_from", "label": "Dari tanggal", "type": "date"},
-            {"key": "date_to", "label": "Sampai tanggal", "type": "date"},
-            {"key": "status", "label": "Status", "type": "text"},
-            {"key": "party", "label": "Supplier", "type": "text"},
+            {"key": "date_range", "label": "Tanggal", "type": "date_range"},
+            {"key": "status", "label": "Status", "type": "select"},
+            {"key": "q", "label": "Cari ID / Supplier", "type": "text"},
         ),
         "filter_fields": {
             "date_from": {"field": "transaction_date", "operator": ">="},
@@ -713,10 +700,9 @@ _MODULES = (
             },
         ),
         "filters": (
-            {"key": "date_from", "label": "Dari tanggal", "type": "date"},
-            {"key": "date_to", "label": "Sampai tanggal", "type": "date"},
-            {"key": "status", "label": "Status", "type": "text"},
-            {"key": "party", "label": "Supplier", "type": "text"},
+            {"key": "date_range", "label": "Tanggal", "type": "date_range"},
+            {"key": "status", "label": "Status", "type": "select"},
+            {"key": "q", "label": "Cari ID / Supplier", "type": "text"},
         ),
         "filter_fields": {
             "date_from": {"field": "posting_date", "operator": ">="},
@@ -767,10 +753,9 @@ _MODULES = (
             },
         ),
         "filters": (
-            {"key": "date_from", "label": "Dari tanggal", "type": "date"},
-            {"key": "date_to", "label": "Sampai tanggal", "type": "date"},
-            {"key": "status", "label": "Status", "type": "text"},
-            {"key": "party", "label": "Supplier", "type": "text"},
+            {"key": "date_range", "label": "Tanggal", "type": "date_range"},
+            {"key": "status", "label": "Status", "type": "select"},
+            {"key": "q", "label": "Cari ID / Supplier", "type": "text"},
         ),
         "filter_fields": {
             "date_from": {"field": "transaction_date", "operator": ">="},
@@ -1191,6 +1176,29 @@ def get_module_detail_spec(module_key: str) -> dict | None:
     return deepcopy(spec) if spec else None
 
 
+def _status_filter_options(module: dict) -> list[dict]:
+    """Read status options dynamically from ERPNext DocType metadata."""
+    import frappe
+
+    meta = frappe.get_meta(module["doctype"])
+    field = meta.get_field("status")
+    raw_options = (field.options if field else "") or ""
+    options = [line.strip() for line in raw_options.splitlines() if line.strip()]
+    if module.get("base_filters", {}).get("docstatus") == 1:
+        options = [opt for opt in options if opt not in {"Draft", "Cancelled"}]
+    return [{"value": opt, "label": opt} for opt in options]
+
+
+def _serialize_filters(module: dict) -> list[dict]:
+    serialized = []
+    for item in module["filters"]:
+        entry = deepcopy(item)
+        if entry.get("key") == "status" and entry.get("type") == "select":
+            entry["options"] = _status_filter_options(module)
+        serialized.append(entry)
+    return serialized
+
+
 def get_module_catalog() -> list[dict]:
     """Return metadata for branch-active modules only; omit query internals."""
     active = _active_branch_keys()
@@ -1205,7 +1213,7 @@ def get_module_catalog() -> list[dict]:
                 {key: column[key] for key in ("key", "label", "field", "format")}
                 for column in module["columns"]
             ],
-            "filters": deepcopy(module["filters"]),
+            "filters": _serialize_filters(module),
             "preset_labels": [
                 {"key": preset_key, "label": preset["label"]}
                 for preset_key, preset in MODULE_PRESET_FILTERS.get(module["key"], {}).items()

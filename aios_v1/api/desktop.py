@@ -45,7 +45,7 @@ MAX_PAGE_SIZE = 100
 DEFAULT_SEARCH_LIMIT = 20
 MAX_SEARCH_LIMIT = 100
 RESET_JOB_METHOD = "aios_v1.services.usage.reset_daily_counters"
-_ALLOWED_FILTER_KEYS = frozenset({"date_from", "date_to", "status", "party", "name", "preset"})
+_ALLOWED_FILTER_KEYS = frozenset({"date_from", "date_to", "status", "party", "name", "q", "preset"})
 _THEME_OPTIONS = ("Automatic", "Light", "Dark")
 _ALLOWED_THEMES = frozenset(_THEME_OPTIONS)
 HANDOFF_MODE_DEFAULT = "confirm"
@@ -216,7 +216,7 @@ def _definition(module_key: str, doctype: str | None = None) -> dict:
     return module
 
 
-def _read_filters(module: dict, value) -> dict:
+def _read_filter_query(module: dict, value) -> tuple[dict, list[list]]:
     if value in (None, ""):
         supplied = {}
     elif isinstance(value, str):
@@ -234,6 +234,7 @@ def _read_filters(module: dict, value) -> dict:
         frappe.throw("Filter tidak diizinkan.", frappe.ValidationError)
 
     filters = {}
+    or_filters: list[list] = []
     if "preset" in supplied and supplied["preset"] not in (None, ""):
         raw_preset = supplied["preset"]
         if not isinstance(raw_preset, str):
@@ -249,12 +250,23 @@ def _read_filters(module: dict, value) -> dict:
                 start_dt, end_dt = resolve_period_bounds(preset_spec["period"])
                 filters[preset_spec["date_field"]] = ["between", [str(start_dt), str(end_dt)]]
 
+    if "q" in supplied and supplied["q"] not in (None, ""):
+        raw_q = supplied["q"]
+        if not isinstance(raw_q, str):
+            frappe.throw("Nilai filter tidak valid.", frappe.ValidationError)
+        q_text = raw_q.strip()
+        if q_text:
+            search_fields = module.get("search_fields") or ()
+            if not search_fields:
+                frappe.throw("Filter pencarian tidak tersedia pada modul ini.", frappe.ValidationError)
+            or_filters = [[field, "like", f"%{q_text}%"] for field in search_fields]
+
     preset_fields = frozenset(filters)
     allowed = module["filter_fields"]
     date_values = {}
 
     for key, raw in supplied.items():
-        if key == "preset":
+        if key in {"preset", "q"}:
             continue
         if key not in allowed:
             frappe.throw("Filter tidak tersedia pada modul ini.", frappe.ValidationError)
@@ -304,7 +316,11 @@ def _read_filters(module: dict, value) -> dict:
         field, val = date_values["date_to"]
         filters[field] = [allowed["date_to"]["operator"], val]
 
-    return filters
+    return filters, or_filters
+
+
+def _read_filters(module: dict, value) -> dict:
+    return _read_filter_query(module, value)[0]
 
 
 def _server_filters(module: dict, company_id: str, client_filters: dict | None = None) -> dict:
@@ -317,7 +333,11 @@ def _server_filters(module: dict, company_id: str, client_filters: dict | None =
         frappe.throw("Cakupan company tidak dapat dipastikan.", frappe.ValidationError)
     if client_filters:
         filters.update(client_filters)
-    return filters
+    return filters, or_filters
+
+
+def _read_filters(module: dict, value) -> dict:
+    return _read_filter_query(module, value)[0]
 
 
 def _page_values(page, page_size) -> tuple[int, int]:
@@ -330,29 +350,33 @@ def _page_values(page, page_size) -> tuple[int, int]:
     return max(1, page_value), min(MAX_PAGE_SIZE, max(1, page_size_value))
 
 
-def _pagination_total(doctype: str, filters: dict) -> int:
-    result = frappe.get_list(
-        doctype,
-        fields=[{"COUNT": "*", "as": "total"}],
-        filters=filters,
-        limit_page_length=1,
-    )
+def _pagination_total(doctype: str, filters: dict, or_filters: list | None = None) -> int:
+    kwargs: dict = {
+        "fields": [{"COUNT": "*", "as": "total"}],
+        "filters": filters,
+        "limit_page_length": 1,
+    }
+    if or_filters:
+        kwargs["or_filters"] = or_filters
+    result = frappe.get_list(doctype, **kwargs)
     return int((result[0].get("total") if result else 0) or 0)
 
 
 def _list_rows(module: dict, company_id: str, page, page_size, filters_value=None) -> tuple[list[dict], dict]:
     page_value, page_size_value = _page_values(page, page_size)
-    user_filters = _read_filters(module, filters_value)
+    user_filters, or_filters = _read_filter_query(module, filters_value)
     filters = _server_filters(module, company_id, user_filters)
-    total = _pagination_total(module["doctype"], filters)
-    rows = frappe.get_list(
-        module["doctype"],
-        fields=[column["field"] for column in module["columns"]],
-        filters=filters,
-        order_by=f"{module['order_field']} desc, name desc",
-        limit_start=(page_value - 1) * page_size_value,
-        limit_page_length=page_size_value,
-    )
+    total = _pagination_total(module["doctype"], filters, or_filters=or_filters)
+    list_kwargs: dict = {
+        "fields": [column["field"] for column in module["columns"]],
+        "filters": filters,
+        "order_by": f"{module['order_field']} desc, name desc",
+        "limit_start": (page_value - 1) * page_size_value,
+        "limit_page_length": page_size_value,
+    }
+    if or_filters:
+        list_kwargs["or_filters"] = or_filters
+    rows = frappe.get_list(module["doctype"], **list_kwargs)
     pages = (total + page_size_value - 1) // page_size_value
     return [dict(row) for row in rows], {
         "page": page_value,
@@ -362,18 +386,26 @@ def _list_rows(module: dict, company_id: str, page, page_size, filters_value=Non
     }
 
 
-def _card_value(module: dict, card: dict, company_id: str, client_filters: dict | None = None):
+def _card_value(
+    module: dict,
+    card: dict,
+    company_id: str,
+    client_filters: dict | None = None,
+    or_filters: list | None = None,
+):
     filters = _server_filters(module, company_id, card["filters"])
     if client_filters and card.get("scope") != "site":
         filters.update(client_filters)
     aggregate = card["aggregate"].upper()
     field = card["field"]
-    rows = frappe.get_list(
-        module["doctype"],
-        fields=[{aggregate: field, "as": "value"}],
-        filters=filters,
-        limit_page_length=1,
-    )
+    card_kwargs: dict = {
+        "fields": [{aggregate: field, "as": "value"}],
+        "filters": filters,
+        "limit_page_length": 1,
+    }
+    if or_filters and card.get("scope") != "site":
+        card_kwargs["or_filters"] = or_filters
+    rows = frappe.get_list(module["doctype"], **card_kwargs)
     value = (rows[0].get("value") if rows else 0) or 0
     return {
         "key": card["key"],
@@ -384,10 +416,16 @@ def _card_value(module: dict, card: dict, company_id: str, client_filters: dict 
     }
 
 
-def _cards(module: dict, company_id: str, currency: str, client_filters: dict | None = None) -> list[dict]:
+def _cards(
+    module: dict,
+    company_id: str,
+    currency: str,
+    client_filters: dict | None = None,
+    or_filters: list | None = None,
+) -> list[dict]:
     cards = []
     for definition in module["cards"]:
-        card = _card_value(module, definition, company_id, client_filters)
+        card = _card_value(module, definition, company_id, client_filters, or_filters=or_filters)
         if card["format"] == "currency":
             card["currency"] = currency
         cards.append(card)
@@ -534,10 +572,10 @@ def _module_response(module: dict, company: dict, page, page_size, filters=None)
         "label": module["label"],
         "columns": _public_module(module)["columns"],
     }
-    user_filters = _read_filters(module, filters)
+    user_filters, or_filters = _read_filter_query(module, filters)
     return {
         "module": _public_module(module),
-        "cards": _cards(module, company["id"], company["currency"], user_filters),
+        "cards": _cards(module, company["id"], company["currency"], user_filters, or_filters=or_filters),
         "doctypes": [doctype],
         "rows": rows,
         "pagination": pagination,
@@ -647,13 +685,13 @@ def list(module: str, doctype: str, page=1, page_size=DEFAULT_PAGE_SIZE, filters
     definition = _definition(module, doctype)
     company = _company_context()
     rows, pagination = _list_rows(definition, company["id"], page, page_size, filters)
-    user_filters = _read_filters(definition, filters)
+    user_filters, or_filters = _read_filter_query(definition, filters)
     return {
         "module": _public_module(definition),
         "doctype": definition["doctype"],
         "rows": rows,
         "pagination": pagination,
-        "cards": _cards(definition, company["id"], company["currency"], user_filters),
+        "cards": _cards(definition, company["id"], company["currency"], user_filters, or_filters=or_filters),
     }
 
 

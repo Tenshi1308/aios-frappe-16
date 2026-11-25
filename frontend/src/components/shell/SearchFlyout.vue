@@ -40,7 +40,7 @@ watch(query, (val) => {
   }
   searchTimer = window.setTimeout(() => {
     void modules.runSearch(trimmed);
-  }, 180);
+  }, 400);
 });
 
 const selected = computed(() => branches.selected);

@@ -228,8 +228,21 @@ export type ModuleColumnFormat = 'text' | 'date' | 'currency' | 'number' | 'bool
 export type ModuleCardFormat = 'number' | 'currency';
 export type DomainCardFormat = 'number' | 'currency' | 'percent';
 export type ModuleCardScope = 'company' | 'site';
-export type ModuleFilterType = 'date' | 'text';
-export type ModuleFilterKey = 'date_from' | 'date_to' | 'status' | 'party' | 'name' | 'preset';
+export type ModuleFilterType = 'date' | 'date_range' | 'text' | 'select';
+export type ModuleFilterKey =
+  | 'date_from'
+  | 'date_to'
+  | 'date_range'
+  | 'status'
+  | 'party'
+  | 'name'
+  | 'q'
+  | 'preset';
+
+export interface ModuleFilterOption {
+  value: string;
+  label: string;
+}
 
 export interface ModuleColumn {
   key: string;
@@ -242,6 +255,7 @@ export interface ModuleFilterDef {
   key: ModuleFilterKey;
   label: string;
   type: ModuleFilterType;
+  options?: ModuleFilterOption[];
 }
 
 export interface ModuleCardMeta {
@@ -352,9 +366,11 @@ export interface ModuleDoctypeMeta {
 export interface ModuleFilters {
   date_from?: string;
   date_to?: string;
+  date_range?: string;
   status?: string;
   party?: string;
   name?: string;
+  q?: string;
   preset?: string;
 }
 
