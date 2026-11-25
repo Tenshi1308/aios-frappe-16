@@ -175,7 +175,8 @@ function hasActiveFilter(): boolean {
 }
 
 function statusOptionsFor(def: ModuleFilterDef) {
-  return [{ value: '', label: 'Semua status' }, ...(def.options ?? [])];
+  if (def.key === 'status') return def.options ?? [];
+  return [{ value: '', label: 'Semua' }, ...(def.options ?? [])];
 }
 
 function onDateRangeUpdate(range: { dateFrom: string; dateTo: string }) {
@@ -336,6 +337,8 @@ async function onChangePage(targetPage: number) {
             :model-value="filterDraft[f.key]"
             :options="statusOptionsFor(f)"
             :ariaLabel="f.label"
+            :multi="f.key === 'status'"
+            empty-label="Semua status"
             :disabled="loading"
             @update:model-value="onSelectFilterChange(f.key, String($event))"
           />

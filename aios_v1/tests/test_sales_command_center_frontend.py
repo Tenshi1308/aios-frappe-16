@@ -1040,6 +1040,12 @@ class TestUnifikasiRonde5_6Guards(unittest.TestCase):
 		self.assertIn("+${matched.length - 1}", sel_src)
 		self.assertIsNone(re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(", sel_src), "FintoSelect.vue contains hardcoded color")
 
+	def test_module_window_uses_multi_finto_select_for_status_without_empty_option(self) -> None:
+		mod_src = MODULE_WINDOW_VUE.read_text(encoding="utf-8")
+		self.assertIn(":multi=\"f.key === 'status'\"", mod_src)
+		self.assertIn('empty-label="Semua status"', mod_src)
+		self.assertIn("if (def.key === 'status') return def.options ?? [];", mod_src)
+
 
 if __name__ == "__main__":
 	unittest.main()
