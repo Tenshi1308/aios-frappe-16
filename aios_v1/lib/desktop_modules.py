@@ -804,8 +804,10 @@ MODULE_PRESET_FILTERS = {
         },
         "unpaid": {
             "label": "Belum dibayar",
-            "filters": {"outstanding_amount": [">", 0]},
-            "ui_status": ("Unpaid", "Overdue", "Partly Paid"),
+            "filters": {
+                "outstanding_amount": [">", 0],
+                "status": ["not in", ["Paid", "Return", "Credit Note Issued", "Submitted", "Internal Transfer"]],
+            },
         },
     },
     "quotation": {
@@ -824,7 +826,6 @@ MODULE_PRESET_FILTERS = {
         "open_orders": {
             "label": "Order aktif",
             "filters": {"status": ["not in", ["Closed", "Completed"]]},
-            "ui_status": ("To Deliver and Bill", "To Bill", "To Deliver", "On Hold"),
         },
         "pending_delivery": {
             "label": "Pending kirim",
@@ -842,7 +843,6 @@ MODULE_PRESET_FILTERS = {
                 "per_billed": ["<", 100],
                 "status": ["not in", ["Closed", "Completed", "Return", "Return Issued"]],
             },
-            "ui_status": ("To Bill",),
         },
     },
 }
@@ -1152,16 +1152,23 @@ def resolve_preset_to_module_filters(
         resolved["date_from"] = str(start_dt)
         resolved["date_to"] = str(end_dt)
 
-    ui_status = preset_spec.get("ui_status")
-    if ui_status:
-        resolved["status"] = ", ".join(str(s) for s in ui_status if str(s).strip())
-        return resolved
-
     raw_status = (preset_spec.get("filters") or {}).get("status")
     if isinstance(raw_status, (list, tuple)) and len(raw_status) == 2:
         op, target = raw_status
-        if str(op).strip().lower() == "in" and isinstance(target, (list, tuple)):
+        op_norm = str(op).strip().lower()
+        if op_norm == "in" and isinstance(target, (list, tuple)):
             resolved["status"] = ", ".join(str(s) for s in target if str(s).strip())
+        elif op_norm == "not in" and isinstance(target, (list, tuple)):
+            excluded = {str(s).strip() for s in target if str(s).strip()}
+            module = _MODULES_BY_KEY.get(module_key)
+            if module:
+                opts = [
+                    opt["value"]
+                    for opt in _status_filter_options(module)
+                    if opt["value"] not in excluded
+                ]
+                if opts:
+                    resolved["status"] = ", ".join(opts)
     elif isinstance(raw_status, str) and raw_status.strip():
         resolved["status"] = raw_status.strip()
 

@@ -2182,3 +2182,33 @@ class TestDesktopModules(IntegrationTestCase):
         with self.assertRaises(frappe.ValidationError) as ctx:
             frappe.call(desktop_api.document, module="sales_order", name=so_active.name)
         self.assertIn("tidak aktif", str(ctx.exception))
+
+    def test_resolve_preset_derives_status_from_doctype_meta_without_ui_status(self):
+        from types import SimpleNamespace
+
+        from aios_v1.lib.desktop_modules import MODULE_PRESET_FILTERS, resolve_preset_to_module_filters
+
+        for mod_presets in MODULE_PRESET_FILTERS.values():
+            for preset in mod_presets.values():
+                self.assertNotIn("ui_status", preset)
+
+        resolved_si = resolve_preset_to_module_filters("sales_invoice", "unpaid")
+        self.assertEqual(
+            [s.strip() for s in resolved_si["status"].split(",")],
+            ["Partly Paid", "Unpaid", "Unpaid and Discounted", "Partly Paid and Discounted", "Overdue and Discounted", "Overdue"],
+        )
+
+        # If DocType metadata adds a new non-excluded status, resolved list includes it automatically
+        fake_meta = SimpleNamespace(
+            get_field=lambda fn: SimpleNamespace(
+                options="Draft\nReturn\nCredit Note Issued\nSubmitted\nPaid\nPartly Paid\nUnpaid\nOverdue\nCancelled\nInternal Transfer\nEscalated\n"
+            )
+            if fn == "status"
+            else None
+        )
+        with patch("frappe.get_meta", return_value=fake_meta):
+            resolved_with_new = resolve_preset_to_module_filters("sales_invoice", "unpaid")
+        statuses_with_new = [s.strip() for s in resolved_with_new["status"].split(",")]
+        self.assertIn("Escalated", statuses_with_new)
+        self.assertNotIn("Draft", statuses_with_new)
+        self.assertNotIn("Paid", statuses_with_new)
