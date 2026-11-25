@@ -1202,18 +1202,17 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
                     :disabled="modules.staffLoading || (modules.staffData?.quota.remaining_slots ?? 0) <= 0"
                   />
                 </label>
-                <label class="staff-field">
+                <div class="staff-field">
                   <span>Persona</span>
-                  <select
-                    v-model="newStaffPersona"
-                    class="staff-input"
+                  <FintoSelect
+                    :model-value="newStaffPersona"
+                    :options="PERSONA_OPTIONS"
+                    ariaLabel="Persona"
                     :disabled="modules.staffLoading || (modules.staffData?.quota.remaining_slots ?? 0) <= 0"
-                  >
-                    <option v-for="p in PERSONA_OPTIONS" :key="p.value" :value="p.value">
-                      {{ p.label }}
-                    </option>
-                  </select>
-                </label>
+                    icon="users"
+                    @update:model-value="newStaffPersona = String($event)"
+                  />
+                </div>
               </div>
 
               <div class="staff-form-actions">

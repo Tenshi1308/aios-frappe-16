@@ -715,6 +715,18 @@ class TestUnifikasiRonde2Guards(unittest.TestCase):
 		cf_src = CHANNEL_FLAGS_WINDOW_VUE.read_text(encoding="utf-8")
 		self.assertNotIn('button-class="cf-btn"', cf_src)
 
+	def test_zero_native_select_in_components(self) -> None:
+		native_select_re = re.compile(r"<select\b", re.IGNORECASE)
+		for vue_path in (FRONTEND_SRC / "components").rglob("*.vue"):
+			content = vue_path.read_text(encoding="utf-8")
+			self.assertIsNone(
+				native_select_re.search(content),
+				f"Forbidden native <select> found in {vue_path}",
+			)
+		settings_src = SETTINGS_WINDOW_VUE.read_text(encoding="utf-8")
+		self.assertIn("<FintoSelect", settings_src)
+		self.assertIn("newStaffPersona", settings_src)
+
 
 if __name__ == "__main__":
 	unittest.main()
