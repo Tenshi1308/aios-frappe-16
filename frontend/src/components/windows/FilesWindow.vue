@@ -159,27 +159,36 @@ onMounted(() => {
         <div v-if="chat.myFilesLoading && !chat.myFiles.length" class="desk-state is-loading">Memuat file…</div>
         <div v-else-if="chat.myFilesError" class="desk-error">{{ chat.myFilesError }}</div>
         <div v-else-if="!selectedFiles.length" class="desk-state">Belum ada file</div>
-        <template v-else>
-          <div class="files-list-head" aria-hidden="true">
-            <span>Nama</span>
-            <span>Format</span>
-            <span>Ukuran</span>
-            <span>Tanggal</span>
-          </div>
-          <button
-            v-for="file in selectedFiles"
-            :key="file.file_id || file.file_url"
-            class="files-row"
-            type="button"
-            :aria-label="`Buka ${file.file_name}`"
-            @click="openFile(file)"
-          >
-            <span class="files-name"><AppIcon name="file" :size="15" />{{ file.file_name }}</span>
-            <span class="files-format">{{ file.format.toUpperCase() }}</span>
-            <span>{{ formatBytes(file.file_size) }}</span>
-            <span>{{ formatDate(file.creation) }}</span>
-          </button>
-        </template>
+        <div v-else class="doc-table-wrap">
+          <table class="doc-table">
+            <thead>
+              <tr>
+                <th>Nama</th>
+                <th>Format</th>
+                <th class="num">Ukuran</th>
+                <th>Tanggal</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="file in selectedFiles"
+                :key="file.file_id || file.file_url"
+                class="mod-row-clickable"
+                tabindex="0"
+                :aria-label="`Buka ${file.file_name}`"
+                @click="openFile(file)"
+                @keydown.enter.prevent="openFile(file)"
+              >
+                <td>
+                  <span class="files-name"><AppIcon name="file" :size="15" />{{ file.file_name }}</span>
+                </td>
+                <td>{{ file.format.toUpperCase() }}</td>
+                <td class="num">{{ formatBytes(file.file_size) }}</td>
+                <td>{{ formatDate(file.creation) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </section>
     </div>
   </div>
@@ -220,15 +229,11 @@ onMounted(() => {
   white-space: nowrap;
 }
 .files-tree-branch,
-.files-tree-conversation,
-.files-row {
+.files-tree-conversation {
   border: 1px solid transparent;
   color: var(--fg);
   font: inherit;
   cursor: pointer;
-}
-.files-row:hover {
-  background: var(--hover);
 }
 .files-layout {
   display: grid;
@@ -295,38 +300,6 @@ onMounted(() => {
   min-width: 0;
   overflow: auto;
 }
-.files-list-head,
-.files-row {
-  display: grid;
-  grid-template-columns: minmax(130px, 1fr) 58px 72px minmax(112px, 0.7fr);
-  align-items: center;
-  gap: var(--space-8);
-  padding: var(--space-8) var(--space-10);
-  text-align: left;
-}
-.files-list-head {
-  position: sticky;
-  top: 0;
-  border-bottom: 1px solid var(--line);
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: var(--fs-10);
-  font-weight: var(--fw-700);
-}
-.files-row {
-  width: 100%;
-  border-bottom: 1px solid var(--line);
-  background: transparent;
-  font-size: var(--fs-11);
-  transition: background var(--dur-15) ease;
-  animation: fade var(--dur-20) ease;
-}
-.files-row > span:not(.files-name) {
-  overflow: hidden;
-  color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .files-name {
   display: flex;
   align-items: center;
@@ -346,14 +319,6 @@ onMounted(() => {
 @media (max-width: 620px) {
   .files-layout {
     grid-template-columns: minmax(110px, 38%) minmax(0, 1fr);
-  }
-  .files-list-head,
-  .files-row {
-    grid-template-columns: minmax(90px, 1fr) 46px 58px;
-  }
-  .files-list-head span:last-child,
-  .files-row > span:last-child {
-    display: none;
   }
 }
 </style>

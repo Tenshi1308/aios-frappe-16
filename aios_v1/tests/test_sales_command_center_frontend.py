@@ -788,6 +788,13 @@ class TestUnifikasiRonde2Guards(unittest.TestCase):
 		self.assertIn("desk-error", ac_src)
 		self.assertIn('v-else class="ac-note"', ac_src)
 
+	def test_files_window_uses_doc_table(self) -> None:
+		files_src = (FRONTEND_SRC / "components" / "windows" / "FilesWindow.vue").read_text(encoding="utf-8")
+		self.assertIn("doc-table-wrap", files_src)
+		self.assertIn("doc-table", files_src)
+		self.assertNotIn("files-list-head", files_src)
+		self.assertNotIn("files-row", files_src)
+
 
 if __name__ == "__main__":
 	unittest.main()
