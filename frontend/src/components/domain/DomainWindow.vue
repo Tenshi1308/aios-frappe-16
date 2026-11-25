@@ -196,12 +196,12 @@ onMounted(() => {
       v-if="error"
       :message="error"
       :loading="loading"
-      container-class="domain-banner domain-error"
+      container-class="desk-error"
       button-class="btn ghost"
       @retry="onRefresh"
     />
 
-    <div v-else-if="loading && !entry" class="domain-state is-loading">Memuat data bidang…</div>
+    <div v-else-if="loading && !entry" class="desk-state is-loading">Memuat data bidang…</div>
 
     <template v-else-if="entry">
       <section v-if="cards.length" class="domain-cards" aria-label="Ringkasan bidang">

@@ -166,12 +166,12 @@ function onRetryActionsList() {
         v-if="props.error"
         :message="props.error"
         :loading="props.loading"
-        container-class="domain-banner domain-error"
+        container-class="desk-error"
         button-class="btn ghost"
         @retry="emit('retry')"
       />
 
-      <div v-else-if="props.loading && !props.data" class="domain-cmd-state is-loading">
+      <div v-else-if="props.loading && !props.data" class="desk-state is-loading">
         Memuat grafik dan briefing…
       </div>
 
@@ -282,19 +282,19 @@ function onRetryActionsList() {
         v-if="isFullMode && modules.salesActionsError"
         :message="modules.salesActionsError"
         :loading="modules.salesActionsLoading"
-        container-class="domain-banner domain-error"
+        container-class="desk-error"
         button-class="btn ghost"
         @retry="onRetryActionsList"
       />
 
       <div
         v-else-if="isFullMode && modules.salesActionsLoading && !fullData"
-        class="domain-cmd-state is-loading"
+        class="desk-state is-loading"
       >
         Memuat daftar tindakan…
       </div>
 
-      <div v-else-if="!visibleActions.length" class="domain-cmd-empty">
+      <div v-else-if="!visibleActions.length" class="desk-state">
         {{ emptyActionsMessage }}
       </div>
 

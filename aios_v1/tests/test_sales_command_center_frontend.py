@@ -754,6 +754,40 @@ class TestUnifikasiRonde2Guards(unittest.TestCase):
 		self.assertIn("doc-fields", settings_src)
 		self.assertIn("doc-field", settings_src)
 
+	def test_unified_desk_state_dashed_and_desk_error(self) -> None:
+		base_src = BASE_CSS.read_text(encoding="utf-8")
+		state_match = re.search(r"\.desk-state\s*\{([^}]*)\}", base_src, re.DOTALL)
+		self.assertIsNotNone(state_match, "base.css missing .desk-state rule")
+		assert state_match is not None
+		self.assertIn("1px dashed var(--line)", state_match.group(1))
+		self.assertRegex(base_src, r"\.desk-error\s*\{")
+
+		pd_src = PENDING_DRAFTS_WINDOW_VUE.read_text(encoding="utf-8")
+		self.assertNotIn('button-class="pd-retry"', pd_src)
+		self.assertNotIn(".pd-retry", pd_src)
+
+		for path, forbidden_tokens in (
+			(MODULE_WINDOW_VUE, ("mod-state", "mod-error", "mod-banner")),
+			(DOMAIN_WINDOW_VUE, ("domain-state", "domain-error", "domain-banner")),
+			(DOMAIN_COMMAND_SECTION_VUE, ("domain-cmd-state", "domain-cmd-empty", "domain-error", "domain-banner")),
+			(DOCUMENT_DETAIL_WINDOW_VUE, ("doc-state", "doc-empty", "doc-error", "doc-banner")),
+			(PENDING_DRAFTS_WINDOW_VUE, ("pd-empty", "pd-error")),
+			(CHANNEL_FLAGS_WINDOW_VUE, ("cf-empty", "cf-error")),
+			(FRONTEND_SRC / "components" / "windows" / "FilesWindow.vue", ("files-empty", "files-error")),
+			(FRONTEND_SRC / "components" / "windows" / "ArtifactWindow.vue", ("aw-note", "aw-error")),
+			(SETTINGS_WINDOW_VUE, ("settings-state", "settings-error")),
+		):
+			src = path.read_text(encoding="utf-8")
+			self.assertTrue("desk-state" in src or "desk-error" in src, f"{path.name} missing desk-state/desk-error")
+			for tok in forbidden_tokens:
+				self.assertNotIn(tok, src, f"{path.name} still uses {tok}")
+
+		ac_src = (FRONTEND_SRC / "components" / "windows" / "ApprovalCardWindow.vue").read_text(encoding="utf-8")
+		self.assertNotIn("ac-empty", ac_src)
+		self.assertIn("desk-state", ac_src)
+		self.assertIn("desk-error", ac_src)
+		self.assertIn('v-else class="ac-note"', ac_src)
+
 
 if __name__ == "__main__":
 	unittest.main()

@@ -2731,21 +2731,17 @@ textarea {
   opacity: 0.65;
   cursor: wait;
 }
-.domain-banner {
+.desk-error {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-10);
   padding: var(--space-8) var(--space-12);
-  border: 1px solid var(--line);
+  border: 1px solid var(--bad);
   border-radius: var(--radius-8);
-  background: var(--surface-2);
-  font-size: var(--fs-12);
-}
-.domain-error {
-  border-color: var(--bad);
   background: var(--bad-soft);
   color: var(--bad);
+  font-size: var(--fs-12);
   animation: errorShake var(--dur-30) ease-in-out;
 }
 .desk-banner {
@@ -2756,14 +2752,21 @@ textarea {
   z-index: var(--z-modal);
   box-shadow: var(--shadow-sm);
 }
-.desk-banner.domain-error {
+.desk-banner.desk-error {
   animation: fade var(--dur-30) ease;
 }
-.domain-state {
-  padding: var(--space-28) var(--space-14);
-  text-align: center;
+.desk-state {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: var(--space-24) var(--space-12);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-10);
+  background: var(--surface-2);
   color: var(--muted);
-  font-size: var(--fs-13);
+  font-size: var(--fs-12-5);
+  text-align: center;
+  animation: fade var(--dur-30) ease;
 }
 .domain-cards {
   display: grid;
@@ -2981,15 +2984,6 @@ textarea {
   gap: var(--space-12);
   min-width: 0;
 }
-.domain-cmd-state {
-  padding: var(--space-24) var(--space-14);
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-10);
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: var(--fs-12-5);
-  text-align: center;
-}
 .domain-command-grid {
   display: grid;
   grid-template-columns: 1fr;
@@ -3137,15 +3131,6 @@ textarea {
 .domain-briefing-note svg {
   flex: none;
   color: var(--accent-strong);
-}
-.domain-cmd-empty {
-  padding: var(--space-16) var(--space-12);
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-8);
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: var(--fs-12);
-  text-align: center;
 }
 .domain-action-groups {
   display: flex;
@@ -3416,36 +3401,6 @@ textarea {
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
-.doc-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-10);
-  padding: var(--space-8) var(--space-12);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-8);
-  background: var(--surface-2);
-  font-size: var(--fs-12);
-}
-.doc-error {
-  border-color: var(--bad);
-  background: var(--bad-soft);
-  color: var(--bad);
-  animation: errorShake var(--dur-30) ease-in-out;
-}
-.doc-state {
-  flex: 1;
-  display: grid;
-  place-items: center;
-  padding: var(--space-24) var(--space-12);
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-10);
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: var(--fs-12-5);
-  text-align: center;
-  animation: fade var(--dur-30) ease;
-}
 .doc-fields {
   flex: none;
   display: grid;
@@ -3483,15 +3438,6 @@ textarea {
   flex: 1 0 auto;
   min-width: 0;
   width: 100%;
-}
-.doc-empty {
-  padding: var(--space-16) var(--space-12);
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-10);
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: var(--fs-12);
-  text-align: center;
 }
 .doc-table-wrap {
   flex: 1;
@@ -3908,8 +3854,7 @@ textarea {
   .spin,
   .lock-error,
   .ap-history-error,
-  .domain-error,
-  .doc-error {
+  .desk-error {
     animation: none !important;
   }
   .btn:active,

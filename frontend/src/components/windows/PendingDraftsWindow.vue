@@ -205,7 +205,7 @@ onMounted(() => {
       </button>
     </div>
 
-    <div v-if="closeError" class="pd-error" role="alert">
+    <div v-if="closeError" class="desk-error" role="alert">
       <span>{{ closeError }}</span>
     </div>
 
@@ -220,18 +220,17 @@ onMounted(() => {
       "
       class="pd-panel"
     >
-      <div v-if="isLoading" class="pd-empty is-loading">
+      <div v-if="isLoading" class="desk-state is-loading">
         Memuat draft…
       </div>
       <ErrorState
         v-else-if="loadError"
         :message="loadError"
         :loading="isLoading"
-        container-class="pd-error"
-        button-class="pd-retry"
+        container-class="desk-error"
         @retry="reloadActive()"
       />
-      <div v-else-if="!visibleDrafts.length" class="pd-empty">
+      <div v-else-if="!visibleDrafts.length" class="desk-state">
         {{
           activeFilter === 'EXPIRED'
             ? 'Tidak ada draft yang kedaluwarsa.'
@@ -466,41 +465,6 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: var(--space-6);
 }
-.pd-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-8);
-  padding: var(--space-8) var(--space-12);
-  border: 1px solid var(--bad);
-  border-radius: var(--radius-8);
-  background: var(--bad-soft);
-  color: var(--bad);
-  font-size: var(--fs-12);
-  animation: errorShake var(--dur-30) ease-in-out;
-}
-.pd-retry {
-  display: inline-flex;
-  align-items: center;
-  padding: var(--space-4) var(--space-8);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-6);
-  background: var(--surface-2);
-  color: var(--fg);
-  font-size: var(--fs-12);
-  cursor: pointer;
-  transition: background var(--dur-15) ease, opacity var(--dur-15) ease, transform var(--dur-12) ease;
-}
-.pd-retry:active:not(:disabled) {
-  transform: scale(0.97);
-}
-.pd-retry:hover:not(:disabled) {
-  background: var(--hover);
-}
-.pd-retry:disabled {
-  opacity: 0.65;
-  cursor: wait;
-}
 .pd-row-main {
   padding: 0;
   border: none;
@@ -567,18 +531,9 @@ onMounted(() => {
   opacity: 0.65;
   cursor: wait;
 }
-.pd-empty {
-  color: var(--muted);
-  font-size: var(--fs-12);
-  animation: fade var(--dur-30) ease;
-}
 @media (prefers-reduced-motion: reduce) {
-  .pd-error {
-    animation: none;
-  }
   .pd-subfilter:active,
   .pd-doc-link:active,
-  .pd-retry:active,
   .pd-action-btn:active {
     transform: none;
   }

@@ -167,12 +167,12 @@ onUnmounted(() => window.clearInterval(timer));
       v-if="error"
       :message="error"
       :loading="loading"
-      container-class="cf-error"
+      container-class="desk-error"
       @retry="load()"
     />
 
-    <div v-else-if="loading && !totalCount" class="cf-empty is-loading">Memuat peringatan…</div>
-    <div v-else-if="!totalCount" class="cf-empty">
+    <div v-else-if="loading && !totalCount" class="desk-state is-loading">Memuat peringatan…</div>
+    <div v-else-if="!totalCount" class="desk-state">
       Tidak ada percakapan atau pesanan yang perlu ditinjau.
     </div>
 
@@ -255,24 +255,6 @@ onUnmounted(() => window.clearInterval(timer));
   color: var(--muted);
   font-size: var(--fs-12);
   flex-shrink: 0;
-}
-.cf-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-8);
-  padding: var(--space-8) var(--space-12);
-  border: 1px solid var(--bad);
-  border-radius: var(--radius-8);
-  background: var(--bad-soft);
-  color: var(--bad);
-  font-size: var(--fs-12);
-  animation: errorShake var(--dur-30) ease-in-out;
-}
-.cf-empty {
-  color: var(--muted);
-  font-size: var(--fs-13);
-  animation: fade var(--dur-30) ease;
 }
 .cf-list {
   display: flex;
@@ -388,9 +370,6 @@ onUnmounted(() => window.clearInterval(timer));
   transform: scale(0.97);
 }
 @media (prefers-reduced-motion: reduce) {
-  .cf-error {
-    animation: none;
-  }
   .cf-btn-open:active,
   .cf-close:active {
     transform: none;

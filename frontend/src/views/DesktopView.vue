@@ -191,8 +191,8 @@ function onKey(e: KeyboardEvent) {
         v-if="modules.bootstrapFailed"
         :message="modules.bootstrapError"
         :loading="modules.loading"
-        container-class="domain-banner domain-error desk-banner"
-        button-class="domain-refresh"
+        container-class="desk-banner desk-error"
+        button-class="desk-refresh"
         show-icon
         :icon-size="13"
         @retry="modules.loadBootstrap(true)"

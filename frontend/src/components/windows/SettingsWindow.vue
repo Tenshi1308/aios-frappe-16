@@ -550,14 +550,14 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
     <ErrorState
       v-if="error"
       :message="error"
-      container-class="settings-error"
+      container-class="desk-error"
       button-class="settings-retry-btn"
       icon-only
       :icon-size="14"
       @retry="refresh"
     />
 
-    <div v-if="loading && !data" class="settings-state is-loading">
+    <div v-if="loading && !data" class="desk-state is-loading">
       Memuat pengaturan site…
     </div>
 
@@ -1353,28 +1353,6 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
 
 .settings-retry-btn:hover {
   background: var(--hover);
-}
-
-.settings-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-10);
-  padding: var(--space-9) var(--space-12);
-  border-radius: var(--radius-9);
-  border: 1px solid var(--bad);
-  background: var(--bad-soft);
-  color: var(--bad);
-  font-size: var(--fs-12-5);
-  flex: none;
-  animation: errorShake var(--dur-30) ease-in-out;
-}
-
-.settings-state {
-  padding: var(--space-28) var(--space-14);
-  text-align: center;
-  color: var(--muted);
-  font-size: var(--fs-13);
 }
 
 .settings-body {
@@ -2229,7 +2207,6 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .settings-error,
   .tg-error,
   .persona-error {
     animation: none;

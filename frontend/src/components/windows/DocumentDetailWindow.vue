@@ -154,12 +154,12 @@ function onAskAgent() {
       v-if="error"
       :message="error"
       :loading="loading"
-      container-class="doc-banner doc-error"
+      container-class="desk-error"
       button-class="btn ghost"
       @retry="onRefresh"
     />
 
-    <div v-else-if="loading && !detail" class="doc-state is-loading">Memuat rincian dokumen…</div>
+    <div v-else-if="loading && !detail" class="desk-state is-loading">Memuat rincian dokumen…</div>
 
     <template v-else-if="detail">
       <div class="doc-body">
@@ -182,7 +182,7 @@ function onAskAgent() {
 
         <section v-if="itemsColumns.length" class="doc-items" aria-label="Rincian item">
           <h3 class="sec">Item Dokumen</h3>
-          <div v-if="!items.length" class="doc-empty">Tidak ada baris item pada dokumen ini.</div>
+          <div v-if="!items.length" class="desk-state">Tidak ada baris item pada dokumen ini.</div>
           <div v-else class="doc-table-wrap">
             <table class="doc-table">
               <thead>

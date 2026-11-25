@@ -576,8 +576,8 @@ onUnmounted(() => {
 
 <template>
   <div class="approval-card">
-    <div v-if="loading" class="ac-note is-loading">Memuat draft…</div>
-    <div v-else-if="error" class="ac-note">{{ error }}</div>
+    <div v-if="loading" class="desk-state is-loading">Memuat draft…</div>
+    <div v-else-if="error" class="desk-error">{{ error }}</div>
     <template v-else-if="draft">
       <div class="doc-fields">
         <div class="doc-field">
@@ -702,7 +702,7 @@ onUnmounted(() => {
             <pre>{{ proposedView.fallbackJson }}</pre>
           </div>
         </template>
-        <div v-else class="ac-empty">Tidak ada detail data diusulkan.</div>
+        <div v-else class="desk-state">Tidak ada detail data diusulkan.</div>
       </section>
 
       <div v-if="payload?.after" class="ac-json">
@@ -885,10 +885,6 @@ onUnmounted(() => {
   border-radius: var(--radius-6);
   background: var(--surface);
   font-variant-numeric: tabular-nums;
-}
-.ac-empty {
-  color: var(--muted);
-  font-size: var(--fs-12);
 }
 .ac-json,
 .ac-fallback {

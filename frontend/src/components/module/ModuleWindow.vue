@@ -220,12 +220,12 @@ async function onChangePage(targetPage: number) {
       v-if="error"
       :message="error"
       :loading="loading"
-      container-class="mod-banner mod-error"
+      container-class="desk-error"
       button-class="btn ghost"
       @retry="onRefresh"
     />
 
-    <div v-if="loading && !entry" class="mod-state is-loading">Memuat data modul…</div>
+    <div v-if="loading && !entry" class="desk-state is-loading">Memuat data modul…</div>
 
     <template v-else-if="entry">
       <section v-if="cards.length" class="mod-cards" aria-label="Ringkasan modul">
@@ -276,7 +276,7 @@ async function onChangePage(targetPage: number) {
         </div>
       </form>
 
-      <div v-if="!rows.length" class="mod-state">
+      <div v-if="!rows.length" class="desk-state">
         <img v-if="isFintoBrand" class="empty-mascot" :src="fintoAnalyzeDataImg" alt="Fino" />
         <span>Belum ada dokumen yang sesuai pada modul ini.</span>
       </div>
@@ -367,23 +367,6 @@ async function onChangePage(targetPage: number) {
   display: block;
   color: var(--muted);
   font-size: var(--fs-11-5);
-}
-.mod-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-10);
-  padding: var(--space-8) var(--space-12);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-8);
-  background: var(--surface-2);
-  font-size: var(--fs-12);
-}
-.mod-error {
-  border-color: var(--bad);
-  background: var(--bad-soft);
-  color: var(--bad);
-  animation: errorShake var(--dur-30) ease-in-out;
 }
 .mod-cards {
   display: grid;
@@ -477,21 +460,7 @@ async function onChangePage(targetPage: number) {
   margin-top: var(--space-4);
   animation: errorShake var(--dur-30) ease-in-out;
 }
-.mod-state {
-  flex: 1;
-  display: grid;
-  place-items: center;
-  padding: var(--space-24) var(--space-12);
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-10);
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: var(--fs-12-5);
-  text-align: center;
-  animation: fade var(--dur-30) ease;
-}
 @media (prefers-reduced-motion: reduce) {
-  .mod-error,
   .mod-filter-error {
     animation: none;
   }

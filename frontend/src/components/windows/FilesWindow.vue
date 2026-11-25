@@ -156,9 +156,9 @@ onMounted(() => {
       </aside>
 
       <section class="files-content" aria-label="Isi percakapan">
-        <div v-if="chat.myFilesLoading && !chat.myFiles.length" class="files-empty is-loading">Memuat file…</div>
-        <div v-else-if="chat.myFilesError" class="files-empty files-error">{{ chat.myFilesError }}</div>
-        <div v-else-if="!selectedFiles.length" class="files-empty">Belum ada file</div>
+        <div v-if="chat.myFilesLoading && !chat.myFiles.length" class="desk-state is-loading">Memuat file…</div>
+        <div v-else-if="chat.myFilesError" class="desk-error">{{ chat.myFilesError }}</div>
+        <div v-else-if="!selectedFiles.length" class="desk-state">Belum ada file</div>
         <template v-else>
           <div class="files-list-head" aria-hidden="true">
             <span>Nama</span>
@@ -253,8 +253,7 @@ onMounted(() => {
   font-weight: var(--fw-700);
   text-transform: uppercase;
 }
-.files-sidebar-note,
-.files-empty {
+.files-sidebar-note {
   padding: var(--space-18) var(--space-12);
   color: var(--muted);
   font-size: var(--fs-12);
@@ -296,14 +295,6 @@ onMounted(() => {
   min-width: 0;
   overflow: auto;
 }
-.files-empty {
-  margin: auto;
-  text-align: center;
-}
-.files-error {
-  color: var(--bad);
-  animation: errorShake var(--dur-30) ease-in-out;
-}
 .files-list-head,
 .files-row {
   display: grid;
@@ -329,11 +320,6 @@ onMounted(() => {
   font-size: var(--fs-11);
   transition: background var(--dur-15) ease;
   animation: fade var(--dur-20) ease;
-}
-@media (prefers-reduced-motion: reduce) {
-  .files-error {
-    animation: none;
-  }
 }
 .files-row > span:not(.files-name) {
   overflow: hidden;

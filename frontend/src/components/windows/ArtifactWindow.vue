@@ -78,12 +78,12 @@ onMounted(loadPreview);
       <span class="aw-size">{{ formatBytes(artifact.size) }}</span>
     </div>
 
-    <div v-else class="aw-note">Artefak tidak ditemukan.</div>
+    <div v-else class="desk-state">Artefak tidak ditemukan.</div>
 
     <template v-if="artifact">
-      <div v-if="loading" class="aw-note is-loading">Memuat pratinjau…</div>
-      <div v-else-if="error" class="aw-note aw-error">{{ error }}</div>
-      <div v-else-if="mode === 'too-large'" class="aw-note">
+      <div v-if="loading" class="desk-state is-loading">Memuat pratinjau…</div>
+      <div v-else-if="error" class="desk-error">{{ error }}</div>
+      <div v-else-if="mode === 'too-large'" class="desk-state">
         Terlalu besar untuk pratinjau — silakan unduh.
       </div>
 
@@ -118,7 +118,7 @@ onMounted(loadPreview);
           </tbody>
         </table>
       </div>
-      <div v-else class="aw-note">Pratinjau untuk format ini belum tersedia — silakan unduh.</div>
+      <div v-else class="desk-state">Pratinjau untuk format ini belum tersedia — silakan unduh.</div>
 
       <a class="btn ghost aw-download" :href="props.fileUrl" :download="artifact.file_name">
         Unduh {{ artifact.file_name }}
@@ -161,19 +161,6 @@ onMounted(loadPreview);
 }
 .aw-size {
   color: var(--muted);
-}
-.aw-note {
-  padding: var(--space-8) var(--space-10);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-6);
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: var(--fs-12);
-  animation: fade var(--dur-30) ease;
-}
-.aw-error {
-  color: var(--bad);
-  animation: errorShake var(--dur-30) ease-in-out;
 }
 .aw-text {
   flex: 1;
@@ -230,9 +217,6 @@ onMounted(loadPreview);
   animation: rise2 var(--dur-20) ease-out;
 }
 @media (prefers-reduced-motion: reduce) {
-  .aw-error {
-    animation: none;
-  }
   .aw-download:active {
     transform: none;
   }
