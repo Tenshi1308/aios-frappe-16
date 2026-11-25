@@ -745,7 +745,14 @@ class TestUnifikasiRonde2Guards(unittest.TestCase):
 			assert match is not None
 			body = match.group(1)
 			self.assertIn("max-width: 780px", body, f"{selector} missing max-width: 780px")
-			self.assertIn("margin-inline: auto", body, f"{selector} missing margin-inline: auto")
+			self.assertTrue(
+				"margin-inline: auto" in body or "margin: 0 auto" in body,
+				f"{selector} missing horizontal auto centering",
+			)
+		prompts_match = re.search(r"\.ap-prompts\s*\{([^}]*)\}", base_src, re.DOTALL)
+		assert prompts_match is not None
+		self.assertIn("width: 100%", prompts_match.group(1))
+		self.assertIn("margin-inline: auto", prompts_match.group(1))
 
 	def test_settings_meta_grid_replaced_with_doc_field(self) -> None:
 		settings_src = SETTINGS_WINDOW_VUE.read_text(encoding="utf-8")
@@ -821,6 +828,25 @@ class TestUnifikasiRonde2Guards(unittest.TestCase):
 				self.assertIn("doc-table", m.group(0), f"Non-doc-table <table> in {vue_path}")
 			bad = competing_cls_re.findall(content)
 			self.assertEqual(bad, [], f"Competing scoped pattern {bad} found in {vue_path}")
+
+
+class TestUnifikasiRonde3Guards(unittest.TestCase):
+	def test_chat_prompts_aligned_to_780px(self) -> None:
+		base_src = BASE_CSS.read_text(encoding="utf-8")
+		for selector in (r"\.ap-thread-inner", r"\.ap-prompts", r"\.ap-input"):
+			match = re.search(rf"{selector}\s*\{{([^}}]*)\}}", base_src, re.DOTALL)
+			self.assertIsNotNone(match, f"Missing CSS rule for {selector}")
+			assert match is not None
+			body = match.group(1)
+			self.assertIn("max-width: 780px", body, f"{selector} missing max-width: 780px")
+			self.assertTrue(
+				"margin-inline: auto" in body or "margin: 0 auto" in body,
+				f"{selector} missing horizontal auto centering",
+			)
+		prompts_match = re.search(r"\.ap-prompts\s*\{([^}]*)\}", base_src, re.DOTALL)
+		assert prompts_match is not None
+		self.assertIn("width: 100%", prompts_match.group(1))
+		self.assertIn("margin-inline: auto", prompts_match.group(1))
 
 
 if __name__ == "__main__":
