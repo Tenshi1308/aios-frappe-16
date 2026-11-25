@@ -950,5 +950,15 @@ class TestUnifikasiRonde3Guards(unittest.TestCase):
 		self.assertIn("sparkle:", app_icon_src)
 
 
+class TestUnifikasiRonde4Guards(unittest.TestCase):
+	def test_finto_select_trigger_uses_field_radius(self) -> None:
+		select_src = (FRONTEND_SRC / "components" / "base" / "FintoSelect.vue").read_text(encoding="utf-8")
+		trigger_block = _extract_brace_block(select_src, r"\.finto-select-trigger\s*\{")
+		self.assertIsNotNone(trigger_block, "FintoSelect.vue missing .finto-select-trigger rule")
+		assert trigger_block is not None
+		self.assertIn("var(--radius-6)", trigger_block)
+		self.assertNotIn("var(--radius-pill)", trigger_block)
+
+
 if __name__ == "__main__":
 	unittest.main()

@@ -164,10 +164,11 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: var(--space-6);
   width: 100%;
-  padding: 5px 9px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--glass-line);
-  background: var(--surface-2);
+  min-height: 32px;
+  padding: var(--space-5) var(--space-8);
+  border-radius: var(--radius-6);
+  border: 1px solid var(--line);
+  background: var(--surface);
   color: var(--fg);
   font-size: var(--fs-12);
   font-weight: var(--fw-500);
