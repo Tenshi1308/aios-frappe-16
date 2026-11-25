@@ -61,6 +61,7 @@ const branchSuggestions = computed(() =>
 );
 
 function formatCard(card: DomainCard): string {
+  if (card.value === null) return '—';
   if (card.format === 'currency') {
     return formatCurrency(card.value, card.currency || entry.value?.company.currency);
   }

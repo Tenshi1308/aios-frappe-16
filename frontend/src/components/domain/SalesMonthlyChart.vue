@@ -123,7 +123,7 @@ function buildConfig(palette: ChartPalette): ChartConfiguration<'bar'> {
           displayColors: false,
           padding: 10,
           callbacks: {
-            label: (ctx) => formatCurrency(ctx.parsed.y ?? 0, props.currency),
+            label: (ctx) => (ctx.parsed.y == null ? '—' : formatCurrency(ctx.parsed.y, props.currency)),
           },
         },
       },

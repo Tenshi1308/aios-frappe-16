@@ -289,7 +289,7 @@ export interface DocumentActionContext {
 export interface DomainCard {
   key: string;
   label: string;
-  value: number;
+  value: number | null;
   format: DomainCardFormat;
   currency?: string;
   delta_percent?: number | null;

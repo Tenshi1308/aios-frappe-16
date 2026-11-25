@@ -245,7 +245,7 @@ function mapDomainCard(raw: unknown): DomainCard | null {
   const card: DomainCard = {
     key: raw.key,
     label: asString(raw.label, raw.key),
-    value: asNumber(raw.value, 0),
+    value: parseOptionalFiniteNumber(raw.value),
     format,
   };
   if (typeof raw.currency === 'string' && raw.currency.trim()) {

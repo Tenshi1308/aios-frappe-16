@@ -1052,5 +1052,23 @@ class TestUnifikasiRonde5_6Guards(unittest.TestCase):
 		self.assertNotIn("multi", "\n".join(re.findall(r"<FintoSelect[\s\S]*?/>", settings_src)))
 
 
+class TestHardcodeAuditFrontendGuards(unittest.TestCase):
+	def test_missing_values_render_empty_or_dash_instead_of_zero(self) -> None:
+		api_src = (FRONTEND_SRC / "api" / "modules.ts").read_text(encoding="utf-8")
+		self.assertNotIn("value: asNumber(raw.value, 0)", api_src)
+		self.assertIn("value: parseOptionalFiniteNumber(raw.value)", api_src)
+
+		dw_src = (FRONTEND_SRC / "components" / "domain" / "DomainWindow.vue").read_text(encoding="utf-8")
+		self.assertIn("card.value === null", dw_src)
+
+		dcs_src = (FRONTEND_SRC / "components" / "domain" / "DomainCommandSection.vue").read_text(encoding="utf-8")
+		self.assertNotIn("fullData.value?.actions_total ?? 0", dcs_src)
+		self.assertIn("activeTotal === null ? '—'", dcs_src)
+
+		chart_src = (FRONTEND_SRC / "components" / "domain" / "SalesMonthlyChart.vue").read_text(encoding="utf-8")
+		self.assertNotIn("ctx.parsed.y ?? 0", chart_src)
+		self.assertIn("ctx.parsed.y == null ? '—'", chart_src)
+
+
 if __name__ == "__main__":
 	unittest.main()

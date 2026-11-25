@@ -81,9 +81,10 @@ const visibleActions = computed(() =>
   isFullMode.value ? (fullData.value?.actions ?? []) : summaryActions.value,
 );
 
-const activeTotal = computed(() =>
-  isFullMode.value ? (fullData.value?.actions_total ?? 0) : activeCounts.value.all,
-);
+const activeTotal = computed<number | null>(() => {
+  if (isFullMode.value) return fullData.value?.actions_total ?? null;
+  return props.data ? activeCounts.value.all : null;
+});
 
 const currentPage = computed(() =>
   fullData.value?.actions_page ?? modules.salesActionsPage,
@@ -229,7 +230,7 @@ function onRetryActionsList() {
         <div class="domain-cmd-head-left">
           <h3 class="sec">{{ isFullMode ? 'Semua Tindakan' : 'Daftar Tindakan Prioritas' }}</h3>
           <span class="domain-cmd-total-badge" aria-label="Total tindakan">
-            {{ formatNumber(activeCounts.all) }}
+            {{ activeTotal === null ? '—' : formatNumber(activeTotal) }}
           </span>
           <span class="domain-cmd-meta">Baca saja</span>
         </div>
@@ -333,7 +334,7 @@ function onRetryActionsList() {
       </ul>
 
       <PaginationBar
-        v-if="isFullMode && fullData && !modules.salesActionsError && activeTotal > 0"
+        v-if="isFullMode && fullData && !modules.salesActionsError && activeTotal !== null && activeTotal > 0"
         :page="currentPage"
         :total-pages="totalPages"
         :loading="modules.salesActionsLoading"
