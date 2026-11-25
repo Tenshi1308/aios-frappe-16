@@ -1940,7 +1940,10 @@ class TestDesktopModules(IntegrationTestCase):
             self.assertIsNotNone(mod_def)
             self.assertIn("name", mod_def["filter_fields"])
             self.assertEqual(mod_def["filter_fields"]["name"], {"field": "name", "operator": "like"})
-            self.assertTrue(any(f["key"] == "name" for f in mod_def["filters"]))
+            self.assertIn("name", mod_def["search_fields"])
+            self.assertTrue(any(f["key"] == "q" for f in mod_def["filters"]))
+            if mod_key in {"sales_invoice", "sales_order", "quotation", "delivery_note"}:
+                self.assertIn("party", mod_def["filter_fields"])
 
         rows = [
             {
