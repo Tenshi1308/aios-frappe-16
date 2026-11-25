@@ -196,6 +196,22 @@ class TestApprovalCardContract(unittest.TestCase):
         self.assertNotIn('<th scope="col" class="item-name"', template)
         self.assertIn('<td class="num total-value" data-label="Total">', template)
 
+    def test_proposed_items_pagination_5_per_page_contract(self) -> None:
+        source = _read_approval_card()
+        script = _extract_block(source, "script")
+        template = _extract_block(source, "template")
+
+        self.assertIn("PaginationBar", script)
+        self.assertIn("ITEMS_PAGE_SIZE = 5", script)
+        self.assertIn("paginatedItems", script)
+        self.assertIn("watch(", script)
+        self.assertIn("props.draftId", script)
+        self.assertIn("v-for=\"item in paginatedItems\"", template)
+        self.assertNotIn("v-for=\"item in proposedView.items\"", template)
+        self.assertIn("<PaginationBar", template)
+        self.assertIn("proposedView.items.length > ITEMS_PAGE_SIZE", template)
+        self.assertIn("<tfoot v-if=\"proposedView.totalText\">", template)
+
 
 PENDING_DRAFTS_WINDOW = (
     REPO_ROOT / "frontend" / "src" / "components" / "windows" / "PendingDraftsWindow.vue"

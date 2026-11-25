@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { fetchDraft } from '../../api/chat';
 import { useBranchesStore } from '../../stores/branches';
 import { useChatStore } from '../../stores/chat';
@@ -14,6 +14,7 @@ import {
   prettyJson,
 } from '../../utils/format';
 import AppIcon from '../base/AppIcon.vue';
+import PaginationBar from '../base/PaginationBar.vue';
 
 const props = defineProps<{ draftId: string }>();
 
@@ -394,6 +395,31 @@ const proposedView = computed<ProposedView>(() => {
   };
 });
 
+const ITEMS_PAGE_SIZE = 5;
+const itemsPage = ref(1);
+
+const itemTotalPages = computed(() =>
+  Math.max(1, Math.ceil(proposedView.value.items.length / ITEMS_PAGE_SIZE)),
+);
+
+const paginatedItems = computed(() => {
+  const start = (itemsPage.value - 1) * ITEMS_PAGE_SIZE;
+  return proposedView.value.items.slice(start, start + ITEMS_PAGE_SIZE);
+});
+
+watch(
+  () => props.draftId,
+  () => {
+    itemsPage.value = 1;
+  },
+);
+
+watch(itemTotalPages, (total) => {
+  if (itemsPage.value > total) {
+    itemsPage.value = total;
+  }
+});
+
 const hasProposedContent = computed(
   () =>
     proposedView.value.headerFields.length > 0 ||
@@ -608,7 +634,7 @@ onUnmounted(() => {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="item in proposedView.items" :key="`${item.index}-${item.name}`">
+                <tr v-for="item in paginatedItems" :key="`${item.index}-${item.name}`">
                   <td class="num col-no" data-label="No.">{{ item.index }}</td>
                   <td class="item-name" data-label="Nama Item">{{ item.name }}</td>
                   <td class="num" data-label="Jumlah">{{ item.qtyText }}</td>
@@ -624,6 +650,14 @@ onUnmounted(() => {
               </tfoot>
             </table>
           </div>
+
+          <PaginationBar
+            v-if="proposedView.items.length > ITEMS_PAGE_SIZE"
+            :page="itemsPage"
+            :total-pages="itemTotalPages"
+            aria-label="Navigasi halaman item diusulkan"
+            @change="itemsPage = $event"
+          />
 
           <div v-else-if="proposedView.totalText" class="ac-total">
             <span>Total</span>
