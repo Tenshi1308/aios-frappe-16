@@ -2212,3 +2212,9 @@ class TestDesktopModules(IntegrationTestCase):
         self.assertIn("Escalated", statuses_with_new)
         self.assertNotIn("Draft", statuses_with_new)
         self.assertNotIn("Paid", statuses_with_new)
+
+    def test_default_module_page_size_is_20(self):
+        mod_res = frappe.call(desktop_api.module, module="sales_invoice")
+        self.assertEqual(mod_res["pagination"]["page_size"], 20)
+        list_res = frappe.call(desktop_api.list, module="sales_invoice", doctype="Sales Invoice")
+        self.assertEqual(list_res["pagination"]["page_size"], 20)
