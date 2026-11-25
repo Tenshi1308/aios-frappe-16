@@ -163,10 +163,11 @@ class TestApprovalCardContract(unittest.TestCase):
         source = _read_approval_card()
         template = _extract_block(source, "template")
         style = _extract_block(source, "style")
+        base_css = (REPO_ROOT / "frontend" / "src" / "styles" / "base.css").read_text(encoding="utf-8")
 
         container_marker = "@container (width < 400px)"
         self.assertIn(container_marker, style)
-        desktop_css, narrow_css = style.split(container_marker, 1)
+        _, narrow_css = style.split(container_marker, 1)
 
         def _rule_body(css: str, selector_pattern: str) -> str:
             match = re.search(rf"{selector_pattern}\s*\{{([^}}]*)\}}", css, re.DOTALL)
@@ -174,21 +175,19 @@ class TestApprovalCardContract(unittest.TestCase):
             assert match is not None
             return match.group(1)
 
-        # Desktop: all <th> centered; <td> centered except Nama Item (left); Total value follows .num (center)
-        self.assertIn("text-align: center", _rule_body(desktop_css, r"\.ac-table thead th"))
-        self.assertIn(
-            "text-align: center",
-            _rule_body(desktop_css, r"\.ac-table tbody td,\s*\.ac-table tfoot td"),
-        )
-        self.assertIn("text-align: center", _rule_body(desktop_css, r"\.ac-table \.num"))
-        self.assertIn("text-align: left", _rule_body(desktop_css, r"\.ac-table td\.item-name"))
+        # Unified doc-table in base.css: text left-aligned, .num right-aligned, row hover preserved
+        self.assertIn("text-align: left", _rule_body(base_css, r"\.doc-table th,\s*\.doc-table td"))
+        self.assertIn("text-align: right", _rule_body(base_css, r"\.doc-table th\.num,\s*\.doc-table td\.num"))
+        self.assertIn("background: var(--hover)", _rule_body(base_css, r"\.doc-table tbody tr:hover"))
+        self.assertIn("class=\"doc-table\"", template)
+        self.assertIn("class=\"doc-field\"", template)
 
         # Narrow container (< 400px): .num must NOT reset text-align back to left; labels stay left-aligned
-        narrow_num_rule = _rule_body(narrow_css, r"\.ac-table \.num")
+        narrow_num_rule = _rule_body(narrow_css, r"\.doc-table \.num")
         self.assertNotIn("text-align:", narrow_num_rule)
         narrow_label_rule = _rule_body(
             narrow_css,
-            r"\.ac-table tbody td\[data-label\]::before,\s*\.ac-table tfoot td\[data-label\]::before",
+            r"\.doc-table tbody td\[data-label\]::before,\s*\.doc-table tfoot td\[data-label\]::before",
         )
         self.assertIn("text-align: left", narrow_label_rule)
 

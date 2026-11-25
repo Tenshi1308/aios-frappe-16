@@ -236,7 +236,7 @@ onUnmounted(() => window.clearInterval(timer));
 .cf {
   display: flex;
   flex-direction: column;
-  gap: var(--space-8);
+  gap: var(--space-12);
   height: 100%;
   min-height: 0;
   overflow: hidden;
@@ -289,7 +289,7 @@ onUnmounted(() => window.clearInterval(timer));
 .cf-list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-6);
+  gap: var(--space-8);
   margin: 0;
   padding: 0 var(--space-4) 0 0;
   list-style: none;

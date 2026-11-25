@@ -239,8 +239,8 @@ onMounted(() => {
               : 'Tidak ada draft yang menunggu persetujuan.'
         }}
       </div>
-      <div v-else class="pd-table-wrap">
-        <table class="pd-table">
+      <div v-else class="doc-table-wrap">
+        <table class="doc-table">
           <thead>
             <tr>
               <th>Tipe</th>
@@ -336,7 +336,7 @@ onMounted(() => {
 .pending-drafts {
   display: flex;
   flex-direction: column;
-  gap: var(--space-8);
+  gap: var(--space-12);
   height: 100%;
   overflow: auto;
 }
@@ -451,47 +451,7 @@ onMounted(() => {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-8);
-}
-.pd-table-wrap {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-10);
-  background: var(--surface);
-}
-.pd-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--fs-12-5);
-}
-.pd-table th,
-.pd-table td {
-  padding: var(--space-8) var(--space-10);
-  border-bottom: 1px solid var(--line);
-  text-align: left;
-  vertical-align: middle;
-  white-space: nowrap;
-}
-.pd-table th {
-  position: sticky;
-  top: 0;
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: var(--fs-11);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  font-weight: var(--fw-700);
-}
-.pd-row-clickable {
-  cursor: pointer;
-  transition: background var(--dur-15) ease;
-}
-.pd-row-clickable:hover,
-.pd-row-clickable:focus-visible {
-  background: var(--hover);
-  outline: none;
+  gap: var(--space-10);
 }
 .pd-date-cell {
   font-size: var(--fs-11-5);

@@ -631,13 +631,13 @@ class TestSalesCommandCenterPaginationContract(unittest.TestCase):
 
 		# Konversi Penawaran uses compact one-line breakdown labels without ellipsis clipping
 		win_src = DOMAIN_WINDOW_VUE.read_text(encoding="utf-8")
-		for compact_label in ("Seb.", "Gagal", "Tunggu"):
+		for compact_label in ("Seb.", "Tdk konv.", "Tunggu"):
 			self.assertIn(compact_label, win_src)
 		bd_css = re.search(r"\.domain-card-breakdown\s*\{[^}]*\}", base_src)
 		self.assertIsNotNone(bd_css)
 		assert bd_css is not None
 		self.assertNotIn("ellipsis", bd_css.group(0))
-		self.assertIn("flex-wrap: wrap", bd_css.group(0))
+		self.assertIn("flex-wrap: nowrap", bd_css.group(0))
 
 	def test_shared_pagination_bar_used_everywhere_and_start_menu_and_drafts_table(self) -> None:
 		# Shared PaginationBar format "< X / Y >"
@@ -673,7 +673,7 @@ class TestSalesCommandCenterPaginationContract(unittest.TestCase):
 		self.assertIn("<table", pd_src)
 		for col in ("Tipe", "Nama", "Cabang", "Dibuat", "Kedaluwarsa", "Status"):
 			self.assertIn(f"<th>{col}</th>", pd_src, f"PendingDraftsWindow missing table header {col}")
-		self.assertIn("pd-table", pd_src)
+		self.assertIn("doc-table", pd_src)
 		self.assertIn("openExecutedDocument", pd_src)
 		self.assertIn("modules.openDocument(", pd_src)
 		self.assertNotIn("/app/", pd_src)

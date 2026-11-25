@@ -87,8 +87,8 @@ onMounted(loadPreview);
         Terlalu besar untuk pratinjau — silakan unduh.
       </div>
 
-      <div v-else-if="mode === 'csv' && csvRows.length" class="aw-table-wrap">
-        <table class="aw-table">
+      <div v-else-if="mode === 'csv' && csvRows.length" class="doc-table-wrap">
+        <table class="doc-table">
           <thead>
             <tr><th v-for="(h, i) in csvRows[0]" :key="i">{{ h }}</th></tr>
           </thead>
@@ -106,8 +106,8 @@ onMounted(loadPreview);
         :title="artifact.file_name"
         class="aw-frame"
       />
-      <div v-else-if="mode === 'xlsx' && sheetRows.length" class="aw-table-wrap">
-        <table class="aw-table">
+      <div v-else-if="mode === 'xlsx' && sheetRows.length" class="doc-table-wrap">
+        <table class="doc-table">
           <tbody>
             <tr v-for="(row, ri) in sheetRows" :key="ri">
               <td v-for="(cell, ci) in row" :key="ci">{{ cell }}</td>
@@ -128,7 +128,7 @@ onMounted(loadPreview);
 .artifact-win {
   display: flex;
   flex-direction: column;
-  gap: var(--space-8);
+  gap: var(--space-12);
   height: 100%;
   overflow: auto;
 }
@@ -214,34 +214,6 @@ onMounted(loadPreview);
 }
 .aw-download:active {
   transform: scale(0.97);
-}
-.aw-table-wrap {
-  flex: 1;
-  overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-6);
-  background: var(--surface-2);
-  animation: rise2 var(--dur-20) ease-out;
-}
-.aw-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--fs-11);
-  color: var(--fg);
-}
-.aw-table th,
-.aw-table td {
-  padding: var(--space-4) var(--space-8);
-  border-bottom: 1px solid var(--line);
-  text-align: left;
-  white-space: nowrap;
-}
-.aw-table th {
-  position: sticky;
-  top: 0;
-  background: var(--surface);
-  color: var(--muted);
-  font-weight: var(--fw-600);
 }
 .aw-md {
   flex: 1;

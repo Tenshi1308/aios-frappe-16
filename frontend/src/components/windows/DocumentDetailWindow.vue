@@ -24,6 +24,22 @@ const error = computed(() => modules.documentErrorFor(props.moduleKey, props.doc
 
 const currency = computed(() => detail.value?.company.currency ?? '');
 const fields = computed(() => detail.value?.fields ?? []);
+const visibleFields = computed(() => {
+  const all = fields.value;
+  const cust = all.find((f) => f.key === 'customer');
+  const custName = all.find((f) => f.key === 'customer_name');
+  const custVal = cust?.value === null || cust?.value === undefined ? '' : String(cust.value).trim();
+  const custNameVal =
+    custName?.value === null || custName?.value === undefined ? '' : String(custName.value).trim();
+  const hideDuplicateCustomerId = custVal !== '' && custVal === custNameVal;
+
+  return all.filter((f) => {
+    if (hideDuplicateCustomerId && f.key === 'customer') return false;
+    if (f.value === null || f.value === undefined) return false;
+    if (typeof f.value === 'string' && f.value.trim() === '') return false;
+    return true;
+  });
+});
 const itemsColumns = computed(() => detail.value?.items_columns ?? []);
 const items = computed(() => detail.value?.items ?? []);
 
@@ -155,8 +171,8 @@ function onAskAgent() {
           <p class="doc-action-context-summary">{{ actionContext.summary }}</p>
         </section>
 
-        <section v-if="fields.length" class="doc-fields" aria-label="Ringkasan dokumen">
-          <div v-for="field in fields" :key="field.key" class="doc-field">
+        <section v-if="visibleFields.length" class="doc-fields" aria-label="Ringkasan dokumen">
+          <div v-for="field in visibleFields" :key="field.key" class="doc-field">
             <span class="doc-field-label">{{ field.label }}</span>
             <span class="doc-field-value" :class="{ num: isNumericFormat(field.format) }">
               {{ formatValue(field.value, field.format) }}
@@ -165,7 +181,7 @@ function onAskAgent() {
         </section>
 
         <section v-if="itemsColumns.length" class="doc-items" aria-label="Rincian item">
-          <h5 class="doc-sec">Item Dokumen</h5>
+          <h3 class="sec">Item Dokumen</h3>
           <div v-if="!items.length" class="doc-empty">Tidak ada baris item pada dokumen ini.</div>
           <div v-else class="doc-table-wrap">
             <table class="doc-table">

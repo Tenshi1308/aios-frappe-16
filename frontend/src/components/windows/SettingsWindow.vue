@@ -618,7 +618,7 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
           <!-- Profil Pengguna -->
           <section class="settings-card" aria-label="Profil pengguna">
             <div class="card-head">
-              <h5>Profil pengguna</h5>
+              <h3 class="sec">Profil pengguna</h3>
               <span class="status-pill">{{ data.profile.status }}</span>
             </div>
             <dl class="meta-grid">
@@ -640,7 +640,7 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
           <!-- Tema Tampilan -->
           <section class="settings-card" aria-label="Tema tampilan">
             <div class="card-head">
-              <h5>Tema tampilan</h5>
+              <h3 class="sec">Tema tampilan</h3>
               <span class="theme-pill">{{ activeThemeBadge }}</span>
             </div>
             <div class="theme-group" role="radiogroup" aria-label="Pilihan tema tampilan">
@@ -665,7 +665,7 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
           <!-- Company Aktif -->
           <section class="settings-card" aria-label="Company aktif">
             <div class="card-head">
-              <h5>Company aktif</h5>
+              <h3 class="sec">Company aktif</h3>
               <span class="currency-pill">{{ data.company.currency }}</span>
             </div>
             <dl class="meta-grid">
@@ -683,7 +683,7 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
           <!-- Kuota Site -->
           <section class="settings-card" aria-label="Kuota site">
             <div class="card-head">
-              <h5>Kuota site</h5>
+              <h3 class="sec">Kuota site</h3>
               <span v-if="data.quota.percent_used !== null" class="quota-pct">
                 {{ formatNumber(data.quota.percent_used) }}%
               </span>
@@ -724,7 +724,7 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
           <!-- Reset Kuota Site -->
           <section class="settings-card" aria-label="Reset kuota site">
             <div class="card-head">
-              <h5>Jadwal reset kuota site</h5>
+              <h3 class="sec">Jadwal reset kuota site</h3>
             </div>
 
             <div v-if="isResetUnscheduled" class="reset-warn" role="status">
@@ -745,10 +745,7 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
         <div v-else-if="activeTab === 'design'" key="design" class="settings-sections">
           <section class="settings-card" aria-label="Pilihan desain tampilan">
             <div class="card-head">
-              <div class="card-title-wrap">
-                <AppIcon name="desk" :size="16" />
-                <h5>Desain tampilan</h5>
-              </div>
+              <h3 class="sec">Desain tampilan</h3>
               <span v-if="modules.brandSettingsSaving" class="save-status-pill">Menyimpan…</span>
               <span v-else class="status-pill">
                 {{ currentBrandValue === 'finto' ? 'Finto Desk' : 'Ekasa Desk' }}
@@ -789,10 +786,7 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
         <div v-else-if="activeTab === 'conversation'" key="conversation" class="settings-sections">
           <section class="settings-card" aria-label="Pengaturan percakapan dan hand-off">
             <div class="card-head">
-              <div class="card-title-wrap">
-                <AppIcon name="arrow-right" :size="16" />
-                <h5>Mode pindah cabang (Hand-off)</h5>
-              </div>
+              <h3 class="sec">Mode pindah cabang (Hand-off)</h3>
               <span v-if="modules.conversationSettingsSaving" class="save-status-pill">Menyimpan…</span>
               <span v-else class="status-pill">
                 {{ currentHandoffMode === 'auto' ? 'Otomatis' : 'Konfirmasi' }}
@@ -833,10 +827,7 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
         <div v-else-if="activeTab === 'connector'" key="connector" class="settings-sections">
           <section class="settings-card" aria-label="Integrasi Telegram">
             <div class="card-head">
-              <div class="card-title-wrap">
-                <AppIcon name="telegram" :size="18" />
-                <h5>Integrasi Telegram</h5>
-              </div>
+              <h3 class="sec">Integrasi Telegram</h3>
               <span v-if="modules.telegramStatus?.linked" class="badge-linked">Tersambung</span>
             </div>
 
@@ -926,10 +917,7 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
         <div v-else-if="activeTab === 'personalization'" key="personalization" class="settings-sections">
           <section class="settings-card" aria-label="Konteks Perusahaan">
             <div class="card-head">
-              <div class="card-title-wrap">
-                <AppIcon name="sparkle" :size="16" />
-                <h5>Konteks Perusahaan</h5>
-              </div>
+              <h3 class="sec">Konteks Perusahaan</h3>
               <span v-if="personaSaved" class="save-status-pill ok">Tersimpan</span>
               <span v-else-if="personaSaving" class="save-status-pill">Menyimpan…</span>
             </div>
@@ -982,10 +970,7 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
         <div v-else-if="activeTab === 'pet' && isFintoBrand" key="pet" class="settings-sections">
           <section class="settings-card" aria-label="Pengaturan Pet Fino">
             <div class="card-head">
-              <div class="card-title-wrap">
-                <AppIcon name="sparkle" :size="16" />
-                <h5>Pet Fino</h5>
-              </div>
+              <h3 class="sec">Pet Fino</h3>
               <span class="status-pill">
                 {{ pet.visible ? 'Aktif' : 'Tersembunyi' }}
               </span>
@@ -1034,10 +1019,7 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
         <div v-else-if="activeTab === 'receivers' && isClientOwner" key="receivers" class="settings-sections">
           <section class="settings-card" aria-label="Penerima Notifikasi Kanal">
             <div class="card-head">
-              <div class="card-title-wrap">
-                <AppIcon name="bell" :size="16" />
-                <h5>Penerima Notifikasi Kanal</h5>
-              </div>
+              <h3 class="sec">Penerima Notifikasi Kanal</h3>
               <span class="status-pill">
                 {{ (modules.staffData?.effective_recipients ?? []).length }} penerima aktif
               </span>
@@ -1101,10 +1083,7 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
             :aria-label="'Jadwal detektor proaktif ' + group.label"
           >
             <div class="card-head">
-              <div class="card-title-wrap">
-                <AppIcon name="sparkle" :size="16" />
-                <h5>Jadwal Detektor Proaktif {{ group.label }}</h5>
-              </div>
+              <h3 class="sec">Jadwal Detektor Proaktif {{ group.label }}</h3>
               <span class="status-pill">{{ group.detectors.length }} detektor</span>
             </div>
             <p class="tg-info-text">
@@ -1181,10 +1160,7 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
           <!-- Plafon Pengguna -->
           <section class="settings-card" aria-label="Plafon pengguna aktif">
             <div class="card-head">
-              <div class="card-title-wrap">
-                <AppIcon name="users" :size="16" />
-                <h5>Kuota Pengguna Aktif</h5>
-              </div>
+              <h3 class="sec">Kuota Pengguna Aktif</h3>
               <span class="quota-pct">
                 {{ modules.staffData?.quota.active_users ?? 0 }} / {{ modules.staffData?.quota.max_users ?? 0 }} aktif
               </span>
@@ -1198,7 +1174,7 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
           <!-- Form Tambah Staf -->
           <section class="settings-card" aria-label="Tambah staf baru">
             <div class="card-head">
-              <h5>Tambah Staf Baru</h5>
+              <h3 class="sec">Tambah Staf Baru</h3>
             </div>
 
             <form class="staff-form" @submit.prevent="handleCreateStaff">
@@ -1289,7 +1265,7 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
           <!-- Daftar Staf -->
           <section class="settings-card" aria-label="Daftar staf perusahaan">
             <div class="card-head">
-              <h5>Daftar Staf Perusahaan</h5>
+              <h3 class="sec">Daftar Staf Perusahaan</h3>
             </div>
 
             <div class="staff-list">
@@ -1352,7 +1328,6 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
   flex-direction: column;
   gap: var(--space-12);
   height: 100%;
-  padding: var(--space-14) var(--space-16);
   color: var(--fg);
   font-family: var(--font-ui);
   overflow: hidden;
@@ -1414,7 +1389,7 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
 .settings-body {
   display: grid;
   grid-template-columns: 168px minmax(0, 1fr);
-  gap: var(--space-14);
+  gap: var(--space-12);
   flex: 1;
   min-height: 0;
   overflow: hidden;
@@ -1487,7 +1462,7 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
 .settings-sections {
   display: flex;
   flex-direction: column;
-  gap: var(--space-10);
+  gap: var(--space-12);
 }
 
 .settings-card {
@@ -1505,20 +1480,6 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-8);
-}
-
-.card-head h5 {
-  margin: 0;
-  font-size: var(--fs-12-5);
-  font-weight: var(--fw-700);
-  color: var(--fg);
-}
-
-.card-title-wrap {
-  display: flex;
-  align-items: center;
-  gap: var(--space-8);
-  color: var(--fg);
 }
 
 .status-pill,

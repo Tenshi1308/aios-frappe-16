@@ -281,8 +281,8 @@ async function onChangePage(targetPage: number) {
         <span>Belum ada dokumen yang sesuai pada modul ini.</span>
       </div>
 
-      <div v-else class="mod-table-wrap">
-        <table class="mod-table">
+      <div v-else class="doc-table-wrap">
+        <table class="doc-table">
           <thead>
             <tr>
               <th
@@ -500,13 +500,6 @@ async function onChangePage(targetPage: number) {
   margin-top: var(--space-4);
   animation: errorShake var(--dur-30) ease-in-out;
 }
-.mod-row-clickable {
-  cursor: pointer;
-}
-.mod-row-clickable:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
 .mod-state {
   flex: 1;
   display: grid;
@@ -519,43 +512,6 @@ async function onChangePage(targetPage: number) {
   font-size: var(--fs-12-5);
   text-align: center;
   animation: fade var(--dur-30) ease;
-}
-.mod-table-wrap {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-10);
-  background: var(--surface);
-}
-.mod-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--fs-12);
-}
-.mod-table th,
-.mod-table td {
-  padding: var(--space-8) var(--space-10);
-  border-bottom: 1px solid var(--line);
-  text-align: left;
-  white-space: nowrap;
-  transition: background var(--dur-15) ease;
-}
-.mod-table th {
-  position: sticky;
-  top: 0;
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: var(--fs-11);
-  font-weight: var(--fw-700);
-}
-.mod-table th.num,
-.mod-table td.num {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.mod-table tbody tr:hover {
-  background: var(--hover);
 }
 @media (prefers-reduced-motion: reduce) {
   .mod-error,

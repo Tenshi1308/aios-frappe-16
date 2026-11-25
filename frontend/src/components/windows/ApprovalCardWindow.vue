@@ -571,33 +571,33 @@ onUnmounted(() => {
       </div>
 
       <section v-if="customerFields.length" class="ac-section" aria-label="Data Pelanggan Baru">
-        <h3 class="ac-section-title">Data Pelanggan Baru</h3>
-        <dl class="ac-dl">
-          <div v-for="field in customerFields" :key="field.label" class="ac-dl-row">
-            <dt>{{ field.label }}</dt>
-            <dd>{{ field.value }}</dd>
+        <h3 class="sec">Data Pelanggan Baru</h3>
+        <div class="doc-fields">
+          <div v-for="field in customerFields" :key="field.label" class="doc-field">
+            <span class="doc-field-label">{{ field.label }}</span>
+            <span class="doc-field-value">{{ field.value }}</span>
           </div>
-        </dl>
+        </div>
       </section>
 
       <section class="ac-section" aria-label="Data diusulkan">
-        <h3 class="ac-section-title">Data diusulkan</h3>
+        <h3 class="sec">Data diusulkan</h3>
         <template v-if="hasProposedContent">
-          <dl v-if="proposedView.headerFields.length" class="ac-dl">
-            <div v-for="field in proposedView.headerFields" :key="field.label" class="ac-dl-row">
-              <dt>{{ field.label }}</dt>
-              <dd>{{ field.value }}</dd>
+          <div v-if="proposedView.headerFields.length" class="doc-fields">
+            <div v-for="field in proposedView.headerFields" :key="field.label" class="doc-field">
+              <span class="doc-field-label">{{ field.label }}</span>
+              <span class="doc-field-value">{{ field.value }}</span>
             </div>
-          </dl>
+          </div>
 
           <div
             v-if="proposedView.items.length"
             tabindex="0"
             role="region"
             aria-label="Daftar item diusulkan"
-            class="ac-table-wrap"
+            class="doc-table-wrap"
           >
-            <table class="ac-table">
+            <table class="doc-table">
               <thead>
                 <tr>
                   <th scope="col" class="num col-no">No.</th>
@@ -630,12 +630,12 @@ onUnmounted(() => {
             <strong>{{ proposedView.totalText }}</strong>
           </div>
 
-          <dl v-if="proposedView.extraFields.length" class="ac-dl">
-            <div v-for="field in proposedView.extraFields" :key="field.label" class="ac-dl-row">
-              <dt>{{ field.label }}</dt>
-              <dd>{{ field.value }}</dd>
+          <div v-if="proposedView.extraFields.length" class="doc-fields">
+            <div v-for="field in proposedView.extraFields" :key="field.label" class="doc-field">
+              <span class="doc-field-label">{{ field.label }}</span>
+              <span class="doc-field-value">{{ field.value }}</span>
             </div>
-          </dl>
+          </div>
 
           <div v-if="proposedView.fallbackJson" class="ac-fallback">
             <b>Detail tambahan</b>
@@ -709,7 +709,7 @@ onUnmounted(() => {
 .approval-card {
   display: flex;
   flex-direction: column;
-  gap: var(--space-10);
+  gap: var(--space-12);
   height: 100%;
   overflow: auto;
 }
@@ -757,148 +757,71 @@ onUnmounted(() => {
 .ac-section {
   flex-direction: column;
   flex-wrap: nowrap;
-  gap: var(--space-8);
+  gap: var(--space-10);
+  padding: var(--space-12) var(--space-14);
 }
-.ac-section-title {
-  margin: 0;
-  color: var(--muted);
-  font-size: var(--fs-11);
-  font-weight: var(--fw-600);
-  text-transform: uppercase;
-}
-.ac-dl {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: var(--space-6) var(--space-12);
-  margin: 0;
-}
-.ac-dl-row {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.ac-dl dt {
-  color: var(--muted);
-  font-size: var(--fs-11);
-  font-weight: var(--fw-600);
-}
-.ac-dl dd {
-  margin: 0;
-  color: var(--fg);
-  word-break: break-word;
-}
-.ac-table-wrap {
-  max-inline-size: 100%;
-  overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-6);
-  background: var(--surface);
+.doc-table-wrap {
+  flex: none;
   container-type: inline-size;
 }
-.ac-table-wrap:focus-visible {
+.doc-table-wrap:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.ac-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--fs-12);
-  color: var(--fg);
-}
-.ac-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  padding: var(--space-6) var(--space-8);
-  border-bottom: 1px solid var(--line);
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: var(--fs-11);
-  font-weight: var(--fw-600);
-  text-align: center;
-  white-space: nowrap;
-}
-.ac-table tbody td,
-.ac-table tfoot td {
-  padding: var(--space-6) var(--space-8);
-  border-bottom: 1px solid var(--line);
-  text-align: center;
-  vertical-align: top;
-  transition: background var(--dur-15) ease;
-}
-.ac-table tbody tr:last-child td {
-  border-bottom: none;
-}
-.ac-table tbody tr:hover {
-  background: var(--hover);
-}
-.ac-table tfoot td {
-  border-top: 1px solid var(--line);
-  border-bottom: none;
-  background: var(--surface-2);
-  font-weight: var(--fw-600);
-}
-.ac-table .num {
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.ac-table th.col-no,
-.ac-table td.col-no {
+.doc-table th.col-no,
+.doc-table td.col-no {
   width: 1%;
 }
-.ac-table td.item-name {
+.doc-table td.item-name {
   min-width: 160px;
-  text-align: left;
 }
-.ac-table .total-label {
+.doc-table .total-label {
   text-align: right;
   color: var(--muted);
 }
-.ac-table .total-value {
+.doc-table .total-value {
   color: var(--fg);
 }
-.ac-table .subtotal-cell {
+.doc-table .subtotal-cell {
   font-weight: var(--fw-600);
 }
 @container (width < 400px) {
-  .ac-table thead {
+  .doc-table thead {
     display: none;
   }
-  .ac-table tbody tr,
-  .ac-table tfoot tr {
+  .doc-table tbody tr,
+  .doc-table tfoot tr {
     display: grid;
     grid-template-columns: minmax(92px, auto) 1fr;
     gap: var(--space-4) var(--space-8);
     padding: var(--space-8);
     border-bottom: 1px solid var(--line);
   }
-  .ac-table tbody tr:last-child,
-  .ac-table tfoot tr {
+  .doc-table tbody tr:last-child,
+  .doc-table tfoot tr {
     border-bottom: none;
   }
-  .ac-table tbody td,
-  .ac-table tfoot td {
+  .doc-table tbody td,
+  .doc-table tfoot td {
     display: contents;
     padding: 0;
     border-bottom: none;
   }
-  .ac-table tbody td[data-label]::before,
-  .ac-table tfoot td[data-label]::before {
+  .doc-table tbody td[data-label]::before,
+  .doc-table tfoot td[data-label]::before {
     content: attr(data-label);
     color: var(--muted);
     font-size: var(--fs-11);
     font-weight: var(--fw-600);
     text-align: left;
   }
-  .ac-table tfoot .total-label {
+  .doc-table tfoot .total-label {
     display: none;
   }
-  .ac-table .num {
+  .doc-table .num {
     white-space: normal;
   }
-  .ac-table td.item-name {
+  .doc-table td.item-name {
     min-width: 0;
   }
 }

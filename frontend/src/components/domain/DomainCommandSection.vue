@@ -178,10 +178,7 @@ function onRetryActionsList() {
       <div v-else-if="props.data" class="domain-command-grid">
         <section class="domain-cmd-panel domain-chart-panel" aria-label="Grafik penjualan bulanan">
           <header class="domain-cmd-head">
-            <h5 class="domain-cmd-title">
-              <AppIcon name="chart" :size="15" />
-              <span>Tren Penjualan 12 Bulan</span>
-            </h5>
+            <h3 class="sec">Tren Penjualan 12 Bulan</h3>
             <span v-if="chartMeta" class="domain-cmd-meta">{{ chartMeta }}</span>
           </header>
           <SalesMonthlyChart :points="props.data.monthly_sales" :currency="currency" />
@@ -189,10 +186,7 @@ function onRetryActionsList() {
 
         <section class="domain-cmd-panel domain-briefing-panel" aria-label="Briefing agent">
           <header class="domain-cmd-head">
-            <h5 class="domain-cmd-title">
-              <AppIcon name="sparkle" :size="15" />
-              <span>Briefing Agent</span>
-            </h5>
+            <h3 class="sec">Briefing Agent</h3>
             <span v-if="scanMeta" class="domain-cmd-meta">{{ scanMeta }}</span>
           </header>
 
@@ -233,10 +227,7 @@ function onRetryActionsList() {
     >
       <header class="domain-cmd-head">
         <div class="domain-cmd-head-left">
-          <h5 class="domain-cmd-title">
-            <AppIcon name="list" :size="15" />
-            <span>{{ isFullMode ? 'Semua Tindakan' : 'Daftar Tindakan Prioritas' }}</span>
-          </h5>
+          <h3 class="sec">{{ isFullMode ? 'Semua Tindakan' : 'Daftar Tindakan Prioritas' }}</h3>
           <span class="domain-cmd-total-badge" aria-label="Total tindakan">
             {{ formatNumber(activeCounts.all) }}
           </span>
@@ -247,17 +238,21 @@ function onRetryActionsList() {
             v-if="isFullMode"
             type="button"
             class="btn ghost domain-actions-toggle-btn"
+            aria-label="Kembali ke ringkasan"
+            title="Kembali ke ringkasan"
             @click="onCloseAllActions"
           >
-            Kembali ke ringkasan
+            <AppIcon name="chevron-left" :size="15" />
           </button>
           <button
             v-else-if="activeCounts.all > 0"
             type="button"
             class="btn ghost domain-actions-toggle-btn"
+            aria-label="Lihat semua tindakan"
+            title="Lihat semua tindakan"
             @click="onOpenAllActions"
           >
-            Lihat semua tindakan
+            <AppIcon name="arrow-right" :size="15" />
           </button>
         </div>
       </header>
