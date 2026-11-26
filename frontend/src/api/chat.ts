@@ -44,6 +44,7 @@ interface RawConversationList {
     isPinned?: unknown;
     isArchived?: unknown;
   }[];
+  has_more?: unknown;
 }
 
 interface RawConversationDetail {
@@ -71,16 +72,17 @@ interface RawFileEntry {
 
 export async function fetchConversations(
   branch: string,
-  opts: { archived?: boolean; sort?: 'asc' | 'desc' } = {},
-): Promise<ConversationItem[]> {
+  opts: { archived?: boolean; sort?: 'asc' | 'desc'; offset?: number } = {},
+): Promise<{ conversations: ConversationItem[]; hasMore: boolean }> {
   const params = new URLSearchParams({ branch });
   if (opts.archived) params.set('archived', '1');
   if (opts.sort) params.set('sort', opts.sort);
+  if (opts.offset && opts.offset > 0) params.set('offset', String(opts.offset));
   const raw = unwrapMessage<RawConversationList>(
     await apiFetch(`${CHAT_API}.list_conversations?${params.toString()}`),
   );
   const list = raw?.conversations ?? [];
-  return list
+  const conversations = list
     .filter((c) => (typeof c.id === 'string' && !!c.id) || typeof c.id === 'number')
     .map((c) => ({
       id: String(c.id),
@@ -89,6 +91,10 @@ export async function fetchConversations(
       isPinned: Boolean(c.isPinned),
       isArchived: Boolean(c.isArchived),
     }));
+  return {
+    conversations,
+    hasMore: Boolean(raw?.has_more),
+  };
 }
 
 export async function renameConversation(

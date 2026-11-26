@@ -262,6 +262,14 @@ function toggleSidebarOrHistory() {
   }
 }
 
+function onHistoryScroll(e: Event) {
+  const el = e.target as HTMLElement | null;
+  if (!el || !branchKey.value) return;
+  if (el.scrollTop + el.clientHeight >= el.scrollHeight - 48) {
+    void chat.loadMoreConversations(branchKey.value);
+  }
+}
+
 function startResize(e: PointerEvent) {
   if (ui.agentFullscreen || e.button !== 0) return;
   resizing.value = true;
@@ -726,7 +734,7 @@ async function onFilesPicked(e: Event) {
         </div>
 
         <AccordionTransition>
-          <div v-if="!historyListCollapsed" class="ap-history-list">
+          <div v-if="!historyListCollapsed" class="ap-history-list" @scroll.passive="onHistoryScroll">
           <div
             v-for="c in conversations"
             :key="c.id"
@@ -829,6 +837,9 @@ async function onFilesPicked(e: Event) {
 
           <div v-if="chat.historyLoading[branchKey]" class="empty-note is-loading">
             Memuat riwayat…
+          </div>
+          <div v-else-if="chat.historyLoadingMore[branchKey]" class="empty-note is-loading">
+            Memuat percakapan lainnya…
           </div>
           <ErrorState
             v-else-if="historyError"

@@ -67,6 +67,8 @@ export const useChatStore = defineStore('chat', {
     streaming: {} as Record<string, boolean>,
     historyOpen: {} as Record<string, boolean>,
     historyLoading: {} as Record<string, boolean>,
+    historyLoadingMore: {} as Record<string, boolean>,
+    historyHasMore: {} as Record<string, boolean>,
     historyError: {} as Record<string, string>,
     historyArchived: {} as Record<string, boolean>,
     historySort: {} as Record<string, 'asc' | 'desc'>,
@@ -272,13 +274,18 @@ export const useChatStore = defineStore('chat', {
       const session = useSessionStore();
       this.historyLoading[branch] = true;
       this.historyError[branch] = '';
+      this.historyHasMore[branch] = false;
       try {
-        this.conversations[branch] = await fetchConversations(branch, {
+        const res = await fetchConversations(branch, {
           archived: !!this.historyArchived[branch],
           sort: this.historySort[branch] ?? 'desc',
+          offset: 0,
         });
+        this.conversations[branch] = res.conversations;
+        this.historyHasMore[branch] = res.hasMore;
       } catch (err) {
         this.conversations[branch] = [];
+        this.historyHasMore[branch] = false;
         this.historyError[branch] = 'Riwayat percakapan tidak bisa dimuat. Coba lagi.';
         const msg =
           err instanceof Error && err.message.trim()
@@ -295,6 +302,37 @@ export const useChatStore = defineStore('chat', {
         );
       } finally {
         this.historyLoading[branch] = false;
+      }
+    },
+    async loadMoreConversations(branch: string) {
+      if (!this.historyHasMore[branch] || this.historyLoading[branch] || this.historyLoadingMore[branch]) {
+        return;
+      }
+      const session = useSessionStore();
+      const existing = this.conversations[branch] ?? [];
+      this.historyLoadingMore[branch] = true;
+      try {
+        const res = await fetchConversations(branch, {
+          archived: !!this.historyArchived[branch],
+          sort: this.historySort[branch] ?? 'desc',
+          offset: existing.length,
+        });
+        const seen = new Set(existing.map((c) => c.id));
+        const nextItems = res.conversations.filter((c) => !seen.has(c.id));
+        this.conversations[branch] = [...existing, ...nextItems];
+        this.historyHasMore[branch] = res.hasMore && res.conversations.length > 0;
+      } catch (err) {
+        console.error('[loadMoreConversations]', err);
+        void reportClientError(
+          {
+            message: err instanceof Error && err.message.trim() ? err.message : 'Gagal memuat percakapan berikutnya.',
+            context: 'loadMoreConversations',
+            stack: err instanceof Error ? (err.stack ?? '') : '',
+          },
+          session.csrfToken,
+        );
+      } finally {
+        this.historyLoadingMore[branch] = false;
       }
     },
     async setHistoryArchived(branch: string, archived: boolean) {

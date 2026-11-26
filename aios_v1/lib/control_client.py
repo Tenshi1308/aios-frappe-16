@@ -18,10 +18,14 @@ import ipaddress
 import json
 import re
 import socket
-from urllib.parse import urlsplit
+import ssl
+from urllib.parse import urlencode, urlsplit
 
+import certifi
 import frappe
-import requests
+from urllib3 import HTTPConnectionPool, HTTPSConnectionPool, Timeout
+from urllib3.exceptions import HTTPError
+from urllib3.exceptions import TimeoutError as Urllib3Timeout
 
 from aios_v1.lib import error_utils
 from aios_v1.lib.error_utils import REDACTED, safe_error, sanitize_text
@@ -219,14 +223,84 @@ def _read_body(response) -> bytes:
 				"INVALID_RESPONSE", "Header Content-Length site klien tidak valid."
 			) from exc
 
+	chunks = (
+		response.stream(amt=READ_CHUNK_BYTES, decode_content=True)
+		if hasattr(response, "stream")
+		else response.iter_content(chunk_size=READ_CHUNK_BYTES)
+	)
 	body = bytearray()
-	for chunk in response.iter_content(chunk_size=READ_CHUNK_BYTES):
+	for chunk in chunks:
 		if not chunk:
 			continue
 		body.extend(chunk)
 		if len(body) > MAX_BODY_BYTES:
 			raise ControlClientError("RESPONSE_TOO_LARGE", "Respons site klien melewati batas ukuran.")
 	return bytes(body)
+
+
+def _netloc(hostname: str, port: int | None, scheme: str) -> str:
+	default_port = 443 if scheme.lower() == "https" else 80
+	formatted_host = f"[{hostname}]" if ":" in hostname else hostname
+	return formatted_host if port is None or port == default_port else f"{formatted_host}:{port}"
+
+
+def _send_pinned_request(
+	method_name: str,
+	parts,
+	hostname: str,
+	port: int,
+	target_ip: str,
+	headers: dict[str, str],
+	params: dict | None,
+	timeout,
+):
+	"""Open a single IP-pinned urllib3 pool connection and issue the request without re-resolving DNS."""
+	scheme = parts.scheme.lower()
+	connect_timeout, read_timeout = _request_timeout(timeout)
+	req_headers = {**headers, "Host": _netloc(hostname, parts.port, scheme), "Connection": "close"}
+	path = parts.path or "/"
+	body = None
+	if method_name == "GET" and params:
+		qs = urlencode(params, doseq=True)
+		if qs:
+			path = f"{path}?{qs}"
+	elif method_name == "POST":
+		body = urlencode(params or {}, doseq=True)
+		req_headers["Content-Type"] = "application/x-www-form-urlencoded"
+
+	pool_kwargs = {
+		"host": target_ip,
+		"port": port,
+		"timeout": Timeout(connect=connect_timeout, read=read_timeout),
+		"retries": False,
+		"maxsize": 1,
+		"block": True,
+		"headers": req_headers,
+	}
+	if scheme == "https":
+		pool = HTTPSConnectionPool(
+			**pool_kwargs,
+			server_hostname=hostname,
+			assert_hostname=hostname,
+			cert_reqs=ssl.CERT_REQUIRED,
+			ca_certs=certifi.where(),
+		)
+	else:
+		pool = HTTPConnectionPool(**pool_kwargs)
+
+	try:
+		response = pool.request(
+			method_name,
+			path,
+			body=body,
+			redirect=False,
+			preload_content=False,
+			decode_content=False,
+		)
+		return pool, response
+	except Exception:
+		pool.close()
+		raise
 
 
 def _redact(value: str, credential: str | None) -> str:
@@ -275,6 +349,7 @@ def call(site_name, method, *, http_method="GET", params=None, timeout=None) -> 
 	if not credential:
 		return log_exception("CREDENTIAL_MISSING", "Kredensial site klien tidak tersedia.")
 
+	pool = None
 	response = None
 	try:
 		method_name = str(http_method or "").upper()
@@ -283,31 +358,27 @@ def call(site_name, method, *, http_method="GET", params=None, timeout=None) -> 
 
 		base_url = validate_base_url(site.base_url)
 		url = _build_url(base_url, method)
-		parts = urlsplit(base_url)
+		parts = urlsplit(url)
 		hostname = parts.hostname
 		port = parts.port or (443 if parts.scheme.lower() == "https" else 80)
 
-		# ponytail: koneksi tidak di-pin ke IP hasil resolusi. Risiko DNS rebinding
-		# rendah karena base_url berasal dari record operator, bukan input user;
-		# redirect juga tidak diikuti sehingga tidak bisa dipakai mengganti tujuan.
-		_resolve_allowed_addresses(hostname, port)
-
-		request_kwargs = {
-			"headers": {
-				"Authorization": f"token {credential}",
-				"Accept": "application/json",
-			},
-			"allow_redirects": False,
-			"timeout": _request_timeout(timeout),
-			"stream": True,
+		addresses = _resolve_allowed_addresses(hostname, port)
+		target_ip = addresses[0].compressed
+		headers = {
+			"Authorization": f"token {credential}",
+			"Accept": "application/json",
 		}
-		if method_name == "GET":
-			request_kwargs["params"] = params
-		else:
-			request_kwargs["data"] = params or {}
-
-		response = requests.request(method_name, url, **request_kwargs)
-		status_code = response.status_code
+		pool, response = _send_pinned_request(
+			method_name,
+			parts,
+			hostname,
+			port,
+			target_ip,
+			headers,
+			params,
+			timeout,
+		)
+		status_code = response.status
 
 		if 300 <= status_code < 400:
 			return log_exception(
@@ -356,14 +427,14 @@ def call(site_name, method, *, http_method="GET", params=None, timeout=None) -> 
 		return payload
 	except ControlClientError as exc:
 		return log_exception(exc.code, exc.message, detail=exc.detail, credential=credential)
-	except requests.Timeout as exc:
+	except Urllib3Timeout as exc:
 		return log_exception(
 			"CONTROL_TIMEOUT",
 			"Site klien tidak merespons tepat waktu.",
 			exc=exc,
 			credential=credential,
 		)
-	except requests.RequestException as exc:
+	except (HTTPError, OSError) as exc:
 		return log_exception(
 			"CONTROL_UNAVAILABLE",
 			"Site klien tidak dapat dihubungi.",
@@ -375,10 +446,18 @@ def call(site_name, method, *, http_method="GET", params=None, timeout=None) -> 
 	finally:
 		if response is not None:
 			try:
-				response.close()
+				if hasattr(response, "release_conn"):
+					response.release_conn()
+				elif hasattr(response, "close"):
+					response.close()
 			except Exception as exc:
 				# Kegagalan menutup respons juga kegagalan; payload baliknya tidak dipakai.
 				log_exception("RESPONSE_CLOSE_FAILED", "Respons site klien tidak dapat ditutup.", exc=exc)
+		if pool is not None:
+			try:
+				pool.close()
+			except Exception as exc:
+				log_exception("POOL_CLOSE_FAILED", "Pool koneksi site klien tidak dapat ditutup.", exc=exc)
 
 
 def health(site_name) -> dict:

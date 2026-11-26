@@ -235,48 +235,86 @@ def upload_file() -> dict:
 # ---------------------------------------------------------------------------
 # GET /api/method/aios_v1.api.chat.list_conversations
 # ---------------------------------------------------------------------------
+MAX_CONVERSATIONS_LIMIT = 20
+MAX_CONVERSATIONS_OFFSET = 10_000
+
+
+def _parse_non_negative_offset(value: int | str | None) -> int:
+    """Validasi offset batch list_conversations: hanya integer non-negatif dalam batas."""
+    if value is None or value == "":
+        return 0
+    if isinstance(value, bool):
+        frappe.throw("Offset percakapan tidak valid.", frappe.ValidationError)
+    if isinstance(value, int):
+        parsed = value
+    elif isinstance(value, str):
+        raw = value.strip()
+        if not raw.isascii() or not raw.isdigit():
+            frappe.throw("Offset percakapan tidak valid.", frappe.ValidationError)
+        parsed = int(raw)
+    else:
+        frappe.throw("Offset percakapan tidak valid.", frappe.ValidationError)
+    if parsed < 0 or parsed > MAX_CONVERSATIONS_OFFSET:
+        frappe.throw("Offset percakapan tidak valid.", frappe.ValidationError)
+    return parsed
+
+
 @frappe.whitelist(methods=["GET"])
-def list_conversations(branch: str, archived: str | int | bool = False, sort: str = "desc") -> dict:
-    """Daftar conversation milik user pada cabang tertentu (maks. 20)."""
+def list_conversations(
+    branch: str,
+    archived: str | int | bool = False,
+    sort: str = "desc",
+    offset: bool | int | str = 0,
+) -> dict:
+    """Daftar conversation milik user pada cabang tertentu (maks. 20 per batch)."""
     user = _current_user()
+    parsed_offset = _parse_non_negative_offset(offset)
     # D6: riwayat cabang yang dimatikan disembunyikan, bukan dihapus.
     from aios_v1.lib.branch_activation import is_branch_active
 
     if not is_branch_active(branch):
-        return {"conversations": []}
+        return {"conversations": [], "has_more": False}
     show_archived = _parse_bool_flag(archived)
-    sort_asc = str(sort or "").strip().lower() == "asc"
-    archived_filter = 1 if show_archived else ["!=", 1]
-    convs = frappe.get_list(
-        "AIOS Conversation",
-        filters={"user": user, "branch": branch, "is_archived": archived_filter},
-        fields=["name as id", "title", "modified as modified_at", "is_pinned", "is_archived"],
-        order_by="modified desc",
-        limit_page_length=0,
+    sort_dir = "ASC" if str(sort or "").strip().lower() == "asc" else "DESC"
+    archived_cond = "COALESCE(c.is_archived, 0) = 1" if show_archived else "COALESCE(c.is_archived, 0) != 1"
+    rows = frappe.db.sql(
+        f"""
+        SELECT
+            c.name AS id,
+            c.title AS title,
+            COALESCE(MAX(m.creation), c.modified) AS updatedAt,
+            COALESCE(c.is_pinned, 0) AS isPinned,
+            COALESCE(c.is_archived, 0) AS isArchived
+        FROM `tabAIOS Conversation` c
+        LEFT JOIN `tabAIOS Message` m
+            ON m.conversation = c.name
+        WHERE c.user = %(user)s
+          AND c.branch = %(branch)s
+          AND {archived_cond}
+        GROUP BY c.name, c.title, c.modified, c.is_pinned, c.is_archived
+        ORDER BY COALESCE(c.is_pinned, 0) DESC, updatedAt {sort_dir}, c.name DESC
+        LIMIT %(limit)s OFFSET %(offset)s
+        """,
+        {
+            "user": user,
+            "branch": branch,
+            "limit": MAX_CONVERSATIONS_LIMIT + 1,
+            "offset": parsed_offset,
+        },
+        as_dict=True,
     )
-    # Waktu pesan terakhir adalah aktivitas riil; modified dokumen Conversation
-    # tidak berubah saat pesan baru masuk.
-    last_at: dict = {}
-    conv_ids = [str(c["id"]) for c in convs]
-    if conv_ids:
-        rows = frappe.get_all(
-            "AIOS Message",
-            filters={"conversation": ["in", conv_ids]},
-            fields=["conversation", "creation"],
-            limit_page_length=0,
-        )
-        for row in rows:
-            key = str(row["conversation"])
-            if row["creation"] and (key not in last_at or row["creation"] > last_at[key]):
-                last_at[key] = row["creation"]
-    for c in convs:
-        c["updatedAt"] = last_at.get(str(c["id"])) or c["modified_at"]
-        c["isPinned"] = bool(c.pop("is_pinned", 0))
-        c["isArchived"] = bool(c.pop("is_archived", 0))
-        del c["modified_at"]
-    convs.sort(key=lambda c: c["updatedAt"], reverse=not sort_asc)
-    convs.sort(key=lambda c: c["isPinned"], reverse=True)
-    return {"conversations": convs[:20]}
+    has_more = len(rows) > MAX_CONVERSATIONS_LIMIT
+    convs = [
+        {
+            "id": row["id"],
+            "title": row["title"],
+            "updatedAt": row["updatedAt"],
+            "isPinned": bool(row["isPinned"]),
+            "isArchived": bool(row["isArchived"]),
+        }
+        for row in rows[:MAX_CONVERSATIONS_LIMIT]
+    ]
+    return {"conversations": convs, "has_more": has_more}
 
 
 def _require_owned_conversation(conversation_id: str, user: str):

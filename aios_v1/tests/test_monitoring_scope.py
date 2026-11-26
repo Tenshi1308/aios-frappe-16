@@ -127,3 +127,14 @@ class TestMonitoringScope(IntegrationTestCase):
         workers = {item["workerKey"]: item for item in body["workers"]}
         self.assertEqual(workers["manager"]["inputTokens"], 10)
         self.assertEqual(workers["worker"]["outputTokens"], 1)
+
+    def test_usage_by_company_and_branch_reject_missing_or_unknown_company_without_fallback(self):
+        self._require_admin()
+        with self.assertRaises(frappe.ValidationError):
+            monitoring.usage_by_company("")
+        with self.assertRaises(frappe.ValidationError):
+            monitoring.usage_by_branch("   ", "sales")
+        with self.assertRaises(frappe.DoesNotExistError):
+            monitoring.usage_by_company("_nonexistent_company_id@example.com")
+        with self.assertRaises(frappe.DoesNotExistError):
+            monitoring.usage_by_branch("_nonexistent_company_id@example.com", "sales")

@@ -83,6 +83,29 @@ def usage_summary() -> dict:
     return {"companies": companies}
 
 
+def _require_client_user(company_id: str) -> dict:
+    """Ambil user AIOS Client secara eksplisit; tolak kosong atau tidak ditemukan tanpa fallback."""
+    clean_id = unquote(str(company_id or "")).strip()
+    if not clean_id:
+        frappe.throw("ID perusahaan wajib diisi.", frappe.ValidationError)
+    user = frappe.db.get_value(
+        "User",
+        clean_id,
+        ["name", "full_name", "aios_status", "aios_company_name"],
+        as_dict=True,
+    )
+    is_client = bool(
+        user
+        and frappe.db.exists(
+            "Has Role",
+            {"parent": user.name, "parenttype": "User", "role": "AIOS Client"},
+        )
+    )
+    if not user or not is_client:
+        frappe.throw("Perusahaan klien tidak ditemukan.", frappe.DoesNotExistError)
+    return user
+
+
 # ---------------------------------------------------------------------------
 # GET /api/method/aios_v1.api.monitoring.usage_by_company
 # ---------------------------------------------------------------------------
@@ -90,16 +113,7 @@ def usage_summary() -> dict:
 def usage_by_company(company_id: str) -> dict:
     """Drill-down pemakaian token per cabang untuk satu user klien."""
     _require_admin()
-    company_id = unquote(str(company_id))
-    clients = _get_aios_client_users()
-    user = frappe.db.get_value(
-        "User",
-        company_id,
-        ["name", "full_name", "aios_status", "aios_company_name"],
-        as_dict=True,
-    )
-    if not user and clients:
-        user = clients[0]
+    user = _require_client_user(company_id)
 
     branches: dict = {}
     if user:
@@ -151,17 +165,8 @@ def usage_by_company(company_id: str) -> dict:
 def usage_by_branch(company_id: str, branch: str) -> dict:
     """Drill-down pemakaian token per worker pada satu cabang."""
     _require_admin()
-    company_id = unquote(str(company_id))
     branch = unquote(str(branch))
-    clients = _get_aios_client_users()
-    user = frappe.db.get_value(
-        "User",
-        company_id,
-        ["name", "full_name", "aios_status", "aios_company_name"],
-        as_dict=True,
-    )
-    if not user and clients:
-        user = clients[0]
+    user = _require_client_user(company_id)
 
     workers: dict = {}
     if user:

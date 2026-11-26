@@ -5,8 +5,8 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import frappe
-import requests
 from frappe.tests import IntegrationTestCase
+from urllib3.exceptions import TimeoutError as Urllib3Timeout
 
 from aios_v1.lib.control_client import (
 	MAX_BODY_BYTES,
@@ -20,6 +20,7 @@ SITE_SECRET_SENTINEL = "test-secret-abc123"
 
 class _Response:
 	def __init__(self, status_code=200, payload=None, *, chunks=None, headers=None):
+		self.status = status_code
 		self.status_code = status_code
 		self.headers = headers or {}
 		self._chunks = (
@@ -27,8 +28,29 @@ class _Response:
 		)
 		self.closed = False
 
-	def iter_content(self, chunk_size):
+	def stream(self, amt=65536, decode_content=True):
 		yield from self._chunks
+
+	def release_conn(self):
+		self.closed = True
+
+	def close(self):
+		self.closed = True
+
+
+class _Pool:
+	def __init__(self, response=None, side_effect=None, recorder=None):
+		self._response = response
+		self._side_effect = side_effect
+		self._recorder = recorder
+		self.closed = False
+
+	def request(self, method, path, **kwargs):
+		if self._recorder is not None:
+			self._recorder.append((method, path, kwargs))
+		if self._side_effect is not None:
+			raise self._side_effect
+		return self._response
 
 	def close(self):
 		self.closed = True
@@ -89,52 +111,58 @@ class TestControlClient(IntegrationTestCase):
 				"version": "1.0.0",
 			}
 		}
-		with patch(
-			"aios_v1.lib.control_client.requests.request",
-			return_value=_Response(200, payload),
-		) as request:
+		calls = []
+		pool_inits = []
+
+		def _make_pool(**kwargs):
+			pool_inits.append(kwargs)
+			return _Pool(_Response(200, payload), recorder=calls)
+
+		with patch("aios_v1.lib.control_client.HTTPConnectionPool", side_effect=_make_pool):
 			result = health(self.site_name)
 
 		self.assertEqual(set(result), {"status", "site", "time", "version"})
 		self.assertEqual(result["status"], "ok")
 		self.assertEqual(result["site"], self.site_name)
 
-		args, kwargs = request.call_args
-		self.assertEqual(args[0], "GET")
-		self.assertEqual(
-			args[1],
-			"http://127.0.0.1:8002/api/method/aios_v1.api.control.health",
-		)
-		self.assertEqual(kwargs["headers"]["Authorization"], f"token {API_CREDENTIAL}")
-		self.assertFalse(kwargs["allow_redirects"])
-		self.assertEqual(kwargs["timeout"], (5, 10))
+		self.assertEqual(len(pool_inits), 1)
+		self.assertEqual(pool_inits[0]["host"], "127.0.0.1")
+		self.assertEqual(pool_inits[0]["port"], 8002)
+		self.assertEqual(pool_inits[0]["headers"]["Authorization"], f"token {API_CREDENTIAL}")
+		self.assertEqual(pool_inits[0]["headers"]["Host"], "127.0.0.1:8002")
+
+		method, path, kwargs = calls[0]
+		self.assertEqual(method, "GET")
+		self.assertEqual(path, "/api/method/aios_v1.api.control.health")
+		self.assertFalse(kwargs["redirect"])
 
 	def test_activate_user_sends_post_with_expected_body(self):
 		payload = {"message": {"ok": True, "user": "user@example.test", "aios_status": "Active"}}
-		with patch(
-			"aios_v1.lib.control_client.requests.request",
-			return_value=_Response(200, payload),
-		) as request:
+		calls = []
+		pool_inits = []
+
+		def _make_pool(**kwargs):
+			pool_inits.append(kwargs)
+			return _Pool(_Response(200, payload), recorder=calls)
+
+		with patch("aios_v1.lib.control_client.HTTPConnectionPool", side_effect=_make_pool):
 			result = activate_user(self.site_name, "user@example.test", "Active")
 
 		self.assertEqual(
 			result,
 			{"ok": True, "user": "user@example.test", "aios_status": "Active"},
 		)
-		args, kwargs = request.call_args
-		self.assertEqual(args[0], "POST")
-		self.assertEqual(
-			args[1],
-			"http://127.0.0.1:8002/api/method/aios_v1.api.control.activate_user",
-		)
-		self.assertEqual(kwargs["data"], {"user": "user@example.test", "status": "Active"})
-		self.assertEqual(kwargs["headers"]["Authorization"], f"token {API_CREDENTIAL}")
+		method, path, kwargs = calls[0]
+		self.assertEqual(method, "POST")
+		self.assertEqual(path, "/api/method/aios_v1.api.control.activate_user")
+		self.assertEqual(kwargs["body"], "user=user%40example.test&status=Active")
+		self.assertEqual(pool_inits[0]["headers"]["Authorization"], f"token {API_CREDENTIAL}")
 
 	def test_timeout_returns_safe_error_and_logs_once(self):
 		before = _error_log_names()
 		with patch(
-			"aios_v1.lib.control_client.requests.request",
-			side_effect=requests.Timeout("read timed out"),
+			"aios_v1.lib.control_client.HTTPConnectionPool",
+			return_value=_Pool(side_effect=Urllib3Timeout("read timed out")),
 		):
 			result = health(self.site_name)
 		logs = _new_error_log_texts(before)
@@ -149,8 +177,8 @@ class TestControlClient(IntegrationTestCase):
 			with self.subTest(status_code=status_code):
 				before = _error_log_names()
 				with patch(
-					"aios_v1.lib.control_client.requests.request",
-					return_value=_Response(status_code, {"exc": "denied"}),
+					"aios_v1.lib.control_client.HTTPConnectionPool",
+					return_value=_Pool(_Response(status_code, {"exc": "denied"})),
 				):
 					result = health(self.site_name)
 				logs = _new_error_log_texts(before)
@@ -164,8 +192,8 @@ class TestControlClient(IntegrationTestCase):
 	def test_oversized_body_is_rejected(self):
 		before = _error_log_names()
 		with patch(
-			"aios_v1.lib.control_client.requests.request",
-			return_value=_Response(200, chunks=[b"x" * (MAX_BODY_BYTES + 1)]),
+			"aios_v1.lib.control_client.HTTPConnectionPool",
+			return_value=_Pool(_Response(200, chunks=[b"x" * (MAX_BODY_BYTES + 1)])),
 		):
 			result = health(self.site_name)
 		logs = _new_error_log_texts(before)
@@ -185,16 +213,16 @@ class TestControlClient(IntegrationTestCase):
 			}
 		}
 		with patch(
-			"aios_v1.lib.control_client.requests.request",
-			return_value=_Response(200, success_payload),
+			"aios_v1.lib.control_client.HTTPConnectionPool",
+			return_value=_Pool(_Response(200, success_payload)),
 		):
 			success = health(self.site_name)
 		self.assertNotIn(SITE_SECRET_SENTINEL, json.dumps(success))
 
 		before = _error_log_names()
 		with patch(
-			"aios_v1.lib.control_client.requests.request",
-			return_value=_Response(500, {"exc": f"token {SITE_SECRET_SENTINEL}"}),
+			"aios_v1.lib.control_client.HTTPConnectionPool",
+			return_value=_Pool(_Response(500, {"exc": f"token {SITE_SECRET_SENTINEL}"})),
 		):
 			failure = health(self.site_name)
 		logs = _new_error_log_texts(before)

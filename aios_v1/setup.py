@@ -547,7 +547,7 @@ def _normalize_invitation_url(raw_url: str | None) -> str | None:
 
 
 def on_login(login_manager):
-    """Hook on_login: tolak user AIOS yang belum Active."""
+    """Hook on_login: tolak user AIOS yang belum Active dengan pesan identik gagal login."""
     user = login_manager.user
     if not user or user == "Guest":
         return
@@ -555,7 +555,7 @@ def on_login(login_manager):
         return
     status = frappe.db.get_value("User", user, "aios_status")
     if status != "Active":
-        raise frappe.AuthenticationError("Akun belum aktif")
+        raise frappe.AuthenticationError("Invalid login credentials")
 
 
 def validate_aios_status():

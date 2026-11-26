@@ -216,6 +216,11 @@ def _definition(module_key: str, doctype: str | None = None) -> dict:
     return module
 
 
+def _escape_like(value: str) -> str:
+    """Escape backslash dan wildcard SQL LIKE (`%`, `_`) agar diperlakukan literal."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def _read_filter_query(module: dict, value) -> tuple[dict, list[list]]:
     if value in (None, ""):
         supplied = {}
@@ -259,7 +264,8 @@ def _read_filter_query(module: dict, value) -> tuple[dict, list[list]]:
             search_fields = module.get("search_fields") or ()
             if not search_fields:
                 frappe.throw("Filter pencarian tidak tersedia pada modul ini.", frappe.ValidationError)
-            or_filters = [[field, "like", f"%{q_text}%"] for field in search_fields]
+            escaped_q = _escape_like(q_text)
+            or_filters = [[field, "like", f"%{escaped_q}%"] for field in search_fields]
 
     preset_fields = frozenset(filters)
     allowed = module["filter_fields"]
@@ -286,7 +292,7 @@ def _read_filter_query(module: dict, value) -> tuple[dict, list[list]]:
                 frappe.throw("Format tanggal filter tidak valid.", frappe.ValidationError)
             date_values[key] = (definition["field"], parsed.isoformat())
         elif definition["operator"] == "like":
-            filters[definition["field"]] = ["like", f"%{raw}%"]
+            filters[definition["field"]] = ["like", f"%{_escape_like(raw)}%"]
         elif key == "status" and definition["operator"] == "=" and "," in raw:
             parts = [part.strip() for part in raw.split(",") if part.strip()]
             if len(parts) > 1:
@@ -831,7 +837,7 @@ def search(q: str, limit=DEFAULT_SEARCH_LIMIT):
         if remaining <= 0:
             break
         base_filters = _server_filters(module_definition, company["id"])
-        pattern = f"%{query}%"
+        pattern = f"%{_escape_like(query)}%"
         or_filters = [[field, "like", pattern] for field in module_definition["search_fields"]]
         rows = frappe.get_list(
             module_definition["doctype"],

@@ -517,3 +517,41 @@ class TestChatEndpointIsolation(IntegrationTestCase):
         self.assertGreater(str(first["updatedAt"]), str(extra_conv.modified))
         # Pesan milik user lain tidak bocor ke list ALPHA.
         self.assertNotIn(str(self.beta_conv.name), ids)
+
+    def test_conversations_list_limits_query_without_unbounded_fetch(self):
+        for i in range(22):
+            frappe.get_doc(
+                {
+                    "doctype": "AIOS Conversation",
+                    "user": self.ALPHA,
+                    "branch": "sales",
+                    "title": f"_Test Limit Conv {i:02d}",
+                }
+            ).insert(ignore_permissions=True)
+
+        frappe.set_user(self.ALPHA)
+        with (
+            patch("aios_v1.api.chat.frappe.get_list", side_effect=AssertionError("unbounded get_list not allowed")),
+            patch("aios_v1.api.chat.frappe.get_all", side_effect=AssertionError("unbounded get_all not allowed")),
+        ):
+            result = chat.list_conversations("sales")
+
+        self.assertEqual(len(result["conversations"]), 20)
+        self.assertIs(result.get("has_more"), True)
+
+        batch2 = chat.list_conversations("sales", offset=20)
+        self.assertIs(batch2.get("has_more"), False)
+        ids_batch1 = {str(c["id"]) for c in result["conversations"]}
+        ids_batch2 = {str(c["id"]) for c in batch2["conversations"]}
+        self.assertGreaterEqual(len(ids_batch2), 3)
+        self.assertTrue(ids_batch1.isdisjoint(ids_batch2))
+
+        beyond = chat.list_conversations("sales", offset=100)
+        self.assertEqual(beyond["conversations"], [])
+        self.assertIs(beyond.get("has_more"), False)
+
+    def test_conversations_list_rejects_invalid_offset(self):
+        frappe.set_user(self.ALPHA)
+        for bad_offset in (-1, "abc", "1.5", True, 10_001):
+            with self.subTest(offset=bad_offset), self.assertRaises(frappe.ValidationError):
+                chat.list_conversations("sales", offset=bad_offset)

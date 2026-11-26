@@ -2218,3 +2218,29 @@ class TestDesktopModules(IntegrationTestCase):
         self.assertEqual(mod_res["pagination"]["page_size"], 20)
         list_res = frappe.call(desktop_api.list, module="sales_invoice", doctype="Sales Invoice")
         self.assertEqual(list_res["pagination"]["page_size"], 20)
+
+    def test_search_and_filter_escape_sql_like_wildcards(self):
+        module_def = get_module_definition("sales_invoice")
+        filters, or_filters = desktop_api._read_filter_query(
+            module_def, {"q": r"100%_test\x", "party": r"PT_A%B\C"}
+        )
+        self.assertEqual(filters["customer"], ["like", r"%PT\_A\%B\\C%"])
+        self.assertTrue(or_filters)
+        for cond in or_filters:
+            self.assertEqual(cond[1], "like")
+            self.assertEqual(cond[2], r"%100\%\_test\\x%")
+
+        captured_or_filters = []
+
+        def fake_get_list(doctype, **kwargs):
+            if kwargs.get("or_filters"):
+                captured_or_filters.extend(kwargs["or_filters"])
+            return []
+
+        with patch("aios_v1.api.desktop.frappe.get_list", side_effect=fake_get_list):
+            res = frappe.call(desktop_api.search, q="%_\\")
+
+        self.assertEqual(res["results"], [])
+        self.assertTrue(captured_or_filters)
+        for cond in captured_or_filters:
+            self.assertEqual(cond[2], r"%\%\_\\%")

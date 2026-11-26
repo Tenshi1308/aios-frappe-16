@@ -21,12 +21,31 @@ class _RedirectResponse:
 	"""Minimal 3xx response: the client must not even attempt to read the body."""
 
 	def __init__(self, status_code, headers):
+		self.status = status_code
 		self.status_code = status_code
 		self.headers = headers
 		self.closed = False
 
-	def iter_content(self, chunk_size):
+	def stream(self, amt=65536, decode_content=True):
 		raise AssertionError("redirect body must never be read")
+
+	def release_conn(self):
+		self.closed = True
+
+	def close(self):
+		self.closed = True
+
+
+class _FakeHttpPool:
+	def __init__(self, response=None, recorder=None):
+		self._response = response
+		self._recorder = recorder
+		self.closed = False
+
+	def request(self, *args, **kwargs):
+		if self._recorder is not None:
+			self._recorder.append((args, kwargs))
+		return self._response
 
 	def close(self):
 		self.closed = True
@@ -139,12 +158,16 @@ class TestControlSsrfGuard(IntegrationTestCase):
 		before = _error_log_names()
 		headers = {"Location": "http://169.254.169.254/latest/meta-data/"}
 		redirect = _RedirectResponse(status_code=302, headers=headers)
-		with patch("aios_v1.lib.control_client.requests.request", return_value=redirect) as request:
+		calls = []
+		with patch(
+			"aios_v1.lib.control_client.HTTPConnectionPool",
+			return_value=_FakeHttpPool(redirect, recorder=calls),
+		):
 			result = call(site.name, "health")
 		after = _error_log_names()
 
-		self.assertEqual(request.call_count, 1)
-		self.assertFalse(request.call_args.kwargs["allow_redirects"])
+		self.assertEqual(len(calls), 1)
+		self.assertFalse(calls[0][1]["redirect"])
 		self.assertFalse(result["success"])
 		self.assertEqual(result["code"], "REDIRECT_DENIED")
 		self.assertEqual(len(after - before), 1)
@@ -156,12 +179,63 @@ class TestControlSsrfGuard(IntegrationTestCase):
 		answers = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 80))]
 		with (
 			patch("aios_v1.lib.control_client.socket.getaddrinfo", return_value=answers),
-			patch("aios_v1.lib.control_client.requests.request") as request,
+			patch("aios_v1.lib.control_client.HTTPConnectionPool") as pool_cls,
 		):
 			result = call(site.name, "health")
 		after = _error_log_names()
 
-		request.assert_not_called()
+		pool_cls.assert_not_called()
 		self.assertFalse(result["success"])
 		self.assertEqual(result["code"], "ADDRESS_FORBIDDEN")
 		self.assertEqual(len(after - before), 1)
+
+	def test_connection_is_pinned_to_resolved_ip_without_second_dns_lookup(self):
+		import json
+
+		site_name = f"test.pin.{uuid4().hex}.localhost"
+		site = self._insert_site(site_name=site_name, base_url=f"https://{site_name}:8443")
+		answers = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 8443))]
+
+		class _FakeUrllib3Resp:
+			status = 200
+
+			def __init__(self):
+				self.headers = {}
+
+			def stream(self, amt=65536, decode_content=True):
+				yield json.dumps({"message": {"status": "ok"}}).encode()
+
+			def release_conn(self):
+				pass
+
+		class _FakePool:
+			def __init__(self, **kwargs):
+				self.kwargs = kwargs
+
+			def request(self, *args, **kwargs):
+				return _FakeUrllib3Resp()
+
+			def close(self):
+				pass
+
+		pools = []
+
+		def _make_pool(**kwargs):
+			p = _FakePool(**kwargs)
+			pools.append(p)
+			return p
+
+		with (
+			patch("aios_v1.lib.control_client.socket.getaddrinfo", return_value=answers) as getaddr,
+			patch("aios_v1.lib.control_client.HTTPSConnectionPool", side_effect=_make_pool),
+		):
+			result = call(site.name, "health")
+
+		self.assertEqual(result, {"status": "ok"})
+		getaddr.assert_called_once()
+		self.assertEqual(len(pools), 1)
+		self.assertEqual(pools[0].kwargs["host"], "127.0.0.1")
+		self.assertEqual(pools[0].kwargs["port"], 8443)
+		self.assertEqual(pools[0].kwargs["server_hostname"], site_name)
+		self.assertEqual(pools[0].kwargs["assert_hostname"], site_name)
+		self.assertEqual(pools[0].kwargs["headers"]["Host"], f"{site_name}:8443")

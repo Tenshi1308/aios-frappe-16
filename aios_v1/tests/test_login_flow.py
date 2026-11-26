@@ -78,12 +78,14 @@ class TestLoginFlow(IntegrationTestCase):
         on_login(SimpleNamespace(user=self.ACTIVE))
 
     def test_on_login_blocks_pending(self):
-        with self.assertRaises(frappe.AuthenticationError):
+        with self.assertRaises(frappe.AuthenticationError) as ctx:
             on_login(SimpleNamespace(user=self.PENDING))
+        self.assertEqual(str(ctx.exception), "Invalid login credentials")
 
     def test_on_login_blocks_suspended(self):
-        with self.assertRaises(frappe.AuthenticationError):
+        with self.assertRaises(frappe.AuthenticationError) as ctx:
             on_login(SimpleNamespace(user=self.SUSPENDED))
+        self.assertEqual(str(ctx.exception), "Invalid login credentials")
 
     def test_on_login_ignores_administrator(self):
         on_login(SimpleNamespace(user="Administrator"))
@@ -161,8 +163,9 @@ class TestLoginFlow(IntegrationTestCase):
         doc = _make_test_user("_test.login.empty@example.com", "_Test Login Empty", "Active")
         try:
             frappe.db.set_value("User", doc.name, "aios_status", None)
-            with self.assertRaises(frappe.AuthenticationError):
+            with self.assertRaises(frappe.AuthenticationError) as ctx:
                 on_login(SimpleNamespace(user=doc.name))
+            self.assertEqual(str(ctx.exception), "Invalid login credentials")
         finally:
             frappe.set_user("Administrator")
             if frappe.db.exists("User", doc.name):
