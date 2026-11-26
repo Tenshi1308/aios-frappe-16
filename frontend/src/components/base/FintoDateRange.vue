@@ -30,6 +30,9 @@ const isDark = computed(
     (currentTheme.value === 'Automatic' && systemPrefersDark.value),
 );
 
+const dp = ref<InstanceType<typeof VueDatePicker> | null>(null);
+const monthShortFmt = new Intl.DateTimeFormat('id-ID', { month: 'short' });
+
 const presetDates = computed(() => {
   const now = new Date();
   const y = now.getFullYear();
@@ -41,12 +44,17 @@ const presetDates = computed(() => {
   const prevMonthStart = new Date(y, m - 1, 1);
   const prevMonthEnd = new Date(y, m, 0);
   return [
-    { label: 'Hari ini', value: [today, today] },
-    { label: '7 hari', value: [sevenDaysAgo, today] },
-    { label: 'Bulan ini', value: [monthStart, today] },
-    { label: 'Bulan lalu', value: [prevMonthStart, prevMonthEnd] },
+    { label: '1 hari', value: [today, today] as [Date, Date] },
+    { label: '7 hari', value: [sevenDaysAgo, today] as [Date, Date] },
+    { label: monthShortFmt.format(monthStart), value: [monthStart, today] as [Date, Date] },
+    { label: monthShortFmt.format(prevMonthStart), value: [prevMonthStart, prevMonthEnd] as [Date, Date] },
   ];
 });
+
+function onPresetClick(value: [Date, Date], selectDate: () => void) {
+  dp.value?.updateInternalModelValue(value);
+  selectDate();
+}
 
 const internalRange = ref<[string, string] | null>(
   props.dateFrom || props.dateTo ? [props.dateFrom || props.dateTo, props.dateTo || props.dateFrom] : null,
@@ -84,17 +92,9 @@ function onRangeUpdate(val: [string, string] | string[] | null) {
 <template>
   <div class="finto-date-range">
     <VueDatePicker
+      ref="dp"
       :model-value="internalRange"
       :range="{ partialRange: true }"
-      :preset-dates="presetDates"
-      :action-row="{
-        showSelect: true,
-        showCancel: true,
-        showNow: false,
-        showPreview: false,
-        selectBtnLabel: 'Pilih',
-        cancelBtnLabel: 'Batal',
-      }"
       :text-input="{
         format: ['dd/MM/yyyy', 'dd-MM-yyyy', 'dd MM yyyy', 'yyyy-MM-dd'],
         rangeSeparator: ' - ',
@@ -110,8 +110,43 @@ function onRangeUpdate(val: [string, string] | string[] | null) {
       :disabled="disabled"
       :placeholder="placeholder"
       :aria-labels="{ input: ariaLabel }"
+      :floating="{ shift: { crossAxis: true, padding: 8 } }"
       teleport="body"
       @update:model-value="onRangeUpdate"
-    />
+    >
+      <template #action-row="{ disabled: actionDisabled, selectDate, closePicker }">
+        <div class="finto-dp-action-row">
+          <div class="finto-dp-presets">
+            <button
+              v-for="preset in presetDates"
+              :key="preset.label"
+              type="button"
+              class="finto-dp-preset"
+              :disabled="disabled"
+              @click="onPresetClick(preset.value, selectDate)"
+            >
+              {{ preset.label }}
+            </button>
+          </div>
+          <div class="dp--action-buttons">
+            <button
+              type="button"
+              class="dp--action-button dp--action-cancel"
+              @click="closePicker"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              class="dp--action-button dp--action-select"
+              :disabled="actionDisabled"
+              @click="selectDate"
+            >
+              Pilih
+            </button>
+          </div>
+        </div>
+      </template>
+    </VueDatePicker>
   </div>
 </template>

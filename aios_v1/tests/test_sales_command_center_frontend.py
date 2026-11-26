@@ -1003,11 +1003,11 @@ class TestUnifikasiRonde5_6Guards(unittest.TestCase):
 		dr_src = (FRONTEND_SRC / "components" / "base" / "FintoDateRange.vue").read_text(encoding="utf-8")
 		self.assertNotIn("auto-apply", dr_src)
 		self.assertIn(':range="{ partialRange: true }"', dr_src)
-		self.assertIn(":action-row=", dr_src)
-		self.assertIn("selectBtnLabel: 'Pilih'", dr_src)
-		self.assertIn("cancelBtnLabel: 'Batal'", dr_src)
-		self.assertIn("showSelect: true", dr_src)
-		self.assertIn("showCancel: true", dr_src)
+		self.assertIn("#action-row=", dr_src)
+		self.assertIn("Pilih", dr_src)
+		self.assertIn("Batal", dr_src)
+		self.assertIn("updateInternalModelValue", dr_src)
+		self.assertIn("selectDate()", dr_src)
 
 		base_src = BASE_CSS.read_text(encoding="utf-8")
 		for selector in (".dp--action-row", ".dp--action-select", ".dp--action-cancel"):
@@ -1015,12 +1015,13 @@ class TestUnifikasiRonde5_6Guards(unittest.TestCase):
 
 	def test_datepicker_has_compact_preset_dates_inside_calendar(self) -> None:
 		dr_src = (FRONTEND_SRC / "components" / "base" / "FintoDateRange.vue").read_text(encoding="utf-8")
-		self.assertIn(':preset-dates="presetDates"', dr_src)
-		for label in ("Hari ini", "7 hari", "Bulan ini", "Bulan lalu"):
-			self.assertIn(f"'{label}'", dr_src)
+		self.assertNotIn(":preset-dates", dr_src)
+		self.assertIn("'1 hari'", dr_src)
+		self.assertIn("'7 hari'", dr_src)
+		self.assertIn("Intl.DateTimeFormat('id-ID', { month: 'short' })", dr_src)
 
 		base_src = BASE_CSS.read_text(encoding="utf-8")
-		for selector in (".dp--preset-dates", ".dp--preset-range"):
+		for selector in (".finto-dp-action-row", ".finto-dp-presets", ".finto-dp-preset"):
 			self.assertIn(selector, base_src, f"base.css missing Finto preset style for {selector}")
 
 	def test_datepicker_preserves_manual_ddmmyyyy_and_single_day_normalization(self) -> None:

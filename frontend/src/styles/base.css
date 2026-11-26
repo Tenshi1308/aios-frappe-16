@@ -2796,6 +2796,12 @@ textarea {
   --dp-font-size: var(--fs-12);
   --dp-border-radius: var(--radius-10);
   --dp-cell-border-radius: var(--radius-6);
+  --dp-cell-size: 30px;
+  --dp-cell-padding: 3px;
+  --dp-row-margin: 2px 0;
+  --dp-calendar-header-cell-padding: 4px;
+  --dp-action-row-padding: 6px;
+  --dp-month-year-row-height: 30px;
 }
 .dp--menu {
   padding: var(--space-8);
@@ -2857,6 +2863,49 @@ textarea {
   background: var(--accent-soft);
   color: var(--fg);
   border-radius: 0;
+}
+.finto-dp-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  width: 100%;
+  flex-wrap: nowrap;
+}
+.finto-dp-presets {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.finto-dp-preset {
+  padding: 2px 5px;
+  height: var(--dp-action-button-height);
+  border: 1px solid var(--dp-border-color);
+  border-radius: var(--dp-border-radius);
+  background: transparent;
+  color: var(--dp-text-color);
+  font-family: var(--dp-font-family);
+  font-size: var(--fs-11);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.finto-dp-preset:hover:not(:disabled) {
+  background: var(--dp-hover-color);
+  border-color: var(--dp-primary-color);
+}
+.finto-dp-preset:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.finto-dp-action-row .dp--action-buttons {
+  margin-inline-start: 0;
+}
+.finto-dp-action-row .dp--action-button {
+  font-size: var(--fs-11);
+  padding: 1px 6px;
 }
 .dp--today {
   border: 1px solid var(--teal);

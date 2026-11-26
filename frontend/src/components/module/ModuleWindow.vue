@@ -95,6 +95,7 @@ watch(
 
 onUnmounted(() => {
   if (filterTimer) window.clearTimeout(filterTimer);
+  modules.clearModule(props.moduleKey);
 });
 
 watch(

@@ -386,6 +386,15 @@ export const useModulesStore = defineStore('modules', {
       }
     },
 
+    clearModule(key: string) {
+      if (!key) return;
+      this._reqSeq[key] = (this._reqSeq[key] ?? 0) + 1;
+      delete this.moduleData[key];
+      delete this.loadingByKey[key];
+      delete this.errorByKey[key];
+      this.loading = this.bootstrapLoading || Object.values(this.loadingByKey).some(Boolean);
+    },
+
     async refreshDocument(moduleKey: string, docName: string) {
       if (!moduleKey || !docName) return;
       const cacheKey = `${moduleKey}:${docName}`;
