@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import Papa from 'papaparse';
-import * as XLSX from 'xlsx';
+import { fetchXlsxPreview } from '../../api/chat';
 import { useChatStore } from '../../stores/chat';
 import type { FileArtifact } from '../../types';
 import { formatBytes } from '../../utils/format';
@@ -23,6 +23,7 @@ const error = ref('');
 const csvRows = ref<string[][]>([]);
 const mdHtml = ref('');
 const sheetRows = ref<string[][]>([]);
+const sheetTruncated = ref(false);
 
 const mode = computed<'csv' | 'md' | 'pdf' | 'xlsx' | 'meta' | 'too-large' | 'unknown'>(() => {
   const a = artifact.value;
@@ -40,7 +41,17 @@ async function loadPreview() {
   if (kind !== 'csv' && kind !== 'md' && kind !== 'xlsx') return;
   loading.value = true;
   error.value = '';
+  sheetTruncated.value = false;
   try {
+    if (kind === 'xlsx') {
+      const data = await fetchXlsxPreview({
+        fileId: artifact.value?.file_id,
+        fileUrl: props.fileUrl,
+      });
+      sheetRows.value = data.rows;
+      sheetTruncated.value = data.truncated;
+      return;
+    }
     const res = await fetch(props.fileUrl, { credentials: 'same-origin' });
     if (!res.ok) {
       error.value = 'Pratinjau tidak dapat dimuat.';
@@ -50,14 +61,9 @@ async function loadPreview() {
       const raw = await res.text();
       const parsed = Papa.parse<string[]>(raw, { skipEmptyLines: true });
       csvRows.value = parsed.data;
-    } else if (kind === 'md') {
+    } else {
       const raw = await res.text();
       mdHtml.value = renderMarkdown(raw);
-    } else {
-      const buffer = await res.arrayBuffer();
-      const workbook = XLSX.read(buffer, { type: 'array' });
-      const sheet = workbook.Sheets[workbook.SheetNames[0]];
-      sheetRows.value = sheet ? (XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false }) as string[][]) : [];
     }
   } catch {
     error.value = 'Pratinjau tidak dapat dimuat.';
@@ -107,6 +113,9 @@ onMounted(loadPreview);
         class="aw-frame"
       />
       <div v-else-if="mode === 'xlsx' && sheetRows.length" class="doc-table-wrap">
+        <div v-if="sheetTruncated" class="desk-state">
+          Pratinjau dibatasi 200 baris pertama — unduh berkas untuk melihat seluruh isi.
+        </div>
         <table class="doc-table">
           <thead>
             <tr><th v-for="(h, i) in sheetRows[0]" :key="i">{{ h }}</th></tr>

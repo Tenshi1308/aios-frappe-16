@@ -215,6 +215,27 @@ export async function fetchMyFiles(conversationId?: string): Promise<FileEntry[]
     .filter((row): row is FileEntry => row !== null);
 }
 
+/** Pratinjau spreadsheet .xlsx server-side (openpyxl + defusedxml) dengan isolasi kepemilikan. */
+export async function fetchXlsxPreview(opts: {
+  fileId?: string;
+  fileUrl?: string;
+}): Promise<{ sheet: string; rows: string[][]; truncated: boolean }> {
+  const params = new URLSearchParams();
+  if (opts.fileId) params.set('file_id', opts.fileId);
+  if (opts.fileUrl) params.set('file_url', opts.fileUrl);
+  const raw = unwrapMessage<{ sheet?: unknown; rows?: unknown; truncated?: unknown }>(
+    await apiFetch(`/api/method/aios_v1.lib.workspace.preview_xlsx?${params.toString()}`),
+  );
+  const rows = Array.isArray(raw?.rows)
+    ? raw.rows.map((row) => (Array.isArray(row) ? row.map((cell) => String(cell ?? '')) : []))
+    : [];
+  return {
+    sheet: typeof raw?.sheet === 'string' ? raw.sheet : '',
+    rows,
+    truncated: Boolean(raw?.truncated),
+  };
+}
+
 export async function fetchConversationMessages(
   branch: string,
   conversationId: string,

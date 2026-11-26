@@ -14,6 +14,8 @@ import frappe
 from aios_v1.lib.error_utils import log_exception
 
 MAX_WORKSPACE_BYTES = 10 * 1024 * 1024
+PREVIEW_MAX_BYTES = 2 * 1024 * 1024
+PREVIEW_MAX_XLSX_ROWS = 200
 MAX_ATTACHMENTS = 5
 MAX_WORKSPACE_ROWS = 5000
 MAX_FILENAME_LENGTH = 140
@@ -230,6 +232,131 @@ def list_my_files(conversation_id: str | None = None) -> list[dict]:
     except Exception as exc:
         log_exception("AIOS Workspace File List", exc=exc)
         frappe.throw("Daftar file percakapan tidak dapat dimuat.")
+
+
+def _resolve_owned_workspace_file(user: str, file_id: str | None = None, file_url: str | None = None):
+    """Resolve Private `File` milik `user` yang terikat pada percakapan aktif."""
+    clean_id = str(file_id or "").strip()
+    clean_url = str(file_url or "").strip()
+    if not clean_id and not clean_url:
+        raise WorkspaceError(400, "FILE_ID_REQUIRED", "Identitas file wajib diisi.")
+
+    file_doc = None
+    try:
+        if clean_id:
+            file_doc = frappe.get_doc("File", clean_id)
+        else:
+            if not clean_url.startswith("/private/files/"):
+                raise WorkspaceError(404, "FILE_NOT_FOUND", "File tidak ditemukan.")
+            matches = frappe.get_all(
+                "File",
+                filters={"file_url": clean_url, "owner": user, "is_private": 1, "is_folder": 0},
+                fields=["name"],
+                order_by="creation desc",
+                limit=1,
+                ignore_permissions=True,
+            )
+            if not matches:
+                raise WorkspaceError(404, "FILE_NOT_FOUND", "File tidak ditemukan.")
+            file_doc = frappe.get_doc("File", matches[0].name)
+    except WorkspaceError:
+        raise
+    except frappe.DoesNotExistError as exc:
+        raise WorkspaceError(404, "FILE_NOT_FOUND", "File tidak ditemukan.") from exc
+    except Exception as exc:
+        log_exception("AIOS Workspace Preview Lookup", exc=exc)
+        raise WorkspaceError(404, "FILE_NOT_FOUND", "File tidak ditemukan.") from exc
+
+    if (
+        not file_doc
+        or int(file_doc.get("is_private") or 0) != 1
+        or int(file_doc.get("is_folder") or 0) == 1
+        or file_doc.owner != user
+    ):
+        raise WorkspaceError(404, "FILE_NOT_FOUND", "File tidak ditemukan.")
+
+    attached_to_doctype = file_doc.get("attached_to_doctype")
+    attached_to_name = str(file_doc.get("attached_to_name") or "")
+    if attached_to_doctype == CONVERSATION_DOCTYPE:
+        conversation_id = attached_to_name
+    elif attached_to_doctype == MESSAGE_DOCTYPE and attached_to_name:
+        conversation_id = str(frappe.db.get_value(MESSAGE_DOCTYPE, attached_to_name, "conversation") or "")
+    else:
+        raise WorkspaceError(404, "FILE_NOT_FOUND", "File tidak ditemukan.")
+
+    try:
+        conversation = get_owned_conversation(conversation_id, user)
+    except WorkspaceError as exc:
+        raise WorkspaceError(404, "FILE_NOT_FOUND", "File tidak ditemukan.") from exc
+
+    from aios_v1.lib.branch_activation import visible_branch_keys
+
+    if (conversation.branch or "") not in visible_branch_keys():
+        raise WorkspaceError(404, "FILE_NOT_FOUND", "File tidak ditemukan.")
+    return file_doc
+
+
+@frappe.whitelist(methods=["GET"])
+def preview_xlsx(file_id: str | None = None, file_url: str | None = None) -> dict:
+    """Pratinjau read-only file `.xlsx` milik user di server-side memakai `_extract_xlsx`."""
+    user = frappe.session.user
+    if not user or user == "Guest":
+        frappe.throw("Silakan login untuk melihat pratinjau file.", frappe.PermissionError)
+
+    try:
+        file_doc = _resolve_owned_workspace_file(user, file_id=file_id, file_url=file_url)
+    except WorkspaceError as exc:
+        log_exception("AIOS Workspace XLSX Preview Lookup", exc=exc)
+        exc_type = frappe.DoesNotExistError if exc.status == 404 else frappe.ValidationError
+        frappe.throw(exc.message, exc_type)
+
+    if _extension_of(file_doc.file_name or "", file_doc.file_url or "") != "xlsx":
+        frappe.throw("Hanya file XLSX yang didukung untuk pratinjau ini.", frappe.ValidationError)
+
+    if int(file_doc.get("file_size") or 0) > PREVIEW_MAX_BYTES:
+        frappe.throw("Ukuran file melebihi batas pratinjau.", frappe.ValidationError)
+
+    try:
+        content = file_doc.get_content(encodings=[])
+    except Exception as exc:
+        log_exception("AIOS Workspace XLSX Read", exc=exc)
+        frappe.throw("Pratinjau spreadsheet tidak dapat dimuat.", frappe.ValidationError)
+
+    if not isinstance(content, (bytes, bytearray)) or not content:
+        frappe.throw("File spreadsheet kosong atau tidak valid.", frappe.ValidationError)
+    if len(content) > PREVIEW_MAX_BYTES:
+        frappe.throw("Ukuran file melebihi batas pratinjau.", frappe.ValidationError)
+
+    from aios_v1.lib.document_intelligence import DocumentExtractionError, _extract_xlsx
+
+    try:
+        extracted = _extract_xlsx(
+            str(file_doc.name),
+            file_doc.file_name or "",
+            bytes(content),
+            max_rows=PREVIEW_MAX_XLSX_ROWS,
+            sheet_name=None,
+        )
+    except DocumentExtractionError as exc:
+        log_exception("AIOS Workspace XLSX Preview", exc=exc)
+        frappe.throw("Pratinjau spreadsheet tidak dapat dimuat.", frappe.ValidationError)
+    except Exception as exc:
+        log_exception("AIOS Workspace XLSX Preview", exc=exc)
+        frappe.throw("Pratinjau spreadsheet tidak dapat dimuat.", frappe.ValidationError)
+
+    columns = extracted.get("columns") or []
+    rows_dicts = extracted.get("rows") or []
+    table_rows: list[list[str]] = []
+    if columns:
+        table_rows.append([str(col) for col in columns])
+        for row in rows_dicts:
+            table_rows.append(["" if row.get(col) is None else str(row.get(col)) for col in columns])
+
+    return {
+        "sheet": extracted.get("sheet") or "",
+        "rows": table_rows,
+        "truncated": bool(extracted.get("truncated")),
+    }
 
 
 def _verify_saved_file(file_doc, conversation_id, user: str) -> bool:

@@ -1,14 +1,22 @@
 """Integration tests for the read-only conversation file explorer endpoint."""
 
+import io
 import json
 import os
 import uuid
 from unittest.mock import patch
 
 import frappe
+from openpyxl import Workbook
 
 from aios_v1.lib import workspace
-from aios_v1.lib.workspace import attach_private_files_to_message, list_my_files, save_private_file
+from aios_v1.lib.workspace import (
+    PREVIEW_MAX_BYTES,
+    attach_private_files_to_message,
+    list_my_files,
+    preview_xlsx,
+    save_private_file,
+)
 
 try:
     from frappe.tests import IntegrationTestCase
@@ -289,6 +297,62 @@ class TestWorkspaceFiles(IntegrationTestCase):
         self._set_active_branches({"sales", "finance", "accounting", "purchasing"})
         files = list_my_files()
         self.assertIn(saved["file_id"], {row["file_id"] for row in files})
+
+    def _save_xlsx(self, conversation, user, marker, rows=None):
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Ringkasan"
+        for row in rows or [["Produk", "Qty"], ["AIOS Pro", 3]]:
+            ws.append(row)
+        buf = io.BytesIO()
+        wb.save(buf)
+        frappe.set_user(user)
+        file_name = f"{marker}-{uuid.uuid4().hex[:8]}.xlsx"
+        saved = save_private_file(file_name, buf.getvalue(), conversation.name, user)
+        directory = frappe.get_site_path("private", "files")
+        self._physical_files.extend(
+            [os.path.join(directory, file_name), os.path.join(directory, os.path.basename(saved["file_url"]))]
+        )
+        return saved
+
+    def test_preview_xlsx_allows_owner_by_id_or_url_and_blocks_others_and_guest(self):
+        self.assertEqual(
+            frappe.allowed_http_methods_for_whitelisted_func.get(preview_xlsx),
+            ["GET"],
+        )
+        saved = self._save_xlsx(self.conv_a, self.USER_A, "alpha-sheet")
+
+        frappe.set_user(self.USER_A)
+        by_id = preview_xlsx(file_id=saved["file_id"])
+        self.assertEqual(by_id["sheet"], "Ringkasan")
+        self.assertEqual(by_id["rows"], [["Produk", "Qty"], ["AIOS Pro", "3"]])
+        self.assertFalse(by_id["truncated"])
+
+        # Fallback via file_url untuk artefak live-stream SSE yang tidak mengirim file_id
+        by_url = preview_xlsx(file_url=saved["file_url"])
+        self.assertEqual(by_url, by_id)
+
+        frappe.set_user(self.USER_B)
+        with self.assertRaises(frappe.DoesNotExistError):
+            preview_xlsx(file_id=saved["file_id"])
+        with self.assertRaises(frappe.DoesNotExistError):
+            preview_xlsx(file_url=saved["file_url"])
+
+        frappe.set_user("Guest")
+        with self.assertRaises(frappe.PermissionError):
+            preview_xlsx(file_id=saved["file_id"])
+
+    def test_preview_xlsx_rejects_non_xlsx_and_oversized_file(self):
+        saved_csv, _ = self._save(self.conv_a, self.USER_A, "alpha-csv")
+        frappe.set_user(self.USER_A)
+        with self.assertRaises(frappe.ValidationError):
+            preview_xlsx(file_id=saved_csv["file_id"])
+
+        saved_xlsx = self._save_xlsx(self.conv_a, self.USER_A, "alpha-large")
+        frappe.db.set_value("File", saved_xlsx["file_id"], "file_size", PREVIEW_MAX_BYTES + 1)
+        frappe.set_user(self.USER_A)
+        with self.assertRaises(frappe.ValidationError):
+            preview_xlsx(file_id=saved_xlsx["file_id"])
 
 
 if __name__ == "__main__":

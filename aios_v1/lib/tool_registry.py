@@ -391,12 +391,17 @@ def execute_tool(name: str, arguments_json: str, context: Optional[Dict[str, Any
             from aios_v1.plugin_manager.registry import is_branch_enabled
             if branch and not is_branch_enabled(branch):
                 return json.dumps(safe_error("Cabang ini belum diaktifkan.", "BRANCH_DISABLED"))
+            ctx = _build_tool_context(context)
+            eff_user = ctx.get("user_id") or getattr(frappe.session, "user", None)
+            if eff_user == "Guest":
+                return _log_tool_denial("GUEST_TOOL_FORBIDDEN", name)
+            if getattr(frappe.local, "aios_channel", None) == "telegram":
+                return _log_tool_denial("TOOL_FORBIDDEN_ON_TELEGRAM", name)
+            if ctx.get("read_only") or ctx.get("handoff_mode") == "consultation":
+                return _log_tool_denial("CONSULTATION_READONLY_FORBIDDEN", name)
             kwargs = json.loads(arguments_json)
             if not isinstance(kwargs, dict):
                 return json.dumps(safe_error("Argumen tool MCP tidak valid.", "MCP_TOOL_FAILED"))
-            ctx = _build_tool_context(context)
-            if ctx.get("read_only") or ctx.get("handoff_mode") == "consultation":
-                return _log_tool_denial("CONSULTATION_READONLY_FORBIDDEN", name)
             from aios_v1.lib.mcp_client import execute_mcp_tool
 
             with tool_context(ctx):

@@ -5,6 +5,7 @@ import io
 from unittest.mock import Mock, patch
 
 import frappe
+import openpyxl.xml
 from openpyxl import Workbook
 
 from aios_v1.lib.document_intelligence import document_extract, extract_document_content
@@ -223,6 +224,9 @@ class TestDocumentIntelligence(IntegrationTestCase):
 		result = self._extract_file(file_doc, max_rows=1)
 		self.assertEqual(len(result["rows"]), 1)
 		self.assertTrue(result["truncated"])
+
+	def test_openpyxl_defusedxml_enabled(self):
+		self.assertTrue(openpyxl.xml.DEFUSEDXML)
 
 
 if __name__ == "__main__":

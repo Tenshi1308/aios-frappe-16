@@ -238,6 +238,37 @@ class TestToolRegistryDraftParity(IntegrationTestCase):
             if hasattr(frappe.local, "aios_channel"):
                 delattr(frappe.local, "aios_channel")
 
+    def test_mcp_tool_execution_blocked_for_guest_and_telegram(self):
+        with patch("aios_v1.lib.mcp_client.execute_mcp_tool") as mcp_spy:
+            try:
+                for channel in (None, "telegram"):
+                    if channel is None:
+                        if hasattr(frappe.local, "aios_channel"):
+                            delattr(frappe.local, "aios_channel")
+                    else:
+                        frappe.local.aios_channel = channel
+
+                    raw_guest = execute_tool(
+                        "mcp__demo__secret__12345678",
+                        "{}",
+                        context={"user_id": "Guest", "branch": "sales", "worker_key": "manager"},
+                    )
+                    res_guest = json.loads(raw_guest)
+                    self.assertEqual(res_guest.get("code"), "GUEST_TOOL_FORBIDDEN")
+
+                frappe.local.aios_channel = "telegram"
+                raw_tg = execute_tool(
+                    "mcp__demo__secret__12345678",
+                    "{}",
+                    context={"user_id": self.emp, "branch": "sales", "worker_key": "manager"},
+                )
+                res_tg = json.loads(raw_tg)
+                self.assertEqual(res_tg.get("code"), "TOOL_FORBIDDEN_ON_TELEGRAM")
+                mcp_spy.assert_not_called()
+            finally:
+                if hasattr(frappe.local, "aios_channel"):
+                    delattr(frappe.local, "aios_channel")
+
     def test_draft_tool_schemas_clarify_two_step_and_optional_in_conversation_token(self):
         for channel in (None, "telegram"):
             if channel is None:

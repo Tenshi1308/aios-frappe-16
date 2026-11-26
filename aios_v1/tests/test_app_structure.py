@@ -1,5 +1,6 @@
 """Kontrak struktur app (K3/A3/A4/A9/A11). Hijau sejak #2 — penjaga regresi."""
 
+import json
 import unittest
 from pathlib import Path
 
@@ -66,3 +67,13 @@ class TestAppStructure(unittest.TestCase):
         self.assertEqual(
             len(found), EXPECTED_DOCTYPE_COUNT, f"Doctype terdeteksi {len(found)}: {found}"
         )
+
+    def test_frontend_does_not_depend_on_xlsx(self):
+        pkg = json.loads((REPO_ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))
+        self.assertNotIn("xlsx", pkg.get("dependencies", {}))
+        self.assertNotIn("xlsx", pkg.get("devDependencies", {}))
+        artifact_vue = (
+            REPO_ROOT / "frontend" / "src" / "components" / "windows" / "ArtifactWindow.vue"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn("from 'xlsx'", artifact_vue)
+        self.assertNotIn('from "xlsx"', artifact_vue)
