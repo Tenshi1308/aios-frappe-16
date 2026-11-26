@@ -65,7 +65,9 @@ onMounted(() => {
   pingHeartbeat();
   const proactiveReady = chat.pollProactiveInsights();
   heartbeatTimer = window.setInterval(pingHeartbeat, 60_000);
-  proactivePollTimer = window.setInterval(() => void chat.pollProactiveInsights(), 30_000);
+  proactivePollTimer = window.setInterval(() => {
+    if (!document.hidden) void chat.pollProactiveInsights();
+  }, 30_000);
   window.addEventListener('keydown', onKey);
   void openInsightsFromQuery(bootstrapReady, proactiveReady);
 });

@@ -953,7 +953,7 @@ def settings():
 @frappe.whitelist(methods=["POST"])
 def save_company_persona(company_context_persona: str = ""):
     """Simpan konteks profil perusahaan ke AIOS Setting untuk AI Manager/Sub-Agents."""
-    _require_active_client()
+    _require_active_client_owner()
     try:
         if not isinstance(company_context_persona, str):
             frappe.throw("Konteks perusahaan harus berupa teks.", frappe.ValidationError)

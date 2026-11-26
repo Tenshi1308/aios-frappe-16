@@ -826,3 +826,28 @@ class TestDraftManagerDynamicTaxRate(IntegrationTestCase):
         tpl_doc = frappe.get_doc("Sales Taxes and Charges Template", tpl_name)
         rates = [float(t.rate or 0) for t in (tpl_doc.get("taxes") or []) if t.charge_type == "On Net Total"]
         self.assertTrue(rates and rates[0] > 0)
+
+
+class TestMutationEndpointsPostOnly(IntegrationTestCase):
+    def test_draft_and_proactive_mutation_methods_require_post(self):
+        from aios_v1.api import sales_proactive
+        from aios_v1.lib import draft_manager
+
+        post_only_methods = [
+            draft_manager.close_expired_draft,
+            draft_manager.approve_and_execute_draft,
+            draft_manager.approve_draft,
+            draft_manager.confirm_draft_cash_payment,
+            draft_manager.reject_draft,
+            sales_proactive.trigger_sales_proactive_scan,
+            sales_proactive.heartbeat,
+            sales_proactive.mark_sales_insights_read,
+            sales_proactive.run_detector_dispatch_now,
+        ]
+        for fn in post_only_methods:
+            self.assertIn(fn, frappe.whitelisted)
+            self.assertEqual(
+                frappe.allowed_http_methods_for_whitelisted_func.get(fn),
+                ["POST"],
+                f"{fn.__module__}.{fn.__name__} harus hanya mengizinkan POST",
+            )

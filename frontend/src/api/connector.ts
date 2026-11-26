@@ -81,6 +81,22 @@ export async function fetchThreads(): Promise<ChannelThread[]> {
   return Array.isArray(data) ? data : [];
 }
 
+export interface BellCountsResponse {
+  flags_open: number;
+  orders_unread: number;
+  total: number;
+}
+
+export async function fetchBellCounts(): Promise<BellCountsResponse> {
+  const data = unwrapMessage<Partial<BellCountsResponse>>(
+    await apiFetch(`${CONNECTOR_API}.bell_counts`),
+  );
+  const flags_open = typeof data?.flags_open === 'number' ? data.flags_open : 0;
+  const orders_unread = typeof data?.orders_unread === 'number' ? data.orders_unread : 0;
+  const total = typeof data?.total === 'number' ? data.total : flags_open + orders_unread;
+  return { flags_open, orders_unread, total };
+}
+
 export async function fetchFlags(status?: 'Open' | 'Closed'): Promise<FlagListResponse> {
   const query = status ? `?status=${encodeURIComponent(status)}` : '';
   const data = unwrapMessage<RawFlags>(

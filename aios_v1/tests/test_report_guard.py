@@ -174,6 +174,30 @@ class TestReportGuard(unittest.TestCase):
         self.assertEqual(kwargs["are_default_filters"], True)
         self.assertEqual(kwargs["js_filters"], ["js"])
 
+    def test_client_cannot_bypass_guard_by_passing_admin_user_param(self):
+        original = MagicMock(return_value={"result": []})
+        orig_user = frappe.session.user
+        try:
+            frappe.session.user = "c@example.com"
+            with (
+                patch("aios_v1.permissions._is_client", side_effect=lambda u: u == "c@example.com"),
+                patch("aios_v1.permissions._is_admin", side_effect=lambda u: u == "Administrator"),
+                patch(
+                    "aios_v1.lib.tool_registry._resolve_allowed_company",
+                    return_value="Active Co",
+                ),
+                patch("frappe.desk.query_report.run", original),
+            ):
+                with self.assertRaises(frappe.PermissionError):
+                    run_query_report(BLOCKED, filters={"company": "Other Co"}, user="Administrator")
+                original.assert_not_called()
+
+                run_query_report(ALLOWED, filters={"company": "Other Co"}, user="Administrator")
+            self.assertEqual(original.call_args.kwargs["filters"], {"company": "Active Co"})
+            self.assertTrue(original.call_args.kwargs["ignore_prepared_report"])
+        finally:
+            frappe.session.user = orig_user
+
 
 if __name__ == "__main__":
     unittest.main()

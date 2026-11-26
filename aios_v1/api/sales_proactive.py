@@ -47,7 +47,7 @@ def _assert_admin_or_owner(user: str) -> None:
         frappe.throw("Hanya admin atau owner yang dapat memicu pemindaian proaktif manual.", frappe.PermissionError)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def trigger_sales_proactive_scan() -> dict:
     """Manual trigger (Admin/Owner) equivalent to Get Alerts for Today for live verification."""
     user = _require_authenticated_user()
@@ -59,7 +59,7 @@ def trigger_sales_proactive_scan() -> dict:
         frappe.throw("Pemindaian proaktif Sales gagal dijalankan. Silakan periksa Error Log.")
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def heartbeat() -> dict:
     """Lightweight Desk presence ping (no LLM, no AI token cost)."""
     user = _require_authenticated_user()
@@ -94,7 +94,7 @@ def get_unread_sales_insights() -> dict:
     }
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def mark_sales_insights_read() -> dict:
     """Clear unread badge after user opens the Sales branch conversation."""
     user = _require_authenticated_user()
@@ -221,7 +221,7 @@ def list_insight_log_entries(insight_date=None, rule_key=None) -> dict:
         frappe.throw("Daftar insight proaktif gagal dimuat. Silakan periksa Error Log.")
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def run_detector_dispatch_now() -> dict:
     """Manual 'jalankan sekarang' for the scheduler dispatcher (admin/owner only)."""
     user = _require_authenticated_user()

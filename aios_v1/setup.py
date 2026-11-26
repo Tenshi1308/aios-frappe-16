@@ -554,7 +554,7 @@ def on_login(login_manager):
     if not _is_aios_user(user):
         return
     status = frappe.db.get_value("User", user, "aios_status")
-    if status and status != "Active":
+    if status != "Active":
         raise frappe.AuthenticationError("Akun belum aktif")
 
 
@@ -566,7 +566,7 @@ def validate_aios_status():
     if not _is_aios_user(user):
         return
     status = frappe.db.get_value("User", user, "aios_status")
-    if status and status != "Active":
+    if status != "Active":
         raise frappe.AuthenticationError("Akun belum aktif")
 
 

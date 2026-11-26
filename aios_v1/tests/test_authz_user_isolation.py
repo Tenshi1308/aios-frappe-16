@@ -184,3 +184,12 @@ class TestUserIsolation(IntegrationTestCase):
         frappe.set_user("Guest")
         with self.assertRaises(frappe.PermissionError):
             connector.list_flags()
+
+    def test_guest_erp_company_query_conditions_scopes_item_price_and_blocks_other_doctypes(self):
+        from aios_v1.permissions import erp_company_query_conditions
+
+        self.assertEqual(erp_company_query_conditions("Guest", "Item"), "")
+        item_price_cond = erp_company_query_conditions("Guest", "Item Price")
+        self.assertIn("Standard Selling", item_price_cond)
+        self.assertIn("selling = 1", item_price_cond)
+        self.assertEqual(erp_company_query_conditions("Guest", "Sales Invoice"), "1=0")

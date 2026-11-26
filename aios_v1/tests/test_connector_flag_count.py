@@ -281,3 +281,18 @@ class TestConnectorFlagCount(IntegrationTestCase):
         self.assertEqual(res_other["flags"], [])
         self.assertEqual(res_other["total"], 0)
         self.assertEqual(views.count_flags(self.other, status="Open"), 0)
+
+    def test_bell_counts_returns_totals_only_and_rejects_guest(self):
+        self._seed_flags(3, "Open")
+        self._seed_flags(2, "Closed")
+
+        frappe.set_user("Guest")
+        with self.assertRaises(frappe.PermissionError):
+            connector.bell_counts()
+
+        frappe.set_user(self.owner)
+        res = connector.bell_counts()
+        self.assertEqual(set(res.keys()), {"flags_open", "orders_unread", "total"})
+        self.assertEqual(res["flags_open"], 3)
+        self.assertEqual(res["orders_unread"], 0)
+        self.assertEqual(res["total"], 3)

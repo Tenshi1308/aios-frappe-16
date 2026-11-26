@@ -140,7 +140,9 @@ function openDraft(draftId: string) {
 
 onMounted(() => {
   void load();
-  timer = window.setInterval(() => void load(), POLL_MS);
+  timer = window.setInterval(() => {
+    if (!document.hidden) void load();
+  }, POLL_MS);
 });
 onUnmounted(() => window.clearInterval(timer));
 </script>

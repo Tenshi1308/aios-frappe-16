@@ -797,5 +797,14 @@ export const useChatStore = defineStore('chat', {
         }
       }
     },
+    resetSessionState() {
+      for (const controller of streamControllers.values()) {
+        controller.abort();
+      }
+      streamControllers.clear();
+      stoppedBranches.clear();
+      clearProactivePromise = null;
+      this.$reset();
+    },
   },
 });

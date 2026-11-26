@@ -4,7 +4,7 @@ import { useChatStore } from '../../stores/chat';
 import { useSessionStore } from '../../stores/session';
 import { useUiStore } from '../../stores/ui';
 import { useWindowManager } from '../../composables/useWindowManager';
-import { fetchFlags, fetchOrderNotifications } from '../../api/connector';
+import { fetchBellCounts } from '../../api/connector';
 import { currentBrand } from '../../utils/theme';
 import AppIcon from '../base/AppIcon.vue';
 import EkasaMark from '../base/EkasaMark.vue';
@@ -31,11 +31,8 @@ let flagTimer: number | undefined;
 
 async function refreshBell() {
   try {
-    const [flagData, orderData] = await Promise.all([
-      fetchFlags('Open'),
-      fetchOrderNotifications(true, 1),
-    ]);
-    bellCount.value = flagData.total + orderData.total;
+    const counts = await fetchBellCounts();
+    bellCount.value = counts.total;
   } catch {
     // Badge is decoration; a failed poll must not disturb the taskbar.
     bellCount.value = 0;
@@ -53,7 +50,9 @@ function openFlags() {
 
 onMounted(() => {
   void refreshBell();
-  flagTimer = window.setInterval(() => void refreshBell(), 30_000);
+  flagTimer = window.setInterval(() => {
+    if (!document.hidden) void refreshBell();
+  }, 30_000);
   window.addEventListener('aios:bell-refresh', refreshBell);
 });
 onUnmounted(() => {

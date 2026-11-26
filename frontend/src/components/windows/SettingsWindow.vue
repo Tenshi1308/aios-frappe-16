@@ -949,6 +949,7 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
                 class="persona-textarea"
                 rows="8"
                 maxlength="2000"
+                :readonly="!isClientOwner"
                 placeholder="Tuliskan profil perusahaan, produk, target pasar, atau ketentuan umum bisnis Anda di sini…"
                 aria-label="Konteks perusahaan untuk agen AI"
               />
@@ -956,7 +957,7 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
                 <span class="char-count" :class="{ 'char-warn': personaDraft.length >= 1800 }">
                   {{ personaDraft.length }} / 2000 karakter
                 </span>
-                <div class="persona-actions">
+                <div v-if="isClientOwner" class="persona-actions">
                   <button
                     v-if="isPersonaDirty"
                     type="button"
@@ -979,6 +980,7 @@ function patchDetector(index: number, patch: Record<string, unknown>) {
                     <AppIcon name="check" :size="15" />
                   </button>
                 </div>
+                <span v-else class="char-count">Hanya pemilik klien yang dapat mengubah</span>
               </div>
               <p v-if="personaError" class="persona-error" role="alert">
                 {{ personaError }}

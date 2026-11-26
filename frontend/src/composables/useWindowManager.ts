@@ -156,7 +156,13 @@ function factory(bounds: () => { w: number; h: number }) {
     }
   }
 
-  return { windows, activeId, interacting, focusSeq, windowChangeSeq, open, focus, minimize, close, toggleMax, winStyle, startDrag, startResize, taskClick };
+  function reset() {
+    windows.splice(0, windows.length);
+    activeId.value = null;
+    interacting.value = false;
+  }
+
+  return { windows, activeId, interacting, focusSeq, windowChangeSeq, open, focus, minimize, close, toggleMax, winStyle, startDrag, startResize, taskClick, reset };
 }
 
 type WindowManager = ReturnType<typeof factory>;

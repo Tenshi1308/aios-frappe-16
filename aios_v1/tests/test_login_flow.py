@@ -156,3 +156,26 @@ class TestLoginFlow(IntegrationTestCase):
         )
         sync_aios_status_enabled(doc)
         self.assertEqual(doc.enabled, 1)
+
+    def test_on_login_blocks_empty_status(self):
+        doc = _make_test_user("_test.login.empty@example.com", "_Test Login Empty", "Active")
+        try:
+            frappe.db.set_value("User", doc.name, "aios_status", None)
+            with self.assertRaises(frappe.AuthenticationError):
+                on_login(SimpleNamespace(user=doc.name))
+        finally:
+            frappe.set_user("Administrator")
+            if frappe.db.exists("User", doc.name):
+                frappe.delete_doc("User", doc.name, ignore_permissions=True, force=True, delete_permanently=True)
+
+    def test_auth_hook_blocks_empty_status_session(self):
+        doc = _make_test_user("_test.login.empty2@example.com", "_Test Login Empty2", "Active")
+        try:
+            frappe.db.set_value("User", doc.name, "aios_status", "")
+            frappe.set_user(doc.name)
+            with self.assertRaises(frappe.AuthenticationError):
+                validate_aios_status()
+        finally:
+            frappe.set_user("Administrator")
+            if frappe.db.exists("User", doc.name):
+                frappe.delete_doc("User", doc.name, ignore_permissions=True, force=True, delete_permanently=True)

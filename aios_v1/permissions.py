@@ -109,7 +109,16 @@ def erp_company_query_conditions(user=None, doctype=None) -> str:
     dan role lain tidak terpengaruh. DocType tanpa field `company` tidak di-scope.
     """
     if not user or user == "Guest":
-        return ""
+        if doctype == "Item":
+            return ""
+        if doctype == "Item Price":
+            from aios_v1.lib.erpnext_core_data import STANDARD_SELLING_PRICE_LIST
+
+            return (
+                f"`tabItem Price`.price_list = {frappe.db.escape(STANDARD_SELLING_PRICE_LIST)} "
+                "AND `tabItem Price`.selling = 1"
+            )
+        return "1=0"
     if _is_admin(user) or not _is_client(user):
         return ""
     company = _active_company()

@@ -519,6 +519,7 @@ class TestDesktopSettings(IntegrationTestCase):
         self.assertEqual(res_spaces["company_context_persona"], "")
 
     def test_save_company_persona_updates_db_and_reflects_in_system_prompt(self):
+        self._make_owner_session()
         save_method = getattr(desktop_api, "save_company_persona", None)
         settings_method = getattr(desktop_api, "settings", None)
         self.assertTrue(callable(save_method), "desktop.save_company_persona belum tersedia")
@@ -538,10 +539,11 @@ class TestDesktopSettings(IntegrationTestCase):
         from aios_v1.managers.base_manager import BaseManager
 
         manager = BaseManager({"key": "sales", "name": "Sales"})
-        prompt = manager.build_system_prompt(None, user=self.user.name)
+        prompt = manager.build_system_prompt(None, user=self.client_owner.name)
         self.assertIn(f"Konteks company: {expected_cleaned}", prompt)
 
     def test_save_company_persona_can_clear_to_empty(self):
+        self._make_owner_session()
         save_method = getattr(desktop_api, "save_company_persona", None)
         self.assertTrue(callable(save_method), "desktop.save_company_persona belum tersedia")
 
@@ -553,6 +555,7 @@ class TestDesktopSettings(IntegrationTestCase):
         self.assertEqual(frappe.db.get_single_value("AIOS Setting", "company_context_persona"), "")
 
     def test_save_company_persona_rejects_over_limit_and_non_string(self):
+        self._make_owner_session()
         save_method = getattr(desktop_api, "save_company_persona", None)
         self.assertTrue(callable(save_method), "desktop.save_company_persona belum tersedia")
 
@@ -584,6 +587,10 @@ class TestDesktopSettings(IntegrationTestCase):
             save_method(company_context_persona="Test")
 
         frappe.set_user(self.non_client_user.name)
+        with self.assertRaises(frappe.PermissionError):
+            save_method(company_context_persona="Test")
+
+        frappe.set_user(self.user.name)
         with self.assertRaises(frappe.PermissionError):
             save_method(company_context_persona="Test")
 

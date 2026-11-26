@@ -2,6 +2,11 @@ import { defineStore } from 'pinia';
 import { fetchRegistrationStatus, fetchSessionContext, login as apiLogin, registerAccount } from '../api/session';
 import { apiFetch } from '../api/client';
 import { currentBrand } from '../utils/theme';
+import { useWindowManager } from '../composables/useWindowManager';
+import { useBranchesStore } from './branches';
+import { useChatStore } from './chat';
+import { useModulesStore } from './modules';
+import { useUiStore } from './ui';
 import type { SessionContext } from '../types';
 
 export type SessionPhase = 'boot' | 'lock' | 'register' | 'pending' | 'desktop';
@@ -221,6 +226,11 @@ export const useSessionStore = defineStore('session', {
       } finally {
         this.context = null;
         this.phase = 'lock';
+        useChatStore().resetSessionState();
+        useModulesStore().$reset();
+        useBranchesStore().$reset();
+        useUiStore().$reset();
+        useWindowManager().reset();
       }
     },
     lock() {

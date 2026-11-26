@@ -1046,7 +1046,7 @@ def list_pending_drafts(limit: int = 50, status: str | None = None) -> list:
     return rows
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def close_expired_draft(draft_id: str) -> dict:
     """Tutup draf PENDING_APPROVAL yang sudah kedaluwarsa menjadi EXPIRED tanpa notifikasi."""
     doc = frappe.get_doc(DRAFT_DOCTYPE, draft_id, check_permission="read")
@@ -1102,7 +1102,7 @@ def _lock_draft(draft_id: str):
     return frappe.get_doc(DRAFT_DOCTYPE, draft_id, check_permission="write")
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def approve_and_execute_draft(draft_id: str) -> dict:
     """Owner approves and executes a draft once; failed APPROVED drafts can retry."""
     doc = _lock_draft(draft_id)
@@ -1256,7 +1256,7 @@ def _format_currency_amount(amount: float | int, currency: str = "IDR") -> str:
     return f"{prefix} {formatted_num}"
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def confirm_draft_cash_payment(draft_id: str) -> dict:
     """Konfirmasi pembayaran Cash oleh staf untuk draf Sales Order yang sudah EXECUTED (Jalan B)."""
     if frappe.session.user == "Guest":
@@ -1415,7 +1415,7 @@ def confirm_draft_cash_payment(draft_id: str) -> dict:
     }
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def reject_draft(draft_id: str, reason: str = "") -> dict:
     """Reject draf hanya untuk pemilik atau Administrator."""
     doc = _lock_draft(draft_id)

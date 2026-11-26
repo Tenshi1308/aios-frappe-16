@@ -32,12 +32,12 @@ def run_query_report(
     from aios_v1.lib.tool_registry import _resolve_allowed_company
     from aios_v1.permissions import _is_admin, _is_client
 
-    user = user or frappe.session.user
-    if _is_admin(user) or not _is_client(user):
+    session_user = frappe.session.user
+    if _is_admin(session_user) or not _is_client(session_user):
         return original_run(
             report_name=report_name,
             filters=filters,
-            user=user,
+            user=None,
             ignore_prepared_report=ignore_prepared_report,
             custom_columns=custom_columns,
             is_tree=is_tree,

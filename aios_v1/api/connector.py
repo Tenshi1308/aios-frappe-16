@@ -87,6 +87,22 @@ def list_threads() -> list:
 
 
 # ---------------------------------------------------------------------------
+# GET /api/method/aios_v1.api.connector.bell_counts
+# ---------------------------------------------------------------------------
+@frappe.whitelist(methods=["GET"])
+def bell_counts() -> dict:
+    """Jumlah ringkas peringatan kanal terbuka + draf pesanan belum dibaca."""
+    user = _current_user()
+    flags_open = views.count_flags(user, status="Open")
+    orders_unread = views.count_orders(user, unread_only=True)
+    return {
+        "flags_open": flags_open,
+        "orders_unread": orders_unread,
+        "total": flags_open + orders_unread,
+    }
+
+
+# ---------------------------------------------------------------------------
 # GET /api/method/aios_v1.api.connector.list_flags
 # ---------------------------------------------------------------------------
 @frappe.whitelist(methods=["GET"])
