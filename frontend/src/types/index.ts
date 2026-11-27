@@ -198,6 +198,7 @@ export interface DraftDetail {
   created_by_agent: string | null;
   rejection_reason: string | null;
   expires_at: string;
+  server_summary?: Record<string, unknown>;
 }
 
 export interface DraftActionResult {

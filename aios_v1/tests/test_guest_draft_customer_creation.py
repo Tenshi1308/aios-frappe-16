@@ -23,6 +23,7 @@ try:
 except ImportError:
     from frappe.tests.utils import FrappeTestCase as IntegrationTestCase  # type: ignore
 
+from aios_v1.lib.context_manager import unwrap_untrusted_tool_result
 from aios_v1.lib.draft_manager import approve_and_execute_draft, create_draft, reject_draft
 from aios_v1.lib.erpnext_action_drafts import erpnext_action_draft_create
 from aios_v1.lib.tool_registry import execute_tool, get_tools_schema_for_worker
@@ -793,6 +794,7 @@ class TestGuestDraftCustomerCreation(IntegrationTestCase):
 
     def test_guest_draft_requires_cash_payment_method(self):
         """Fase 1: Draf Sales Order tamu wajib menyertakan payment_method 'Cash' di customer_info; selain Cash ditolak."""
+        self._ensure_standard_selling_price(850000)
         frappe.set_user("Guest")
         try:
             # 1. Tanpa payment_method -> PAYMENT_METHOD_REQUIRED
@@ -967,10 +969,40 @@ class TestGuestDraftCustomerCreation(IntegrationTestCase):
         self.assertEqual(saved_result.get("document"), so_name)
         self.assertEqual(saved_result.get("payment_entry"), pe_name)
 
+    def _ensure_standard_selling_price(self, rate: float) -> None:
+        existing_ip = frappe.db.get_value(
+            "Item Price",
+            {"item_code": self.item_code, "price_list": "Standard Selling", "selling": 1},
+            "name",
+        )
+        if existing_ip:
+            orig_rate = frappe.db.get_value("Item Price", existing_ip, "price_list_rate")
+            frappe.db.set_value("Item Price", existing_ip, "price_list_rate", rate)
+            self.addCleanup(
+                lambda: frappe.db.set_value("Item Price", existing_ip, "price_list_rate", orig_rate)
+            )
+        else:
+            ip_doc = frappe.get_doc(
+                {
+                    "doctype": "Item Price",
+                    "item_code": self.item_code,
+                    "price_list": "Standard Selling",
+                    "selling": 1,
+                    "currency": "IDR",
+                    "price_list_rate": rate,
+                }
+            ).insert(ignore_permissions=True)
+            ip_name = ip_doc.name
+            self.addCleanup(
+                lambda: frappe.db.exists("Item Price", ip_name)
+                and frappe.delete_doc("Item Price", ip_name, ignore_permissions=True, force=True, delete_permanently=True)
+            )
+
     def test_guest_sales_order_draft_applies_ppn_11_and_matches_erpnext_grand_total(self):
         """Guest Sales Order draft menerapkan Sales Taxes and Charges Template PPN 11% dan total cocok dengan grand_total ERPNext."""
         from aios_v1.lib.erpnext_action_drafts import _build_draft_summary, _format_confirmation_message
 
+        self._ensure_standard_selling_price(850000)
         cust_name = "_Test Guest SO PPN 11"
         self.created_customers.append(cust_name)
         item_payload = {"item_code": self.item_code, "qty": 1, "rate": 850000, "delivery_date": nowdate()}
@@ -985,7 +1017,7 @@ class TestGuestDraftCustomerCreation(IntegrationTestCase):
                     doctype="Sales Order",
                     data={
                         "customer": cust_name,
-                        "selling_price_list": self.price_list,
+                        "selling_price_list": "Standard Selling",
                         "delivery_date": nowdate(),
                         "items": [item_payload],
                     },
@@ -1032,6 +1064,7 @@ class TestGuestDraftCustomerCreation(IntegrationTestCase):
         """Guest Quotation draft memperbaiki mapping party_name + quotation_to='Customer', menerapkan PPN 11%, dan total cocok dengan grand_total ERPNext."""
         from aios_v1.lib.erpnext_action_drafts import _build_draft_summary, _format_confirmation_message
 
+        self._ensure_standard_selling_price(850000)
         cust_name = "_Test Guest Quotation PPN 11"
         self.created_customers.append(cust_name)
         item_payload = {"item_code": self.item_code, "qty": 2, "rate": 850000}
@@ -1044,7 +1077,7 @@ class TestGuestDraftCustomerCreation(IntegrationTestCase):
                     doctype="Quotation",
                     data={
                         "customer": cust_name,
-                        "selling_price_list": self.price_list,
+                        "selling_price_list": "Standard Selling",
                         "items": [item_payload],
                     },
                     reason="Permintaan penawaran harga tamu dengan PPN 11%",
@@ -1159,7 +1192,7 @@ class TestGuestDraftCustomerCreation(IntegrationTestCase):
                         }
                     )
                     return iter(["Sebentar saya cek katalog resmi ya."])
-                ip_tool_payload = json.loads(messages[-1]["content"])
+                ip_tool_payload = json.loads(unwrap_untrusted_tool_result(messages[-1]["content"]))
                 observed_tool_results.append(ip_tool_payload)
                 row = ip_tool_payload["data"][0]
                 item_label = row.get("item_name") or self.item_code
@@ -1230,7 +1263,7 @@ class TestGuestDraftCustomerCreation(IntegrationTestCase):
                 )
                 return iter(["Baik, saya buatkan draf pesanannya."])
 
-            draft_tool_payload = json.loads(messages[-1]["content"])
+            draft_tool_payload = json.loads(unwrap_untrusted_tool_result(messages[-1]["content"]))
             observed_tool_results.append(draft_tool_payload)
             if draft_tool_payload.get("draft_id"):
                 created_draft_ids.append(draft_tool_payload["draft_id"])

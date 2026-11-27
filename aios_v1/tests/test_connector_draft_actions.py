@@ -14,6 +14,7 @@ except ImportError:
     from frappe.tests.utils import FrappeTestCase as IntegrationTestCase  # type: ignore
 
 from aios_v1.lib.connector import dispatch, linking, notify, telegram_client
+from aios_v1.lib.context_manager import unwrap_untrusted_tool_result
 from aios_v1.lib.draft_manager import approve_and_execute_draft, create_draft
 from aios_v1.lib.erpnext_core_data import DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT
 from aios_v1.lib.tool_registry import (
@@ -451,7 +452,7 @@ class TestConnectorDraftActions(IntegrationTestCase):
                         yield ""
                     return
                 if turn_state["calls"] == 2:
-                    tool_res = json.loads(messages[-1]["content"])
+                    tool_res = json.loads(unwrap_untrusted_tool_result(messages[-1]["content"]))
                     round_results.append(tool_res)
                     tok = tool_res.get("confirmation_token", "")
                     tool_calls.append(
@@ -468,7 +469,7 @@ class TestConnectorDraftActions(IntegrationTestCase):
                     if False:
                         yield ""
                     return
-                tool_res = json.loads(messages[-1]["content"])
+                tool_res = json.loads(unwrap_untrusted_tool_result(messages[-1]["content"]))
                 round_results.append(tool_res)
                 yield f"Mohon konfirmasi setujui {draft.name} (ya/tidak)."
 
@@ -539,7 +540,7 @@ class TestConnectorDraftActions(IntegrationTestCase):
                 if False:
                     yield ""
                 return
-            turn1_tool_res.update(json.loads(messages[-1]["content"]))
+            turn1_tool_res.update(json.loads(unwrap_untrusted_tool_result(messages[-1]["content"])))
             s = turn1_tool_res["summary"]
             item_desc = ", ".join(f"{it['item_name']} x{it['qty']}" for it in s["items"])
             yield (
@@ -562,7 +563,7 @@ class TestConnectorDraftActions(IntegrationTestCase):
                 if False:
                     yield ""
                 return
-            turn2_tool_res.update(json.loads(messages[-1]["content"]))
+            turn2_tool_res.update(json.loads(unwrap_untrusted_tool_result(messages[-1]["content"])))
             yield f"Draf {draft.name} berhasil disetujui. Nomor Sales Order: {turn2_tool_res['sales_order']} (status: {turn2_tool_res['draft_status']})."
 
         with patch("aios_v1.managers.base_manager.chat_stream", side_effect=approve_turn1_llm), \
@@ -633,7 +634,7 @@ class TestConnectorDraftActions(IntegrationTestCase):
                 if False:
                     yield ""
                 return
-            turn1_res.update(json.loads(messages[-1]["content"]))
+            turn1_res.update(json.loads(unwrap_untrusted_tool_result(messages[-1]["content"])))
             s = turn1_res["summary"]
             yield f"Konfirmasi bayar Cash draf {s['draft_id']} ({s['sales_order']}) untuk {s['customer']} total {s['formatted_total']}. Ya/tidak?"
 
@@ -657,7 +658,7 @@ class TestConnectorDraftActions(IntegrationTestCase):
                 if False:
                     yield ""
                 return
-            turn2_res.update(json.loads(messages[-1]["content"]))
+            turn2_res.update(json.loads(unwrap_untrusted_tool_result(messages[-1]["content"])))
             yield f"Pembayaran Cash tercatat: {turn2_res['payment_entry']} untuk {turn2_res['sales_order']} (status: lunas)."
 
         with patch("aios_v1.managers.base_manager.chat_stream", side_effect=pay_turn1_llm), \
@@ -726,7 +727,7 @@ class TestConnectorDraftActions(IntegrationTestCase):
                 if False:
                     yield ""
                 return
-            turn1_res.update(json.loads(messages[-1]["content"]))
+            turn1_res.update(json.loads(unwrap_untrusted_tool_result(messages[-1]["content"])))
             yield f"Konfirmasi tolak draf {draft.name} ({turn1_res['summary']['customer']}) alasan Stok kosong. Ya/tidak?"
 
         def reject_turn2_llm(messages, usage=None, tools=None, tool_calls=None):
@@ -743,7 +744,7 @@ class TestConnectorDraftActions(IntegrationTestCase):
                 if False:
                     yield ""
                 return
-            turn2_res.update(json.loads(messages[-1]["content"]))
+            turn2_res.update(json.loads(unwrap_untrusted_tool_result(messages[-1]["content"])))
             yield f"Draf {draft.name} telah ditolak (status: {turn2_res['draft_status']})."
 
         with patch("aios_v1.managers.base_manager.chat_stream", side_effect=reject_turn1_llm), \
@@ -795,7 +796,7 @@ class TestConnectorDraftActions(IntegrationTestCase):
                 if False:
                     yield ""
                 return
-            turn1_res.update(json.loads(messages[-1]["content"]))
+            turn1_res.update(json.loads(unwrap_untrusted_tool_result(messages[-1]["content"])))
             yield f"Ringkasan draf {draft.name} sudah tampil. Silakan konfirmasi."
 
         def free_turn2_llm(messages, usage=None, tools=None, tool_calls=None):
@@ -818,7 +819,7 @@ class TestConnectorDraftActions(IntegrationTestCase):
                 if False:
                     yield ""
                 return
-            turn2_res.update(json.loads(messages[-1]["content"]))
+            turn2_res.update(json.loads(unwrap_untrusted_tool_result(messages[-1]["content"])))
             yield f"Selesai: {turn2_res.get('sales_order')}"
 
         with patch("aios_v1.managers.base_manager.chat_stream", side_effect=free_turn1_llm), \
@@ -844,9 +845,10 @@ class TestConnectorDraftActions(IntegrationTestCase):
         self.assertEqual(so_doc.owner, self.receiver)
         self.assertEqual(so_doc.modified_by, self.receiver)
 
-        # 2. Kalimat bebas non-keyword bahasa daerah untuk confirm_cash_payment (juga tanpa token dalam AIOS Conversation)
+        # 2. Kalimat non-allowlist bahasa daerah tidak dieksekusi; konfirmasi eksplisit mengeksekusi confirm_cash_payment
         cash_turn1: dict = {}
         cash_turn2: dict = {}
+        cash_turn3: dict = {}
 
         def cash_free_1(messages, usage=None, tools=None, tool_calls=None):
             if messages[-1]["role"] != "tool":
@@ -859,7 +861,7 @@ class TestConnectorDraftActions(IntegrationTestCase):
                 if False:
                     yield ""
                 return
-            cash_turn1.update(json.loads(messages[-1]["content"]))
+            cash_turn1.update(json.loads(unwrap_untrusted_tool_result(messages[-1]["content"])))
             yield f"Konfirmasi cash {draft.name}."
 
         def cash_free_2(messages, usage=None, tools=None, tool_calls=None):
@@ -876,8 +878,25 @@ class TestConnectorDraftActions(IntegrationTestCase):
                 if False:
                     yield ""
                 return
-            cash_turn2.update(json.loads(messages[-1]["content"]))
-            yield f"Cash masuk: {cash_turn2.get('payment_entry')}"
+            cash_turn2.update(json.loads(unwrap_untrusted_tool_result(messages[-1]["content"])))
+            yield "Mohon balas ya atau setuju secara eksplisit untuk konfirmasi cash."
+
+        def cash_free_3(messages, usage=None, tools=None, tool_calls=None):
+            if messages[-1]["role"] != "tool":
+                tool_calls.append(
+                    {
+                        "id": "cf3",
+                        "function": {
+                            "name": "confirm_cash_payment",
+                            "arguments": json.dumps({"draft_id": draft.name, "confirmed": True}),
+                        },
+                    }
+                )
+                if False:
+                    yield ""
+                return
+            cash_turn3.update(json.loads(unwrap_untrusted_tool_result(messages[-1]["content"])))
+            yield f"Cash masuk: {cash_turn3.get('payment_entry')}"
 
         with patch("aios_v1.managers.base_manager.chat_stream", side_effect=cash_free_1), \
              patch.object(telegram_client, "send_chat_action", return_value=True), \
@@ -889,8 +908,16 @@ class TestConnectorDraftActions(IntegrationTestCase):
              patch.object(telegram_client, "send_chat_action", return_value=True), \
              patch.object(telegram_client, "send_message", return_value=True):
             dispatch.process_update(self._update(CHAT_RECEIVER, "mangga sikat ayeuna", update_id=53))
-        self.assertTrue(cash_turn2.get("payment_confirmed"))
-        pe_doc = frappe.get_doc("Payment Entry", cash_turn2["payment_entry"])
+        self.assertEqual(cash_turn2.get("code"), "CONFIRMATION_REPLY_NOT_EXPLICIT")
+        self.assertFalse(cash_turn2.get("executed"))
+        self.assertFalse(cash_turn2.get("payment_confirmed"))
+
+        with patch("aios_v1.managers.base_manager.chat_stream", side_effect=cash_free_3), \
+             patch.object(telegram_client, "send_chat_action", return_value=True), \
+             patch.object(telegram_client, "send_message", return_value=True):
+            dispatch.process_update(self._update(CHAT_RECEIVER, "ya konfirmasi cash", update_id=54))
+        self.assertTrue(cash_turn3.get("payment_confirmed"))
+        pe_doc = frappe.get_doc("Payment Entry", cash_turn3["payment_entry"])
         self.assertEqual(pe_doc.owner, self.receiver)
 
         # 3. Guard token: di luar AIOS Conversation wajib token; salah token, salah aksi/draf, expired TTL, dan replay ditolak
@@ -1202,7 +1229,7 @@ class TestConnectorDraftActions(IntegrationTestCase):
                 if False:
                     yield ""
                 return
-            result_out.update(json.loads(messages[-1]["content"]))
+            result_out.update(json.loads(unwrap_untrusted_tool_result(messages[-1]["content"])))
             yield reply_fn(result_out)
 
         return fake_llm
@@ -1854,7 +1881,7 @@ class TestConnectorDraftActions(IntegrationTestCase):
                     yield ""
                 return
             if turn_state["calls"] == 2:
-                tool_res = json.loads(messages[-1]["content"])
+                tool_res = json.loads(unwrap_untrusted_tool_result(messages[-1]["content"]))
                 round_results.append(tool_res)
                 tok = tool_res.get("confirmation_token", "")
                 tool_calls.append(
@@ -1871,7 +1898,7 @@ class TestConnectorDraftActions(IntegrationTestCase):
                 if False:
                     yield ""
                 return
-            round_results.append(json.loads(messages[-1]["content"]))
+            round_results.append(json.loads(unwrap_untrusted_tool_result(messages[-1]["content"])))
             yield f"Mohon konfirmasi setujui {draft.name} (ya/tidak)."
 
         self._run_ekasa_stream(

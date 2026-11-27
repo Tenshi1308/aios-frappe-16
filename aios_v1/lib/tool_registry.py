@@ -131,6 +131,7 @@ def _build_tool_context(context: Optional[Dict[str, Any]] = None) -> Dict[str, A
         "handoff_mode": str(context.get("handoff_mode") or "").strip().lower() if context else "",
         # Context server, bukan argumen LLM; hanya tool yang membutuhkan yang menolak bila kosong.
         "conversation_id": _normalize_conversation_id(context.get("conversation_id")) if context else None,
+        "_sensitive_data_tainted": bool(context.get("_sensitive_data_tainted")) if context else False,
     }
     if context and isinstance(context.get("_created_file_ids"), list):
         tool_context["_created_file_ids"] = context["_created_file_ids"]
@@ -374,6 +375,58 @@ def get_tools_schema_for_worker(
             schemas.extend(get_mcp_tools_schema_for_worker(requested_branch, worker_lower))
     return schemas
 
+SENSITIVE_DATA_READ_TOOLS = frozenset({
+    "erpnext_doc_list",
+    "erpnext_doc_get",
+    "erpnext_report_run",
+    "list_pending_drafts",
+    "cross_branch_consultation",
+    "workspace_read_file",
+    "predict_customer_churn_risk",
+})
+_WEB_FETCH_TAINT_TTL_SECONDS = 1800
+
+
+def _taint_cache_key(user_id: str, conversation_id: str) -> str:
+    return f"aios_web_fetch_taint:{user_id}:{conversation_id}"
+
+
+def mark_session_sensitive_tainted(ctx: Optional[Dict[str, Any]], raw_context: Optional[Dict[str, Any]] = None) -> None:
+    """Tandai sesi/turn aktif sudah membaca data internal sehingga `web_fetch` diblokir."""
+    if isinstance(ctx, dict):
+        ctx["_sensitive_data_tainted"] = True
+    if isinstance(raw_context, dict):
+        raw_context["_sensitive_data_tainted"] = True
+    active_ctx = getattr(frappe.local, "aios_tool_context", None)
+    if isinstance(active_ctx, dict):
+        active_ctx["_sensitive_data_tainted"] = True
+    if getattr(frappe.local, "request", None) is not None:
+        frappe.local.aios_web_fetch_tainted = True
+    user_id = str((ctx or {}).get("user_id") or "").strip()
+    conv_id = str((ctx or {}).get("conversation_id") or "").strip()
+    if user_id and conv_id:
+        frappe.cache().set_value(
+            _taint_cache_key(user_id, conv_id),
+            "1",
+            expires_in_sec=_WEB_FETCH_TAINT_TTL_SECONDS,
+        )
+
+
+def is_session_sensitive_tainted() -> bool:
+    """True bila sesi/turn aktif pernah membaca data sensitif dalam conversation/turn ini."""
+    ctx = get_tool_context()
+    if ctx.get("_sensitive_data_tainted"):
+        return True
+    if getattr(frappe.local, "request", None) is not None and getattr(frappe.local, "aios_web_fetch_tainted", False):
+        return True
+    user_id = str(ctx.get("user_id") or "").strip()
+    conv_id = str(ctx.get("conversation_id") or "").strip()
+    if user_id and conv_id:
+        if frappe.cache().get_value(_taint_cache_key(user_id, conv_id)):
+            return True
+    return False
+
+
 def execute_tool(name: str, arguments_json: str, context: Optional[Dict[str, Any]] = None):
     """Executes a registered tool dengan konteks user/company tepercaya.
 
@@ -406,6 +459,7 @@ def execute_tool(name: str, arguments_json: str, context: Optional[Dict[str, Any
 
             with tool_context(ctx):
                 result = execute_mcp_tool(name, kwargs, branch, worker_key)
+            mark_session_sensitive_tainted(ctx, context if isinstance(context, dict) else None)
             return json.dumps(result, default=str)
         except ToolContextError:
             raise
@@ -477,6 +531,8 @@ def execute_tool(name: str, arguments_json: str, context: Optional[Dict[str, Any
 
         with tool_context(ctx):
             result = func(**kwargs)
+        if name in SENSITIVE_DATA_READ_TOOLS:
+            mark_session_sensitive_tainted(ctx, context if isinstance(context, dict) else None)
         return json.dumps(result, default=str)
     except ToolContextError:
         raise

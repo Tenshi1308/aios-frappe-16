@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import frappe
 
+from aios_v1.lib.context_manager import UNTRUSTED_TOOL_CLOSE_TAG, UNTRUSTED_TOOL_OPEN_PREFIX, unwrap_untrusted_tool_result
 from aios_v1.lib.llm_client import chat_stream
 from aios_v1.managers.base_manager import MAX_TOOL_ROUNDS, BaseManager
 
@@ -114,7 +115,10 @@ class TestToolExecutionLoop(IntegrationTestCase):
         )
         self.assertEqual(len(self.llm_message_snapshots), 2)
         tool_messages = [message for message in self.llm_message_snapshots[1] if message.get("role") == "tool"]
-        self.assertEqual(tool_messages, [{"role": "tool", "tool_call_id": "call_0", "content": '{"ok": true}'}])
+        self.assertEqual(len(tool_messages), 1)
+        self.assertTrue(tool_messages[0]["content"].startswith(UNTRUSTED_TOOL_OPEN_PREFIX))
+        self.assertTrue(tool_messages[0]["content"].endswith(UNTRUSTED_TOOL_CLOSE_TAG))
+        self.assertEqual(unwrap_untrusted_tool_result(tool_messages[0]["content"]), '{"ok": true}')
         record_usage.assert_called_once()
         self.assertEqual(record_usage.call_args.args[0], "_test@example.com")
         records = record_usage.call_args.args[1]
@@ -221,7 +225,11 @@ class TestToolExecutionLoop(IntegrationTestCase):
         self.assertEqual(execute.call_count, 1)
         self.assertEqual(len(self.llm_message_snapshots), 2)
         tool_messages = [message for message in self.llm_message_snapshots[1] if message.get("role") == "tool"]
-        self.assertEqual(tool_messages[0]["content"], '{"success":false,"code":"TOOL_FAILED"}')
+        self.assertTrue(tool_messages[0]["content"].startswith(UNTRUSTED_TOOL_OPEN_PREFIX))
+        self.assertEqual(
+            unwrap_untrusted_tool_result(tool_messages[0]["content"]),
+            '{"success":false,"code":"TOOL_FAILED"}',
+        )
         self.assertTrue(any("lanjut" in event for event in events))
 
     def test_mcp_alias_result_is_returned_to_model_with_same_tool_call_id(self):
@@ -237,9 +245,12 @@ class TestToolExecutionLoop(IntegrationTestCase):
         events, _, execute, _ = self._run_manager(scripted, tool_result='{"content":"nonce _Test MCP result"}')
         self.assertEqual(execute.call_args.args[0], alias)
         tool_messages = [message for message in self.llm_message_snapshots[1] if message.get("role") == "tool"]
+        self.assertEqual(len(tool_messages), 1)
+        self.assertEqual(tool_messages[0]["tool_call_id"], "call_0")
+        self.assertTrue(tool_messages[0]["content"].startswith(UNTRUSTED_TOOL_OPEN_PREFIX))
         self.assertEqual(
-            tool_messages,
-            [{"role": "tool", "tool_call_id": "call_0", "content": '{"content":"nonce _Test MCP result"}'}],
+            unwrap_untrusted_tool_result(tool_messages[0]["content"]),
+            '{"content":"nonce _Test MCP result"}',
         )
         self.assertTrue(any("nonce _Test MCP result" in event for event in events))
 

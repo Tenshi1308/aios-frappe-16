@@ -14,8 +14,12 @@ const md = new MarkdownIt({
   linkify: true,
   breaks: true,
 });
+md.disable('image');
 
 export function renderMarkdown(text: string): string {
   const html = md.render(text ?? '');
-  return DOMPurify.sanitize(html, { ADD_ATTR: ['target'] });
+  return DOMPurify.sanitize(html, {
+    ADD_ATTR: ['target'],
+    FORBID_TAGS: ['img', 'picture', 'source'],
+  });
 }

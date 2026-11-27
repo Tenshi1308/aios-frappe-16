@@ -36,7 +36,7 @@ class TestWebFetch(unittest.TestCase):
 		self.error_logger.start()
 		self.addCleanup(self.error_logger.stop)
 
-	def _run_fetch(self, url="https://example.com/path?secret=query#fragment", response=None):
+	def _run_fetch(self, url="https://example.com/path#fragment", response=None):
 		response = response or _response()
 		pool = MagicMock()
 		pool.request.return_value = response
@@ -112,10 +112,13 @@ class TestWebFetch(unittest.TestCase):
 		self.assertEqual(kwargs["timeout"].read_timeout, web.READ_TIMEOUT_SECONDS)
 
 	def test_query_fragment_are_not_exposed_in_result(self):
-		result, _, _, pool, _ = self._run_fetch()
+		res_q = web.web_fetch("https://example.com/path?secret=query#fragment")
+		self.assertEqual(res_q["code"], "URL_QUERY_DENIED")
+
+		result, _, _, pool, _ = self._run_fetch(url="https://example.com/path#fragment")
 		self.assertEqual(result["url"], "https://example.com/path")
-		self.assertNotIn("secret", json.dumps(result))
-		self.assertEqual(pool.request.call_args.args[1], "/path?secret=query")
+		self.assertNotIn("fragment", json.dumps(result))
+		self.assertEqual(pool.request.call_args.args[1], "/path")
 
 	def test_redirect_loop_and_redirect_limit_are_rejected(self):
 		loop = _response(status=302, headers={"Location": "https://example.com/"})

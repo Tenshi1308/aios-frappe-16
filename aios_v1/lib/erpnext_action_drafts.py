@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import json
+import re
 import uuid
 
 import frappe
@@ -20,6 +21,8 @@ from aios_v1.lib.draft_manager import (
     assert_draft_target_branch_active,
     confirm_draft_cash_payment,
     create_draft,
+    preview_resolved_customer,
+    validate_and_lock_sales_create_data,
     validate_data_fields,
 )
 from aios_v1.lib.draft_manager import (
@@ -234,7 +237,47 @@ def erpnext_action_draft_create(action_type, doctype, data, reason="", name=None
         validate_data_fields(target_meta, draft_data)
         if target_meta.has_field("company"):
             draft_data["company"] = company
+        if doctype in {"Sales Order", "Quotation"}:
+            try:
+                validate_and_lock_sales_create_data(
+                    doctype,
+                    draft_data,
+                    is_guest=is_guest,
+                    company=company,
+                )
+            except DraftExecutionError as exc:
+                log_exception(
+                    "AIOS Draft Create Validation Rejected",
+                    exc=exc,
+                    context=f"doctype={doctype}; guest={is_guest}; code={exc.code}",
+                )
+                if is_guest:
+                    return safe_error(str(exc), exc.code)
+                raise
+        if is_guest:
+            payload["created_by_guest"] = True
         payload["data"] = draft_data
+        if doctype in {"Sales Order", "Quotation"}:
+            snap_summary = _build_draft_summary(None, payload, action="approve")
+            payload["approved_snapshot"] = {
+                "requested_customer": snap_summary.get("requested_customer", ""),
+                "resolved_customer": snap_summary.get("resolved_customer", ""),
+                "resolved_customer_name": snap_summary.get("resolved_customer_name", ""),
+                "matched_existing_customer": bool(snap_summary.get("matched_existing_customer")),
+                "customer_redirected": bool(snap_summary.get("customer_redirected")),
+                "gross_total": snap_summary.get("gross_total"),
+                "discount_amount": snap_summary.get("discount_amount"),
+                "additional_discount_percentage": snap_summary.get("additional_discount_percentage"),
+                "base_total": snap_summary.get("base_total"),
+                "formatted_base_total": snap_summary.get("formatted_base_total"),
+                "tax_amount": snap_summary.get("tax_amount"),
+                "formatted_tax_amount": snap_summary.get("formatted_tax_amount"),
+                "grand_total": snap_summary.get("total"),
+                "total": snap_summary.get("total"),
+                "formatted_total": snap_summary.get("formatted_total"),
+                "currency": snap_summary.get("currency"),
+                "taxes_and_charges": snap_summary.get("taxes_and_charges", ""),
+            }
     else:
         validate_data_fields(frappe.get_meta(doctype), data)
         target = frappe.get_doc(doctype, name, check_permission="read")
@@ -316,19 +359,24 @@ def _parse_bool_flag(value) -> bool:
     return bool(value)
 
 
-def _latest_conversation_user_msg(conversation_id: str | None) -> str | None:
+def _latest_conversation_user_msg_info(conversation_id: str | None) -> tuple[str | None, str]:
     if not conversation_id:
-        return None
+        return None, ""
     rows = frappe.get_all(
         "AIOS Message",
         filters={"conversation": str(conversation_id), "role": "user"},
-        fields=["name"],
+        fields=["name", "content"],
         order_by="name desc",
         limit=1,
     )
     if not rows:
-        return None
-    return str(rows[0]["name"])
+        return None, ""
+    return str(rows[0]["name"]), str(rows[0].get("content") or "")
+
+
+def _latest_conversation_user_msg(conversation_id: str | None) -> str | None:
+    msg_name, _ = _latest_conversation_user_msg_info(conversation_id)
+    return msg_name
 
 
 def _is_newer_message(latest_name: str | None, issued_name: str | None) -> bool:
@@ -536,6 +584,7 @@ def _build_draft_summary(doc, payload: dict, action: str, reason: str = "") -> d
     default_currency = frappe.db.get_value("Company", company, "default_currency") if company else None
     data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
     currency = str(data.get("currency") or default_currency or "IDR")
+    draft_name = str(getattr(doc, "name", "") or "")
 
     if action == "confirm_cash_payment":
         result_obj = payload.get("result") if isinstance(payload.get("result"), dict) else {}
@@ -558,10 +607,12 @@ def _build_draft_summary(doc, payload: dict, action: str, reason: str = "") -> d
             for it in (so.items or [])
         ]
         return {
-            "draft_id": doc.name,
+            "draft_id": draft_name,
             "sales_order": so.name,
             "doctype": "Sales Order",
             "customer": str(so.customer_name or so.customer or "-"),
+            "resolved_customer": str(so.customer or ""),
+            "resolved_customer_name": str(so.customer_name or so.customer or ""),
             "currency": so_currency,
             "taxes_and_charges": str(so.taxes_and_charges or ""),
             "base_total": base_val,
@@ -573,12 +624,10 @@ def _build_draft_summary(doc, payload: dict, action: str, reason: str = "") -> d
             "items": items,
         }
 
-    customer_info = payload.get("customer_info") if isinstance(payload.get("customer_info"), dict) else {}
+    cust_preview = preview_resolved_customer(payload)
     customer = str(
-        customer_info.get("customer_name")
-        or data.get("customer")
-        or data.get("party_name")
-        or payload.get("name")
+        cust_preview.get("requested_customer")
+        or cust_preview.get("resolved_customer_name")
         or "-"
     )
     price_list = data.get("selling_price_list")
@@ -622,20 +671,26 @@ def _build_draft_summary(doc, payload: dict, action: str, reason: str = "") -> d
             amount_f = None
             all_priced = False
             formatted_amt = "-"
-        items.append(
-            {
-                "item_code": item_code,
-                "item_name": item_name,
-                "qty": qty,
-                "uom": uom,
-                "rate": rate_f,
-                "amount": amount_f,
-                "formatted_amount": formatted_amt,
-            }
-        )
+        item_row = {
+            "item_code": item_code,
+            "item_name": item_name,
+            "qty": qty,
+            "uom": uom,
+            "rate": rate_f,
+            "amount": amount_f,
+            "formatted_amount": formatted_amt,
+        }
+        if raw_item.get("discount_percentage") is not None:
+            item_row["discount_percentage"] = float(raw_item.get("discount_percentage") or 0)
+        if raw_item.get("discount_amount") is not None:
+            item_row["discount_amount"] = float(raw_item.get("discount_amount") or 0)
+        items.append(item_row)
 
     doctype_name = str(payload.get("doctype") or getattr(doc, "type", None) or "Sales Order")
     tax_template_name = str(data.get("taxes_and_charges") or "")
+    gross_total: float | None = None
+    discount_amount: float | None = None
+    additional_discount_percentage: float | None = None
     base_total: float | None
     tax_amount: float | None
     summary_total: float | None
@@ -648,18 +703,26 @@ def _build_draft_summary(doc, payload: dict, action: str, reason: str = "") -> d
                 price_list,
                 items,
                 taxes_and_charges=tax_template_name or None,
+                extra_data=data,
             )
+            gross_total = breakdown["gross_total"]
+            discount_amount = breakdown["discount_amount"]
+            additional_discount_percentage = breakdown["additional_discount_percentage"]
             base_total = breakdown["base_total"]
             tax_amount = breakdown["tax_amount"]
             summary_total = breakdown["grand_total"]
             tax_template_name = breakdown["taxes_and_charges"]
         else:
+            gross_total = total_val
+            discount_amount = 0.0
+            additional_discount_percentage = 0.0
             base_total = total_val
             tax_amount = 0.0
             summary_total = total_val
         formatted_base_total = _format_currency_amount(base_total, currency)
         formatted_tax_amount = _format_currency_amount(tax_amount, currency)
         formatted_total = _format_currency_amount(summary_total, currency)
+        formatted_discount_amount = _format_currency_amount(discount_amount or 0.0, currency)
     elif data.get("grand_total") is not None:
         base_total = float(data["net_total"]) if data.get("net_total") is not None else None
         tax_amount = (
@@ -675,6 +738,7 @@ def _build_draft_summary(doc, payload: dict, action: str, reason: str = "") -> d
             _format_currency_amount(tax_amount, currency) if tax_amount is not None else "-"
         )
         formatted_total = _format_currency_amount(summary_total, currency)
+        formatted_discount_amount = "-"
     else:
         base_total = None
         tax_amount = None
@@ -682,13 +746,23 @@ def _build_draft_summary(doc, payload: dict, action: str, reason: str = "") -> d
         formatted_base_total = "Menunggu perhitungan ERPNext"
         formatted_tax_amount = "Menunggu perhitungan ERPNext"
         formatted_total = "Menunggu perhitungan ERPNext"
+        formatted_discount_amount = "-"
 
     summary = {
-        "draft_id": doc.name,
+        "draft_id": draft_name,
         "doctype": doctype_name,
         "customer": customer,
+        "requested_customer": cust_preview.get("requested_customer", ""),
+        "resolved_customer": cust_preview.get("resolved_customer", ""),
+        "resolved_customer_name": cust_preview.get("resolved_customer_name", ""),
+        "matched_existing_customer": bool(cust_preview.get("matched_existing_customer")),
+        "customer_redirected": bool(cust_preview.get("customer_redirected")),
         "currency": currency,
         "taxes_and_charges": tax_template_name,
+        "gross_total": gross_total,
+        "discount_amount": discount_amount,
+        "formatted_discount_amount": formatted_discount_amount,
+        "additional_discount_percentage": additional_discount_percentage,
         "base_total": base_total,
         "formatted_base_total": formatted_base_total,
         "tax_amount": tax_amount,
@@ -713,17 +787,102 @@ def _format_confirmation_message(action: str, summary: dict) -> str:
         item_lines.append(f"- {it['item_name']} x {qty_str}{uom_part}{amt_part}")
     items_block = "\n".join(item_lines) if item_lines else "- (Tidak ada rincian item pada draf)"
     so_line = f"\nSales Order: {summary['sales_order']}" if summary.get("sales_order") else ""
+    redirect_line = ""
+    if summary.get("customer_redirected"):
+        redirect_line = (
+            f"\nPERHATIAN - Customer Terresolusi (No. HP cocok): "
+            f"{summary.get('resolved_customer_name') or summary.get('resolved_customer')} "
+            f"({summary.get('resolved_customer')}) "
+            f"[Diajukan: {summary.get('requested_customer') or summary.get('customer')}]"
+        )
+    discount_line = ""
+    disc_amt = float(summary.get("discount_amount") or 0)
+    disc_pct = float(summary.get("additional_discount_percentage") or 0)
+    if disc_amt > 0 or disc_pct > 0:
+        pct_suffix = f" ({disc_pct:g}%)" if disc_pct > 0 else ""
+        discount_line = f"\nDiskon: {summary.get('formatted_discount_amount', '-')}{pct_suffix}"
     reason_line = f"\nAlasan penolakan: {summary['reason']}" if summary.get("reason") else ""
     return (
         f"Konfirmasi sebelum {action_label}:\n"
         f"Nomor Draf: {summary['draft_id']}{so_line}\n"
-        f"Customer: {summary['customer']}\n"
+        f"Customer: {summary['customer']}{redirect_line}{discount_line}\n"
         f"Harga Dasar: {summary.get('formatted_base_total', summary['formatted_total'])}\n"
         f"PPN 11%: {summary.get('formatted_tax_amount', '-')}\n"
         f"Total: {summary['formatted_total']}\n"
         f"Item:\n{items_block}{reason_line}\n\n"
         f"Apakah Anda yakin ingin {action_label}? Jawab ya untuk melanjutkan atau tidak untuk membatalkan."
     )
+
+
+_DECLINE_WORDS_COMMON_RE = re.compile(
+    r"\b(?:tidak|tak|nggak|ngga|gak|ga|enggak|jangan|tunggu|tahan|nanti|belum|"
+    r"stop|berhenti|cancel|no|nope|wait|hold|don't|dont|not|never|skip|ragu|pending)\b"
+)
+_DECLINE_WORDS_APPROVE_EXTRA_RE = re.compile(r"\b(?:batal|batalkan|tolak|reject)\b")
+_REJECT_NEGATION_PHRASE_RE = re.compile(
+    r"\b(?:batal(?:kan)?\s+(?:penolakan|tolak|reject)|"
+    r"tidak\s+jadi\s+tolak|jangan\s+tolak)\b"
+)
+_QUESTION_PREFIX_RE = re.compile(
+    r"^(?:berapa|apa|apakah|kenapa|mengapa|siapa|kapan|bagaimana|gimana|"
+    r"what|why|how|when|where|is|are|can|could|should|would)\b"
+)
+_AFFIRM_WORDS_RE = re.compile(
+    r"\b(?:ya|iya|yup|yap|yep|yes|ok|oke|okay|setuju|setujui|konfirmasi|"
+    r"lanjut|lanjutkan|proses|eksekusi|gas|sip|siap|acc|approve|approved|"
+    r"confirm|confirmed|proceed|deal|benar|betul|sesuai|silakan|silahkan|"
+    r"teruskan|laksanakan)\b"
+)
+_AFFIRM_PHRASES_RE = re.compile(
+    r"\b(?:go ahead|uang cash sudah diterima|sudah diterima|sudah bayar|sudah dibayar)\b"
+)
+_REJECT_AFFIRM_WORDS_RE = re.compile(r"\b(?:tolak|reject)\b")
+
+
+def _is_explicit_user_confirmation(text: str, action: str) -> tuple[bool, str]:
+    """Verify latest user reply against decline blocklist and explicit approval allowlist."""
+    normalized = " ".join(str(text or "").strip().lower().split())
+    if not normalized:
+        return False, "EMPTY"
+
+    if "?" in normalized or _QUESTION_PREFIX_RE.search(normalized):
+        return False, "QUESTION"
+
+    if _DECLINE_WORDS_COMMON_RE.search(normalized):
+        return False, "DECLINED"
+
+    if action != "reject" and _DECLINE_WORDS_APPROVE_EXTRA_RE.search(normalized):
+        return False, "DECLINED"
+
+    if action == "reject" and _REJECT_NEGATION_PHRASE_RE.search(normalized):
+        return False, "DECLINED"
+
+    has_affirm = bool(_AFFIRM_WORDS_RE.search(normalized) or _AFFIRM_PHRASES_RE.search(normalized))
+    if action == "reject":
+        has_affirm = has_affirm or bool(_REJECT_AFFIRM_WORDS_RE.search(normalized))
+        if not has_affirm and re.search(r"\b(?:batal|batalkan)\b", normalized):
+            return False, "DECLINED"
+
+    if has_affirm:
+        return True, "CONFIRMED"
+
+    return False, "NOT_EXPLICIT"
+
+
+def _compute_draft_snapshot_hash(doc, payload: dict, summary: dict, action: str) -> str:
+    """Compute SHA-256 snapshot hash over draft content and resolved summary."""
+    canonical = {
+        "draft_id": str(getattr(doc, "name", "") or ""),
+        "status": str(getattr(doc, "status", "") or ""),
+        "action_type": str(getattr(doc, "type", "") or ""),
+        "action": action,
+        "payload": payload,
+        "summary_total": summary.get("total"),
+        "summary_customer": summary.get("customer"),
+        "summary_resolved_customer": summary.get("resolved_customer"),
+    }
+    encoded = json.dumps(canonical, sort_keys=True, default=str).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def _load_challenge(cache_key: str) -> dict | None:
@@ -749,12 +908,14 @@ def _issue_confirmation(
     summary: dict,
     conversation_id: str | None,
     latest_msg_name: str | None,
+    draft_hash: str,
     reason: str = "",
 ) -> dict:
     raw_token = frappe.generate_hash(length=12)
     token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
     challenge = {
         "token_hash": token_hash,
+        "draft_hash": draft_hash,
         "user": user,
         "action": action,
         "draft_id": draft_id,
@@ -786,19 +947,20 @@ def _verify_or_issue_confirmation(
     draft_id: str,
     summary: dict,
     confirmed: bool,
+    draft_hash: str,
     confirmation_token: str = "",
     reason: str = "",
 ) -> tuple[dict | None, str]:
     """Enforce 2-step confirmation across user turns; return (halt_response_or_None, stored_reason)."""
     cache_key = _confirm_cache_key(user, action, draft_id)
     conversation_id = get_tool_context().get("conversation_id")
-    latest_msg_name = _latest_conversation_user_msg(conversation_id)
+    latest_msg_name, latest_msg_content = _latest_conversation_user_msg_info(conversation_id)
     confirmed_flag = _parse_bool_flag(confirmed)
     tok = str(confirmation_token or "").strip()
 
     if not confirmed_flag:
         return _issue_confirmation(
-            cache_key, user, action, draft_id, summary, conversation_id, latest_msg_name, reason=reason
+            cache_key, user, action, draft_id, summary, conversation_id, latest_msg_name, draft_hash, reason=reason
         ), reason
 
     challenge = _load_challenge(cache_key)
@@ -809,14 +971,25 @@ def _verify_or_issue_confirmation(
         or challenge.get("draft_id") != draft_id
     ):
         return _issue_confirmation(
-            cache_key, user, action, draft_id, summary, conversation_id, latest_msg_name, reason=reason
+            cache_key, user, action, draft_id, summary, conversation_id, latest_msg_name, draft_hash, reason=reason
+        ), reason
+
+    stored_draft_hash = str(challenge.get("draft_hash") or "")
+    if not stored_draft_hash or not hmac.compare_digest(stored_draft_hash, draft_hash):
+        log_exception(
+            "AIOS Draft Confirm Snapshot Changed",
+            context=f"user={user}; draft={draft_id}; action={action}",
+        )
+        frappe.cache().delete_value(cache_key)
+        return _issue_confirmation(
+            cache_key, user, action, draft_id, summary, conversation_id, latest_msg_name, draft_hash, reason=reason
         ), reason
 
     if tok:
         supplied_hash = hashlib.sha256(tok.encode("utf-8")).hexdigest()
         if not hmac.compare_digest(supplied_hash, str(challenge.get("token_hash") or "")):
             return _issue_confirmation(
-                cache_key, user, action, draft_id, summary, conversation_id, latest_msg_name, reason=reason
+                cache_key, user, action, draft_id, summary, conversation_id, latest_msg_name, draft_hash, reason=reason
             ), reason
 
     in_same_conversation = bool(
@@ -838,10 +1011,41 @@ def _verify_or_issue_confirmation(
                     "pada pesan berikutnya sebelum mengeksekusi."
                 ),
             }, reason
+
+        confirmed_ok, verdict = _is_explicit_user_confirmation(latest_msg_content, action)
+        if not confirmed_ok:
+            if verdict == "DECLINED":
+                frappe.cache().delete_value(cache_key)
+                return {
+                    "status": "CONFIRMATION_DECLINED",
+                    "code": "CONFIRMATION_DECLINED",
+                    "requires_confirmation": False,
+                    "executed": False,
+                    "action": action,
+                    "draft_id": draft_id,
+                    "summary": summary,
+                    "message": (
+                        "Aksi draf dibatalkan atau ditunda sesuai balasan pengguna. "
+                        "Tidak ada perubahan yang dieksekusi."
+                    ),
+                }, reason
+            return {
+                "status": "CONFIRMATION_REQUIRED",
+                "code": "CONFIRMATION_REPLY_NOT_EXPLICIT",
+                "requires_confirmation": True,
+                "executed": False,
+                "action": action,
+                "draft_id": draft_id,
+                "summary": summary,
+                "message": (
+                    "Balasan belum memuat persetujuan eksplisit (ya/setuju/konfirmasi/lanjut). "
+                    "Draf belum dieksekusi."
+                ),
+            }, reason
     elif not tok:
         # Di luar konteks AIOS Conversation, token tantangan wajib dicocokkan persis.
         return _issue_confirmation(
-            cache_key, user, action, draft_id, summary, conversation_id, latest_msg_name, reason=reason
+            cache_key, user, action, draft_id, summary, conversation_id, latest_msg_name, draft_hash, reason=reason
         ), reason
 
     effective_reason = str(reason or challenge.get("reason") or "").strip()
@@ -869,12 +1073,14 @@ def _run_confirmed_draft_action(
         return early_resp
 
     summary = _build_draft_summary(doc, payload, action, reason=reason)
+    draft_hash = _compute_draft_snapshot_hash(doc, payload, summary, action)
     halt_resp, effective_reason = _verify_or_issue_confirmation(
         user=user,
         action=action,
         draft_id=doc.name,
         summary=summary,
         confirmed=confirmed,
+        draft_hash=draft_hash,
         confirmation_token=confirmation_token,
         reason=reason,
     )

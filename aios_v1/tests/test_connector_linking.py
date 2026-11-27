@@ -298,13 +298,58 @@ class TestConnectorLinking(IntegrationTestCase):
                 self.assertEqual(res["data"][0]["ppn_11_per_unit"], 11000.0)
                 self.assertEqual(res["data"][0]["rate_with_ppn_11"], 111000.0)
 
-            # Draf CREATE diizinkan untuk tamu
+            # Draf CREATE diizinkan untuk tamu (produk & Item Price Standard Selling wajib valid)
+            catalog_item = "_Test Link Guest Draft Item"
+            frappe.set_user("Administrator")
+            created_item = False
+            if not frappe.db.exists("Item", catalog_item):
+                frappe.get_doc(
+                    {
+                        "doctype": "Item",
+                        "item_code": catalog_item,
+                        "item_name": "Produk Uji Link Tamu",
+                        "item_group": frappe.get_all("Item Group", filters={"is_group": 0}, pluck="name", limit=1)[0],
+                        "stock_uom": "Nos",
+                        "is_stock_item": 0,
+                        "is_sales_item": 1,
+                        "disabled": 0,
+                        "standard_rate": 100000,
+                    }
+                ).insert(ignore_permissions=True)
+                created_item = True
+            created_ip = None
+            if not frappe.db.exists(
+                "Item Price",
+                {"item_code": catalog_item, "price_list": "Standard Selling", "selling": 1},
+            ):
+                ip_doc = frappe.get_doc(
+                    {
+                        "doctype": "Item Price",
+                        "item_code": catalog_item,
+                        "price_list": "Standard Selling",
+                        "selling": 1,
+                        "currency": "IDR",
+                        "price_list_rate": 100000,
+                    }
+                ).insert(ignore_permissions=True)
+                created_ip = ip_doc.name
+
+            def _cleanup_catalog_fixture():
+                frappe.set_user("Administrator")
+                if created_ip and frappe.db.exists("Item Price", created_ip):
+                    frappe.delete_doc("Item Price", created_ip, ignore_permissions=True, force=True, delete_permanently=True)
+                if created_item and frappe.db.exists("Item", catalog_item):
+                    frappe.delete_doc("Item", catalog_item, ignore_permissions=True, force=True, delete_permanently=True)
+
+            self.addCleanup(_cleanup_catalog_fixture)
+            frappe.set_user("Guest")
+
             with patch("aios_v1.lib.erpnext_action_drafts.create_draft") as mock_draft:
                 mock_draft.return_value = frappe._dict(name="DRAFT-001")
                 draft_res = erpnext_action_draft_create(
                     action_type="CREATE",
                     doctype="Sales Order",
-                    data={"items": [{"item_code": "ITEM-1", "qty": 2}], "delivery_date": "2026-11-15"},
+                    data={"items": [{"item_code": catalog_item, "qty": 2}], "delivery_date": "2026-11-15"},
                     reason="Order dari web chat",
                 )
                 self.assertEqual(draft_res["status"], "PENDING_APPROVAL")

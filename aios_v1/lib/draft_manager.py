@@ -21,6 +21,67 @@ _PROTECTED_FIELDS = frozenset({
     "name", "doctype", "docstatus", "amended_from", "owner", "creation",
     "modified", "modified_by", "parent", "parenttype", "parentfield", "idx",
 })
+STANDARD_SELLING_PRICE_LIST = "Standard Selling"
+FORBIDDEN_SALES_CREATE_FIELDS = frozenset({
+    "additional_discount_percentage",
+    "discount_amount",
+    "base_discount_amount",
+    "apply_discount_on",
+    "taxes",
+    "conversion_rate",
+    "plc_conversion_rate",
+    "currency",
+    "price_list_currency",
+    "ignore_pricing_rule",
+    "disable_rounded_total",
+    "coupon_code",
+})
+FORBIDDEN_SALES_ITEM_FIELDS = frozenset({
+    "discount_percentage",
+    "discount_amount",
+    "margin_type",
+    "margin_rate_or_amount",
+    "distributed_discount_amount",
+    "pricing_rules",
+})
+GUEST_ALLOWED_SALES_ORDER_FIELDS = frozenset({
+    "customer",
+    "company",
+    "selling_price_list",
+    "transaction_date",
+    "delivery_date",
+    "items",
+    "taxes_and_charges",
+    "po_no",
+    "order_type",
+    "contact_display",
+    "contact_mobile",
+    "address_display",
+})
+GUEST_ALLOWED_QUOTATION_FIELDS = frozenset({
+    "quotation_to",
+    "party_name",
+    "company",
+    "selling_price_list",
+    "transaction_date",
+    "valid_till",
+    "items",
+    "taxes_and_charges",
+    "order_type",
+    "contact_display",
+    "contact_mobile",
+    "address_display",
+})
+GUEST_ALLOWED_SALES_ITEM_FIELDS = frozenset({
+    "item_code",
+    "item_name",
+    "description",
+    "qty",
+    "uom",
+    "rate",
+    "delivery_date",
+    "warehouse",
+})
 
 
 class DraftExecutionError(frappe.ValidationError):
@@ -641,6 +702,181 @@ def _resolve_sales_tax_template(company: str) -> str:
     return template_name
 
 
+def _lookup_official_item_price(item_code: str, price_list: str | None) -> float | None:
+    """Cari harga resmi dari Item Price aktif pada price list penjualan."""
+    if not item_code:
+        return None
+    pl = str(price_list or STANDARD_SELLING_PRICE_LIST).strip() or STANDARD_SELLING_PRICE_LIST
+    rate = frappe.db.get_value(
+        "Item Price",
+        {"item_code": item_code, "price_list": pl, "selling": 1},
+        "price_list_rate",
+    )
+    if rate is None:
+        return None
+    return float(rate)
+
+
+def validate_and_lock_sales_create_data(
+    doctype: str,
+    data: dict,
+    *,
+    is_guest: bool,
+    company: str,
+) -> dict:
+    """Kunci field harga/diskon/pajak/kurs pada CREATE Sales Order & Quotation; paksa Item Price untuk Guest."""
+    if doctype not in {"Sales Order", "Quotation"} or not isinstance(data, dict):
+        return data
+
+    forbidden_top = sorted(k for k in data if k in FORBIDDEN_SALES_CREATE_FIELDS)
+    if forbidden_top:
+        raise DraftExecutionError(
+            "FIELD_FORBIDDEN_IN_DRAFT",
+            f"Field berikut tidak diizinkan dalam draf {doctype}: {', '.join(forbidden_top)}.",
+        )
+
+    if is_guest:
+        allowed_top = (
+            GUEST_ALLOWED_SALES_ORDER_FIELDS
+            if doctype == "Sales Order"
+            else GUEST_ALLOWED_QUOTATION_FIELDS
+        )
+        disallowed_top = sorted(k for k in data if k not in allowed_top)
+        if disallowed_top:
+            raise DraftExecutionError(
+                "GUEST_FIELD_NOT_ALLOWED",
+                f"Field berikut tidak diizinkan untuk draf tamu {doctype}: {', '.join(disallowed_top)}.",
+            )
+        req_pl = str(data.get("selling_price_list") or STANDARD_SELLING_PRICE_LIST).strip()
+        if req_pl != STANDARD_SELLING_PRICE_LIST:
+            raise DraftExecutionError(
+                "PRICE_LIST_NOT_ALLOWED",
+                f"Draf tamu hanya diizinkan menggunakan daftar harga '{STANDARD_SELLING_PRICE_LIST}'.",
+            )
+        data["selling_price_list"] = STANDARD_SELLING_PRICE_LIST
+
+        raw_items = data.get("items")
+        if not isinstance(raw_items, list) or not raw_items:
+            raise DraftExecutionError("ITEMS_REQUIRED", f"Daftar item wajib diisi pada draf tamu {doctype}.")
+        for itm in raw_items:
+            if not isinstance(itm, dict):
+                raise DraftExecutionError("INVALID_ITEM_ROW", "Baris item pada draf tidak valid.")
+            forbidden_itm = sorted(k for k in itm if k in FORBIDDEN_SALES_ITEM_FIELDS)
+            if forbidden_itm:
+                raise DraftExecutionError(
+                    "FIELD_FORBIDDEN_IN_DRAFT",
+                    f"Field item berikut tidak diizinkan dalam draf {doctype}: {', '.join(forbidden_itm)}.",
+                )
+            disallowed_itm = sorted(k for k in itm if k not in GUEST_ALLOWED_SALES_ITEM_FIELDS)
+            if disallowed_itm:
+                raise DraftExecutionError(
+                    "GUEST_ITEM_FIELD_NOT_ALLOWED",
+                    f"Field item berikut tidak diizinkan untuk tamu: {', '.join(disallowed_itm)}.",
+                )
+            item_code = str(itm.get("item_code") or "").strip()
+            if not item_code or not frappe.db.exists("Item", item_code):
+                raise DraftExecutionError("ITEM_NOT_FOUND", f"Produk '{item_code}' tidak ditemukan.")
+            item_flags = frappe.db.get_value(
+                "Item", item_code, ["disabled", "is_sales_item"], as_dict=True
+            ) or {}
+            if int(item_flags.get("disabled") or 0) != 0 or int(item_flags.get("is_sales_item") or 0) != 1:
+                raise DraftExecutionError(
+                    "ITEM_NOT_AVAILABLE",
+                    f"Produk '{item_code}' tidak tersedia di katalog penjualan publik.",
+                )
+            qty = float(itm.get("qty") or 0)
+            if qty <= 0:
+                raise DraftExecutionError("INVALID_QTY", f"Jumlah untuk produk '{item_code}' harus lebih besar dari 0.")
+
+            official_rate = _lookup_official_item_price(item_code, STANDARD_SELLING_PRICE_LIST)
+            if official_rate is None or official_rate <= 0:
+                raise DraftExecutionError(
+                    "ITEM_PRICE_NOT_FOUND",
+                    f"Harga jual resmi ({STANDARD_SELLING_PRICE_LIST}) untuk produk '{item_code}' belum tersedia.",
+                )
+            supplied_rate = itm.get("rate")
+            if supplied_rate is not None:
+                try:
+                    supplied_val = float(supplied_rate)
+                except (TypeError, ValueError) as exc:
+                    raise DraftExecutionError("INVALID_ITEM_RATE", f"Harga produk '{item_code}' tidak valid.") from exc
+                if abs(supplied_val - float(official_rate)) > 0.01:
+                    raise DraftExecutionError(
+                        "ITEM_RATE_MISMATCH",
+                        f"Harga produk '{item_code}' tidak sesuai harga katalog resmi ({STANDARD_SELLING_PRICE_LIST}).",
+                    )
+            itm["rate"] = float(official_rate)
+        return data
+
+    # Non-guest CREATE Sales Order/Quotation: tolak field diskon/margin item tersembunyi & rate <= 0.
+    raw_items = data.get("items")
+    if isinstance(raw_items, list):
+        pl = str(data.get("selling_price_list") or STANDARD_SELLING_PRICE_LIST).strip() or STANDARD_SELLING_PRICE_LIST
+        for itm in raw_items:
+            if not isinstance(itm, dict):
+                continue
+            forbidden_itm = sorted(k for k in itm if k in FORBIDDEN_SALES_ITEM_FIELDS)
+            if forbidden_itm:
+                raise DraftExecutionError(
+                    "FIELD_FORBIDDEN_IN_DRAFT",
+                    f"Field item berikut tidak diizinkan dalam draf {doctype}: {', '.join(forbidden_itm)}.",
+                )
+            item_code = str(itm.get("item_code") or "").strip()
+            if itm.get("rate") is not None:
+                try:
+                    rate_val = float(itm.get("rate"))
+                except (TypeError, ValueError) as exc:
+                    raise DraftExecutionError("INVALID_ITEM_RATE", f"Harga produk '{item_code}' tidak valid.") from exc
+                if rate_val <= 0:
+                    raise DraftExecutionError(
+                        "ITEM_RATE_INVALID",
+                        f"Harga produk '{item_code}' harus lebih besar dari 0.",
+                    )
+            elif item_code:
+                official_rate = _lookup_official_item_price(item_code, pl)
+                if official_rate is not None and official_rate > 0:
+                    itm["rate"] = float(official_rate)
+    return data
+
+
+def preview_resolved_customer(payload: dict) -> dict:
+    """Pratinjau read-only Customer ERPNext hasil resolusi nomor HP pada draf CREATE."""
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    info = payload.get("customer_info") if isinstance(payload.get("customer_info"), dict) else {}
+    requested_customer = str(
+        info.get("customer_name")
+        or data.get("customer")
+        or data.get("party_name")
+        or payload.get("name")
+        or ""
+    ).strip()
+    mobile_no = str(info.get("mobile_no") or data.get("contact_mobile") or "").strip()
+    matched_cust = _find_customer_by_phone(mobile_no) if mobile_no else None
+    if matched_cust:
+        existing_name = str(
+            frappe.db.get_value("Customer", matched_cust, "customer_name") or matched_cust
+        ).strip()
+        redirected = bool(
+            requested_customer and existing_name and existing_name.lower() != requested_customer.lower()
+        )
+        return {
+            "requested_customer": requested_customer or existing_name,
+            "resolved_customer": str(matched_cust),
+            "resolved_customer_name": existing_name,
+            "matched_existing_customer": True,
+            "customer_redirected": redirected,
+            "mobile_no": mobile_no,
+        }
+    return {
+        "requested_customer": requested_customer,
+        "resolved_customer": requested_customer,
+        "resolved_customer_name": requested_customer,
+        "matched_existing_customer": False,
+        "customer_redirected": False,
+        "mobile_no": mobile_no,
+    }
+
+
 def _calculate_sales_tax_breakdown(
     doctype: str,
     company: str,
@@ -648,50 +884,64 @@ def _calculate_sales_tax_breakdown(
     price_list: str | None,
     items: list[dict],
     taxes_and_charges: str | None = None,
+    extra_data: dict | None = None,
 ) -> dict:
-    """Calculate base total, PPN 11% tax, and grand total using ERPNext's in-memory tax controller."""
+    """Calculate base total, discounts, PPN tax, and grand total using ERPNext's in-memory tax controller."""
     tax_template = str(taxes_and_charges or "").strip() or _resolve_sales_tax_template(company)
     temp_items = []
     for it in items:
         qty_val = float(it.get("qty") or 0)
         rate_val = float(it.get("rate") or 0)
         uom_val = str(it.get("uom") or "").strip() or "Nos"
-        temp_items.append(
-            {
-                "item_code": it.get("item_code"),
-                "item_name": it.get("item_name") or it.get("item_code"),
-                "qty": qty_val,
-                "uom": uom_val,
-                "stock_uom": uom_val,
-                "conversion_factor": 1.0,
-                "rate": rate_val,
-                "price_list_rate": rate_val,
-            }
-        )
+        row_dict = {
+            "item_code": it.get("item_code"),
+            "item_name": it.get("item_name") or it.get("item_code"),
+            "qty": qty_val,
+            "uom": uom_val,
+            "stock_uom": uom_val,
+            "conversion_factor": 1.0,
+            "rate": rate_val,
+            "price_list_rate": rate_val,
+        }
+        if it.get("discount_percentage") is not None:
+            row_dict["discount_percentage"] = float(it.get("discount_percentage") or 0)
+        if it.get("discount_amount") is not None:
+            row_dict["discount_amount"] = float(it.get("discount_amount") or 0)
+        temp_items.append(row_dict)
 
     doc_dict = {
         "doctype": doctype,
         "company": company,
         "currency": currency,
         "conversion_rate": 1.0,
-        "selling_price_list": price_list or "Standard Selling",
+        "selling_price_list": price_list or STANDARD_SELLING_PRICE_LIST,
         "price_list_currency": currency,
         "plc_conversion_rate": 1.0,
         "taxes_and_charges": tax_template,
         "items": temp_items,
     }
+    if isinstance(extra_data, dict):
+        for opt_key in ("additional_discount_percentage", "discount_amount", "apply_discount_on"):
+            if extra_data.get(opt_key) not in (None, ""):
+                doc_dict[opt_key] = extra_data[opt_key]
     temp_doc = frappe.get_doc(doc_dict)
     if tax_template and hasattr(temp_doc, "append_taxes_from_master"):
         temp_doc.append_taxes_from_master()
     if hasattr(temp_doc, "calculate_taxes_and_totals"):
         temp_doc.calculate_taxes_and_totals()
 
-    base_total = float(temp_doc.get("net_total") or temp_doc.get("total") or 0.0)
+    gross_total = float(temp_doc.get("total") or 0.0)
+    base_total = float(temp_doc.get("net_total") or gross_total or 0.0)
+    discount_val = float(temp_doc.get("discount_amount") or max(0.0, gross_total - base_total))
+    discount_pct = float(temp_doc.get("additional_discount_percentage") or 0.0)
     tax_amount = float(temp_doc.get("total_taxes_and_charges") or 0.0)
     grand_total = float(
         temp_doc.get("rounded_total") or temp_doc.get("grand_total") or (base_total + tax_amount)
     )
     return {
+        "gross_total": gross_total,
+        "discount_amount": discount_val,
+        "additional_discount_percentage": discount_pct,
         "base_total": base_total,
         "tax_amount": tax_amount,
         "grand_total": grand_total,
@@ -699,7 +949,7 @@ def _calculate_sales_tax_breakdown(
     }
 
 
-def _create_and_submit(doctype: str, data: dict, company: str) -> dict:
+def _create_and_submit(doctype: str, data: dict, company: str, approved_snapshot: dict | None = None) -> dict:
     business_data = dict(data)
     business_data.pop("company", None)
     if doctype == "Quotation":
@@ -734,6 +984,15 @@ def _create_and_submit(doctype: str, data: dict, company: str) -> dict:
         target.append_taxes_from_master()
     target.flags.ignore_permissions = True
     target.insert(ignore_permissions=True)
+    if isinstance(approved_snapshot, dict) and doctype in {"Sales Order", "Quotation"}:
+        snap_total = approved_snapshot.get("grand_total")
+        if snap_total is not None:
+            actual_total = float(target.get("rounded_total") or target.get("grand_total") or 0.0)
+            if abs(actual_total - float(snap_total)) > 0.01:
+                raise DraftExecutionError(
+                    "TOTAL_MISMATCH",
+                    "Total dokumen final tidak sama dengan ringkasan yang disetujui.",
+                )
     if doctype == "Sales Order":
         for row in target.get("payment_schedule") or []:
             row.mode_of_payment = "Cash"
@@ -788,8 +1047,39 @@ def execute_draft(doc) -> dict:
         )
     company = _site_company()
     if doc.type == "CREATE":
+        approved_snapshot = (
+            payload.get("approved_snapshot")
+            if isinstance(payload.get("approved_snapshot"), dict)
+            else None
+        )
         if doctype in {"Sales Order", "Quotation"}:
+            validate_and_lock_sales_create_data(
+                doctype,
+                data,
+                is_guest=bool(payload.get("created_by_guest")),
+                company=company,
+            )
             resolved_customer = _ensure_customer_for_draft(payload, company)
+            if approved_snapshot is not None:
+                if approved_snapshot.get("matched_existing_customer"):
+                    expected_cust = str(approved_snapshot.get("resolved_customer") or "").strip()
+                    if expected_cust and resolved_customer != expected_cust:
+                        raise DraftExecutionError(
+                            "CUSTOMER_MISMATCH",
+                            "Customer hasil resolusi tidak cocok dengan customer pada ringkasan yang disetujui.",
+                        )
+                else:
+                    requested_cust = str(approved_snapshot.get("requested_customer") or "").strip()
+                    actual_cust_name = str(
+                        frappe.db.get_value("Customer", resolved_customer, "customer_name")
+                        or resolved_customer
+                        or ""
+                    ).strip()
+                    if requested_cust and actual_cust_name.lower() != requested_cust.lower():
+                        raise DraftExecutionError(
+                            "CUSTOMER_MISMATCH",
+                            "Customer final beralih ke pelanggan lain di luar ringkasan yang disetujui.",
+                        )
             if doctype == "Quotation":
                 data.pop("customer", None)
                 if frappe.get_meta("Quotation").has_field("quotation_to") and not data.get("quotation_to"):
@@ -798,7 +1088,7 @@ def execute_draft(doc) -> dict:
                     data["party_name"] = resolved_customer
             elif resolved_customer:
                 data["customer"] = resolved_customer
-        return _create_and_submit(doctype, data, company)
+        return _create_and_submit(doctype, data, company, approved_snapshot=approved_snapshot)
 
     name = payload.get("name")
     if not isinstance(name, str) or not name:
@@ -971,7 +1261,21 @@ def get_draft(draft_id: str) -> dict:
             "Riwayat draf cabang ini tidak aktif untuk client ini.",
             frappe.PermissionError,
         )
-    return doc.as_dict()
+    data = doc.as_dict()
+    try:
+        parsed_payload = json.loads(doc.payload or "{}")
+    except (TypeError, ValueError) as exc:
+        log_exception("AIOS Draft Get Parse Payload", exc=exc, context=f"draft={draft_id}")
+        parsed_payload = {}
+    if (
+        isinstance(parsed_payload, dict)
+        and doc.type == "CREATE"
+        and parsed_payload.get("doctype") in {"Sales Order", "Quotation"}
+    ):
+        from aios_v1.lib.erpnext_action_drafts import _build_draft_summary
+
+        data["server_summary"] = _build_draft_summary(doc, parsed_payload, action="approve")
+    return data
 
 
 @frappe.whitelist()

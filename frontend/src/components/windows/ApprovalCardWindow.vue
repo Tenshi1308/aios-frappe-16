@@ -248,6 +248,51 @@ const customerFields = computed<LabeledField[]>(() => {
   return fields;
 });
 
+const serverSummary = computed<Record<string, unknown> | null>(() => {
+  if (isPlainObject(draft.value?.server_summary)) {
+    return draft.value.server_summary;
+  }
+  if (isPlainObject(payload.value?.approved_snapshot)) {
+    return payload.value.approved_snapshot;
+  }
+  return null;
+});
+
+const customerRedirectNotice = computed<string>(() => {
+  const s = serverSummary.value;
+  if (!s || s.customer_redirected !== true) return '';
+  const resolvedName = cleanText(s.resolved_customer_name) || cleanText(s.resolved_customer);
+  const requestedName = cleanText(s.requested_customer);
+  if (!resolvedName) return '';
+  return `Nomor HP cocok dengan pelanggan terdaftar ERPNext: ${resolvedName}${
+    requestedName ? ` (diajukan: ${requestedName})` : ''
+  }.`;
+});
+
+const serverBreakdownLines = computed<LabeledField[]>(() => {
+  const s = serverSummary.value;
+  if (!s) return [];
+  const lines: LabeledField[] = [];
+  const activeCurrency = cleanText(s.currency) || 'IDR';
+  const grossVal = toFiniteNumber(s.gross_total);
+  const discountVal = toFiniteNumber(s.discount_amount);
+  const discountPct = toFiniteNumber(s.additional_discount_percentage);
+  if (discountVal !== null && discountVal > 0 && grossVal !== null) {
+    lines.push({ label: 'Subtotal Sebelum Diskon', value: formatCurrency(grossVal, activeCurrency) });
+    const pctText = discountPct !== null && discountPct > 0 ? ` (${discountPct}%)` : '';
+    lines.push({ label: `Diskon${pctText}`, value: `-${formatCurrency(discountVal, activeCurrency)}` });
+  }
+  const baseText =
+    cleanText(s.formatted_base_total) ||
+    (toFiniteNumber(s.base_total) !== null ? formatCurrency(toFiniteNumber(s.base_total)!, activeCurrency) : '');
+  if (baseText) lines.push({ label: 'Harga Dasar (DPP)', value: baseText });
+  const taxText =
+    cleanText(s.formatted_tax_amount) ||
+    (toFiniteNumber(s.tax_amount) !== null ? formatCurrency(toFiniteNumber(s.tax_amount)!, activeCurrency) : '');
+  if (taxText) lines.push({ label: 'Pajak / PPN 11%', value: taxText });
+  return lines;
+});
+
 const proposedView = computed<ProposedView>(() => {
   const rawData = payload.value?.data;
   if (rawData === undefined || rawData === null) {
@@ -279,9 +324,15 @@ const proposedView = computed<ProposedView>(() => {
   pushHeader('Perusahaan', cleanText(rawData.company));
   handledKeys.add('company');
 
+  const resolvedCustomerName =
+    serverSummary.value?.matched_existing_customer === true
+      ? cleanText(serverSummary.value.resolved_customer_name) || cleanText(serverSummary.value.resolved_customer)
+      : '';
   const customerVal = cleanText(rawData.customer);
   const partyVal = cleanText(rawData.party_name);
-  if (customerVal) {
+  if (resolvedCustomerName) {
+    pushHeader('Pelanggan (ERPNext)', resolvedCustomerName);
+  } else if (customerVal) {
     pushHeader('Pelanggan', customerVal);
   } else if (partyVal) {
     pushHeader('Pelanggan', partyVal);
@@ -342,16 +393,24 @@ const proposedView = computed<ProposedView>(() => {
     });
   }
 
-  let totalText = '';
-  if (allSubtotalsValid) {
-    totalText = formatCurrency(computedSum, activeCurrency);
-  } else {
-    const explicitTotal =
-      toFiniteNumber(rawData.rounded_total) ??
-      toFiniteNumber(rawData.grand_total) ??
-      toFiniteNumber(rawData.total);
-    if (explicitTotal !== null) {
-      totalText = formatCurrency(explicitTotal, activeCurrency);
+  let totalText = cleanText(serverSummary.value?.formatted_total);
+  if (!totalText) {
+    const srvTotalNum = toFiniteNumber(serverSummary.value?.total ?? serverSummary.value?.grand_total);
+    if (srvTotalNum !== null) {
+      totalText = formatCurrency(srvTotalNum, cleanText(serverSummary.value?.currency) || activeCurrency);
+    }
+  }
+  if (!totalText) {
+    if (allSubtotalsValid) {
+      totalText = formatCurrency(computedSum, activeCurrency);
+    } else {
+      const explicitTotal =
+        toFiniteNumber(rawData.rounded_total) ??
+        toFiniteNumber(rawData.grand_total) ??
+        toFiniteNumber(rawData.total);
+      if (explicitTotal !== null) {
+        totalText = formatCurrency(explicitTotal, activeCurrency);
+      }
     }
   }
 
@@ -622,6 +681,10 @@ onUnmounted(() => {
         <pre>{{ prettyJson(payload.before) }}</pre>
       </div>
 
+      <section v-if="customerRedirectNotice" class="ac-note ac-warn" role="alert">
+        <span><b>Perhatian Pengalihan Customer:</b> {{ customerRedirectNotice }}</span>
+      </section>
+
       <section v-if="customerFields.length" class="ac-section" aria-label="Data Pelanggan Baru">
         <h3 class="sec">Data Pelanggan Baru</h3>
         <div class="doc-fields">
@@ -670,8 +733,8 @@ onUnmounted(() => {
               </tbody>
               <tfoot v-if="proposedView.totalText">
                 <tr>
-                  <td colspan="4" class="total-label">Total</td>
-                  <td class="num total-value" data-label="Total">{{ proposedView.totalText }}</td>
+                  <td colspan="4" class="total-label">Total Resmi ERPNext</td>
+                  <td class="num total-value" data-label="Total Resmi ERPNext">{{ proposedView.totalText }}</td>
                 </tr>
               </tfoot>
             </table>
@@ -686,8 +749,15 @@ onUnmounted(() => {
           />
 
           <div v-else-if="proposedView.totalText" class="ac-total">
-            <span>Total</span>
+            <span>Total Resmi ERPNext</span>
             <strong>{{ proposedView.totalText }}</strong>
+          </div>
+
+          <div v-if="serverBreakdownLines.length" class="doc-fields">
+            <div v-for="line in serverBreakdownLines" :key="line.label" class="doc-field">
+              <span class="doc-field-label">{{ line.label }}</span>
+              <span class="doc-field-value">{{ line.value }}</span>
+            </div>
           </div>
 
           <div v-if="proposedView.extraFields.length" class="doc-fields">
@@ -916,6 +986,11 @@ onUnmounted(() => {
   background: var(--bad-soft);
   color: var(--bad);
   font-weight: var(--fw-600);
+}
+.ac-note.ac-warn {
+  border-color: var(--warn, var(--bad));
+  background: var(--warn-soft, var(--bad-soft));
+  color: var(--fg);
 }
 .ac-result {
   align-items: center;

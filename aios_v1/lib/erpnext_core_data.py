@@ -58,6 +58,16 @@ _DOC_SCHEMA_DESCRIPTION = (
 GUEST_ALLOWED_DOCTYPES = frozenset({"Item", "Item Price"})
 _GUEST_ALLOWED_DOCTYPE_TEXT = ", ".join(sorted(GUEST_ALLOWED_DOCTYPES))
 STANDARD_SELLING_PRICE_LIST = "Standard Selling"
+GUEST_ITEM_PUBLIC_FIELDS = (
+    "item_code",
+    "item_name",
+    "description",
+    "stock_uom",
+    "item_group",
+    "image",
+)
+GUEST_ITEM_PUBLIC_FIELD_SET = frozenset(GUEST_ITEM_PUBLIC_FIELDS)
+GUEST_ITEM_FILTERABLE_FIELDS = GUEST_ITEM_PUBLIC_FIELD_SET | frozenset({"disabled", "is_sales_item"})
 
 _GUEST_DOC_LIST_DESCRIPTION = (
     f"Membaca daftar dokumen katalog perusahaan. "
@@ -236,20 +246,51 @@ def erpnext_doc_list(doctype, fields=None, filters=None, limit=None, offset=0, o
     if error:
         return error
     meta = frappe.get_meta(doctype)
-    fields = _validate_fields(doctype, fields, "fields")
+    if fields is not None and (not isinstance(fields, list) or any(not isinstance(value, str) for value in fields)):
+        frappe.throw("fields harus berupa daftar nama field.")
     if filters is not None and not isinstance(filters, dict):
         frappe.throw("filters harus berupa object.")
     filters = dict(filters or {})
     valid = set(meta.get_valid_columns())
-    if any(key not in valid for key in filters):
-        frappe.throw("filters memuat field yang tidak dikenal.")
+    guest_item = doctype == "Item" and _is_guest()
+    guest_item_price = doctype == "Item Price" and _is_guest()
+
+    if guest_item:
+        if fields is not None and any(field not in GUEST_ITEM_PUBLIC_FIELD_SET for field in fields):
+            return safe_error(
+                "Field yang diminta tidak tersedia untuk katalog publik.",
+                "FIELD_NOT_ALLOWED",
+            )
+        if any(key not in GUEST_ITEM_FILTERABLE_FIELDS for key in filters):
+            return safe_error(
+                "Filter yang diminta tidak tersedia untuk katalog publik.",
+                "FILTER_NOT_ALLOWED",
+            )
+        if order_by:
+            order_parts = order_by.split()
+            if (
+                len(order_parts) not in (1, 2)
+                or order_parts[0] not in GUEST_ITEM_PUBLIC_FIELD_SET
+                or (len(order_parts) == 2 and order_parts[1].lower() not in {"asc", "desc"})
+            ):
+                return safe_error(
+                    "Urutan kolom tidak tersedia untuk katalog publik.",
+                    "ORDER_BY_NOT_ALLOWED",
+                )
+        filters["disabled"] = 0
+        filters["is_sales_item"] = 1
+        query_fields = list(fields) if fields is not None else list(GUEST_ITEM_PUBLIC_FIELDS)
+    else:
+        fields = _validate_fields(doctype, fields, "fields")
+        if any(key not in valid for key in filters):
+            frappe.throw("filters memuat field yang tidak dikenal.")
+        query_fields = list(fields) if fields is not None else ["name"]
+
     if doctype == "Company":
         filters["name"] = _company()
     elif meta.has_field("company"):
         filters["company"] = _company()
 
-    guest_item_price = doctype == "Item Price" and _is_guest()
-    query_fields = list(fields) if fields is not None else ["name"]
     if guest_item_price:
         filters["price_list"] = STANDARD_SELLING_PRICE_LIST
         filters["selling"] = 1
@@ -286,7 +327,13 @@ def erpnext_doc_list(doctype, fields=None, filters=None, limit=None, offset=0, o
         order_by=order_by or "modified desc",
     )
     company_name = _company()
-    data_rows = [dict(row) for row in rows]
+    if guest_item:
+        data_rows = [
+            {k: row.get(k) for k in query_fields if k in GUEST_ITEM_PUBLIC_FIELD_SET}
+            for row in rows
+        ]
+    else:
+        data_rows = [dict(row) for row in rows]
     if guest_item_price and data_rows:
         tax_template = _resolve_sales_tax_template(_resolve_tax_preview_company(company_name))
         data_rows = [
@@ -318,6 +365,13 @@ def erpnext_doc_get(doctype, name):
         frappe.throw("Dokumen tidak ditemukan untuk company aktif.")
     if frappe.get_meta(doctype).has_field("company") and doc.get("company") != _company():
         frappe.throw("Dokumen tidak ditemukan untuk company aktif.")
+    if doctype == "Item" and _is_guest():
+        if int(doc.get("disabled") or 0) != 0 or int(doc.get("is_sales_item") or 0) != 1:
+            return safe_error(
+                "Produk tidak tersedia di katalog publik.",
+                "ITEM_NOT_AVAILABLE",
+            )
+        return {field: doc.get(field) for field in GUEST_ITEM_PUBLIC_FIELDS}
     if doctype == "Item Price" and _is_guest():
         if doc.get("price_list") != STANDARD_SELLING_PRICE_LIST or not doc.get("selling"):
             return safe_error(
@@ -341,6 +395,7 @@ def erpnext_doctype_schema(doctype):
     if error:
         return error
     meta = frappe.get_meta(doctype)
+    guest_item = doctype == "Item" and _is_guest()
     return {
         "doctype": doctype,
         "fields": [
@@ -352,7 +407,9 @@ def erpnext_doctype_schema(doctype):
                 "reqd": bool(field.reqd),
             }
             for field in meta.fields
-            if field.fieldname and not field.fieldname.startswith("_")
+            if field.fieldname
+            and not field.fieldname.startswith("_")
+            and (not guest_item or field.fieldname in GUEST_ITEM_PUBLIC_FIELD_SET)
         ],
     }
 

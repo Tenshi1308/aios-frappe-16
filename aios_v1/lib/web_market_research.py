@@ -13,7 +13,7 @@ from urllib3.exceptions import HTTPError
 from urllib3.exceptions import TimeoutError as Urllib3Timeout
 
 from aios_v1.lib.error_utils import log_exception, safe_error
-from aios_v1.lib.tool_registry import ai_tool
+from aios_v1.lib.tool_registry import ai_tool, is_session_sensitive_tainted
 
 MAX_REDIRECTS = 3
 MAX_BODY_BYTES = 2 * 1024 * 1024
@@ -101,6 +101,8 @@ def _parse_url(url):
 		raise _FetchFailure("URL_USERINFO_DENIED", "URL dengan userinfo tidak diizinkan.")
 	if not parts.hostname:
 		raise _FetchFailure("URL_INVALID", "URL tidak valid.")
+	if parts.query or "?" in url:
+		raise _FetchFailure("URL_QUERY_DENIED", "URL dengan query string tidak diizinkan.")
 	if port is not None and port not in {80, 443}:
 		raise _FetchFailure("URL_PORT_DENIED", "Port URL tidak diizinkan.")
 	hostname = parts.hostname.rstrip(".").lower()
@@ -150,8 +152,6 @@ def _request_once(url_parts, hostname, port, address):
 	scheme = url_parts.scheme
 	port_number = port or (443 if scheme == "https" else 80)
 	path = url_parts.path or "/"
-	if url_parts.query:
-		path = f"{path}?{url_parts.query}"
 	headers = {
 		"Host": _netloc(hostname, port, scheme),
 		"User-Agent": "AIOS-Web-Market-Research/1.0",
@@ -297,6 +297,12 @@ def _redact_url(url):
 	plugin_key="web-market-research",
 )
 def web_fetch(url):
+	if is_session_sensitive_tainted():
+		log_exception("AIOS Web Fetch Taint Denied", context="WEB_FETCH_TAINT_DENIED")
+		return safe_error(
+			"web_fetch dinonaktifkan setelah sesi membaca data internal untuk mencegah eksfiltrasi data.",
+			"WEB_FETCH_TAINT_DENIED",
+		)
 	try:
 		return _fetch(url)
 	except _FetchFailure as exc:

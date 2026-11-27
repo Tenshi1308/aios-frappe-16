@@ -110,7 +110,7 @@ def erp_company_query_conditions(user=None, doctype=None) -> str:
     """
     if not user or user == "Guest":
         if doctype == "Item":
-            return ""
+            return "`tabItem`.disabled = 0 AND `tabItem`.is_sales_item = 1"
         if doctype == "Item Price":
             from aios_v1.lib.erpnext_core_data import STANDARD_SELLING_PRICE_LIST
 
