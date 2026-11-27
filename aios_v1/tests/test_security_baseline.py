@@ -8,8 +8,12 @@ Test ini tidak mengimpor frappe sehingga bisa jalan di CI tanpa site.
 Bukti perilaku penuh tetap butuh `bench --site ... run-tests`.
 """
 
+import ast
+import re
 import unittest
 from pathlib import Path
+
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 API = REPO_ROOT / "aios_v1" / "api"
@@ -96,6 +100,55 @@ class TestRegisterAndPaymentContract(unittest.TestCase):
         """6 rute dihapus Ten: tidak ada modul auth/payment baru."""
         self.assertFalse((API / "payment.py").exists())
         self.assertFalse((API / "auth.py").exists())
+
+    def test_register_account_is_post_only_in_ast(self):
+        tree = ast.parse(_source(REPO_ROOT / "aios_v1" / "auth.py"))
+        target = next(
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "register_account"
+        )
+        whitelist_dec = next(
+            dec
+            for dec in target.decorator_list
+            if isinstance(dec, ast.Call) and ast.unparse(dec.func) == "frappe.whitelist"
+        )
+        methods_kw = next((kw for kw in whitelist_dec.keywords if kw.arg == "methods"), None)
+        self.assertIsNotNone(methods_kw, "register_account wajib membatasi methods=")
+        self.assertEqual(ast.literal_eval(methods_kw.value), ["POST"])
+
+
+class TestCIWorkflowHardeningContract(unittest.TestCase):
+    def test_ci_workflow_is_hardened(self):
+        workflow = yaml.safe_load(_source(REPO_ROOT / ".github" / "workflows" / "ci.yml"))
+        self.assertEqual(workflow.get("permissions"), {"contents": "read"})
+        jobs = workflow.get("jobs") or {}
+        uses_refs = []
+        run_cmds = []
+        for job in jobs.values():
+            for step in job.get("steps") or []:
+                if "uses" in step:
+                    uses_refs.append(step["uses"])
+                if "run" in step:
+                    run_cmds.append(step["run"])
+        self.assertTrue(uses_refs)
+        for ref in uses_refs:
+            self.assertRegex(ref, r"@[0-9a-f]{40}$", f"Action belum di-pin ke SHA penuh: {ref}")
+
+        self.assertIn("frontend", jobs)
+        frontend_runs = "\n".join(step.get("run", "") for step in jobs["frontend"].get("steps") or [])
+        self.assertIn("npm ci", frontend_runs)
+        self.assertIn("npm run typecheck", frontend_runs)
+        self.assertIn("npm run build", frontend_runs)
+        self.assertIn("npm audit", frontend_runs)
+        self.assertIn("--omit=dev", frontend_runs)
+
+        all_runs = "\n".join(run_cmds)
+        self.assertIn("pip-audit", all_runs)
+        self.assertTrue(
+            any("gitleaks" in ref for ref in uses_refs) or "gitleaks" in all_runs,
+            "Secret scan (gitleaks) wajib ada di CI",
+        )
 
 
 class TestNoMachinePaths(unittest.TestCase):

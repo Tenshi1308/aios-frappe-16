@@ -4,6 +4,7 @@ import DesktopView from '../views/DesktopView.vue';
 import LockScreen from '../views/LoginView.vue';
 import PendingView from '../views/PendingView.vue';
 import RegisterView from '../views/RegisterView.vue';
+import UpdatePasswordView from '../views/UpdatePasswordView.vue';
 import { useSessionStore, type SessionPhase } from '../stores/session';
 
 const ROUTE_FOR: Record<SessionPhase, string> = {
@@ -12,6 +13,7 @@ const ROUTE_FOR: Record<SessionPhase, string> = {
   register: 'register',
   pending: 'pending',
   desktop: 'desktop',
+  'update-password': 'update-password',
 };
 
 const router = createRouter({
@@ -22,6 +24,7 @@ const router = createRouter({
     { path: '/lock', name: 'lock', component: LockScreen },
     { path: '/register', name: 'register', component: RegisterView },
     { path: '/pending', name: 'pending', component: PendingView },
+    { path: '/update-password', name: 'update-password', component: UpdatePasswordView },
     { path: '/:pathMatch(.*)*', redirect: { name: 'desktop' } },
   ],
 });

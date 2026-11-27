@@ -1287,7 +1287,7 @@ def create_client_staff(email: str, full_name: str, persona: str = "sales"):
 def set_client_staff_status(target_user: str, status: str):
     caller, _ = _require_active_client_owner()
     try:
-        from aios_v1.setup import _normalize_invitation_url, assert_within_max_users
+        from aios_v1.setup import assert_within_max_users
 
         target = (target_user or "").strip()
         if status not in ("Active", "Suspended"):

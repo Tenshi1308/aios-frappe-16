@@ -31,7 +31,7 @@ def get_registration_status() -> dict[str, Any]:
     }
 
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist(allow_guest=True, methods=["POST"])
 @rate_limit(limit=5, seconds=60)
 def register_account(full_name: str, email: str, company_name: str):
     """Daftarkan calon klien sebagai `Lead` di site developer."""

@@ -460,6 +460,16 @@ async function handleToggleReceiver(user: ClientStaffUser) {
   }
 }
 
+function formatInvitationUrl(rawUrl: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return new URL(trimmed, window.location.origin).toString();
+  }
+  return trimmed;
+}
+
 async function handleCreateStaff() {
   if (modules.staffLoading) return;
   const fullName = newStaffName.value.trim();
@@ -471,7 +481,7 @@ async function handleCreateStaff() {
       full_name: fullName,
       persona: newStaffPersona.value,
     });
-    newStaffInvitationUrl.value = res.invitation_url;
+    newStaffInvitationUrl.value = formatInvitationUrl(res.invitation_url);
     newStaffCreatedFor.value = res.user;
     newStaffName.value = '';
     newStaffEmail.value = '';
@@ -498,7 +508,7 @@ async function handleRegenerateInvite(user: ClientStaffUser) {
   if (modules.staffLoading) return;
   try {
     const res = await modules.regenerateStaffInvite(user.user);
-    newStaffInvitationUrl.value = res.invitation_url;
+    newStaffInvitationUrl.value = formatInvitationUrl(res.invitation_url);
     newStaffCreatedFor.value = res.user;
     inviteCopied.value = false;
   } catch {

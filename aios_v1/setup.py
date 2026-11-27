@@ -519,31 +519,34 @@ def validate_max_users(doc, method=None):
 
 
 def _normalize_invitation_url(raw_url: str | None) -> str | None:
-    """Normalisasi tautan undangan agar memuat port webserver bila bukan mode produksi.
+    """Normalisasi tautan undangan agar tidak membocorkan port/host backend.
 
-    Menghindari kegagalan koneksi ketika site klien diakses pada port non-standar (mis. port webserver lokal)
-    karena Frappe get_url(..., allow_header_override=False) mengabaikan webserver_port
-    bila developer_mode tidak aktif.
+    Menggunakan `aios_public_url` bila diset di site_config; pada mode produksi
+    tanpa port internal memakai URL tanpa port; pada mode dev tanpa
+    `aios_public_url` mengembalikan path relatif `/update-password?key=...` agar
+    frontend Ekasa Desk memakai `window.location.origin`.
     """
     if not raw_url:
         return raw_url
 
     parsed = urlsplit(raw_url)
-    if parsed.port is not None or not parsed.hostname:
-        return raw_url
+    public_url = str(frappe.conf.get("aios_public_url") or "").strip()
+    if public_url:
+        pub = urlsplit(public_url)
+        if pub.scheme and pub.netloc:
+            return urlunsplit((pub.scheme, pub.netloc, parsed.path, parsed.query, ""))
 
     is_production = bool(
         frappe.conf.get("restart_supervisor_on_update")
         or frappe.conf.get("restart_systemd_on_update")
     )
-    if is_production:
-        return raw_url
+    if is_production and parsed.scheme and parsed.hostname:
+        if parsed.port in (None, 80, 443):
+            return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, parsed.query, ""))
+        host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+        return urlunsplit((parsed.scheme, host, parsed.path, parsed.query, ""))
 
-    port = frappe.conf.get("http_port") or frappe.conf.get("webserver_port")
-    if not port:
-        return raw_url
-
-    return urlunsplit((parsed.scheme, f"{parsed.hostname}:{port}", parsed.path, parsed.query, ""))
+    return urlunsplit(("", "", parsed.path, parsed.query, ""))
 
 
 def on_login(login_manager):

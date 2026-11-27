@@ -7,6 +7,7 @@ import DesktopView from './views/DesktopView.vue';
 import LoginView from './views/LoginView.vue';
 import PendingView from './views/PendingView.vue';
 import RegisterView from './views/RegisterView.vue';
+import UpdatePasswordView from './views/UpdatePasswordView.vue';
 import { routeForPhase } from './router';
 import { useModulesStore } from './stores/modules';
 import { useSessionStore } from './stores/session';
@@ -15,6 +16,13 @@ import { applyBrand, applyTheme, systemPrefersDark } from './utils/theme';
 const session = useSessionStore();
 const modules = useModulesStore();
 const router = useRouter();
+
+const isInvitationEntry =
+  typeof window !== 'undefined' && window.location.pathname === '/update-password';
+if (isInvitationEntry) {
+  const key = new URLSearchParams(window.location.search).get('key') || '';
+  session.enterUpdatePassword(key);
+}
 
 const mq = window.matchMedia('(max-width: 720px)');
 const narrow = ref(mq.matches);
@@ -32,6 +40,9 @@ const onColorSchemeChange = () => {
 onMounted(async () => {
   mq.addEventListener('change', onMq);
   colorSchemeMq.addEventListener('change', onColorSchemeChange);
+  if (isInvitationEntry || session.phase === 'update-password') {
+    return;
+  }
   const initialRoute = router.currentRoute.value.name;
   await session.boot();
   if (initialRoute === 'register' && session.canRegister) {
@@ -51,7 +62,11 @@ watch(
       return;
     }
     const target = routeForPhase(phase);
-    if (router.currentRoute.value.name !== target) void router.replace({ name: target });
+    if (target === 'update-password' && typeof window !== 'undefined' && window.location.pathname === '/update-password') {
+      // Pertahankan query ?key=... pada URL undangan awal.
+    } else if (router.currentRoute.value.name !== target) {
+      void router.replace({ name: target });
+    }
     if (phase === 'desktop' && !modules.settings && !modules.settingsLoading) {
       void modules.loadSettings();
     }
@@ -87,6 +102,7 @@ watch(
       <DesktopView v-else-if="session.phase === 'desktop'" :narrow="narrow" />
       <RegisterView v-else-if="session.phase === 'register' && session.canRegister" />
       <PendingView v-else-if="session.phase === 'pending'" />
+      <UpdatePasswordView v-else-if="session.phase === 'update-password'" />
       <LoginView v-else />
     </Transition>
   </main>

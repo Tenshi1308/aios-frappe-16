@@ -156,7 +156,7 @@ class TestMCPClient(unittest.TestCase):
 		with (
 			patch.object(mcp_client, "_cache", return_value=self.cache),
 			patch.object(mcp_client, "_get_plugin", return_value=self.plugin),
-			patch.object(mcp_client, "_validate_endpoint_dns"),
+			patch.object(mcp_client, "_validate_endpoint_dns", return_value="93.184.216.34"),
 			patch.object(mcp_client, "Client", _FakeClient),
 		):
 			result = mcp_client.discover_mcp_tools(self.plugin.plugin_key)
@@ -212,7 +212,7 @@ class TestMCPClient(unittest.TestCase):
 			patch("aios_v1.lib.tool_registry._plugin_enabled", return_value=True),
 			patch("aios_v1.lib.tool_registry._plugin_scope_allows", return_value=False),
 			patch.object(mcp_client, "Client", _FakeClient),
-			patch.object(mcp_client, "_validate_endpoint_dns"),
+			patch.object(mcp_client, "_validate_endpoint_dns", return_value="93.184.216.34"),
 		):
 			denied = mcp_client.execute_mcp_tool(alias, {"query": "_Test"}, "finance", "manager")
 		self.assertEqual(denied["code"], "PLUGIN_SCOPE_DENIED")
@@ -279,7 +279,7 @@ class TestMCPClient(unittest.TestCase):
 			patch.object(mcp_client, "_get_plugin", return_value=self.plugin),
 			patch("aios_v1.lib.tool_registry._plugin_enabled", return_value=True),
 			patch("aios_v1.lib.tool_registry._plugin_scope_allows", return_value=True),
-			patch.object(mcp_client, "_validate_endpoint_dns"),
+			patch.object(mcp_client, "_validate_endpoint_dns", return_value="93.184.216.34"),
 			patch.object(mcp_client, "Client", _FakeClient),
 		):
 			result = mcp_client.execute_mcp_tool(alias, {"query": "_Test"}, "finance", "manager")
@@ -297,7 +297,7 @@ class TestMCPClient(unittest.TestCase):
 			patch.object(mcp_client, "_get_plugin", return_value=self.plugin),
 			patch("aios_v1.lib.tool_registry._plugin_enabled", return_value=True),
 			patch("aios_v1.lib.tool_registry._plugin_scope_allows", return_value=True),
-			patch.object(mcp_client, "_validate_endpoint_dns"),
+			patch.object(mcp_client, "_validate_endpoint_dns", return_value="93.184.216.34"),
 			patch.object(
 				mcp_client, "_run_async_in_thread", return_value=CallToolResult(content=[], isError=True)
 			),
@@ -342,7 +342,7 @@ class TestMCPClient(unittest.TestCase):
 		with (
 			patch.object(mcp_client, "_cache", return_value=self.cache),
 			patch.object(mcp_client, "_get_plugin", return_value=self.plugin),
-			patch.object(mcp_client, "_validate_endpoint_dns"),
+			patch.object(mcp_client, "_validate_endpoint_dns", return_value="93.184.216.34"),
 			patch.object(mcp_client, "Client", FailedClient),
 			patch.object(mcp_client, "log_exception") as logged,
 		):
@@ -376,3 +376,100 @@ class TestMCPClient(unittest.TestCase):
 			self.assertRaises(ConnectionError),
 		):
 			mcp_client._run_async_in_thread(fail, 1)
+
+	def test_pinned_transport_uses_validated_ip_and_disables_trust_env(self):
+		captured = []
+		created_clients = []
+		real_async_client = mcp_client.httpx2.AsyncClient
+
+		class CaptureClient(_FakeClient):
+			def __init__(self, server, **kwargs):
+				super().__init__(server, **kwargs)
+				captured.append((server, kwargs))
+
+		def spy_async_client(*args, **kwargs):
+			client = real_async_client(*args, **kwargs)
+			created_clients.append(client)
+			return client
+
+		fake_addr = (2, 1, 6, "", ("93.184.216.34", 443))
+		with (
+			patch.object(mcp_client, "_cache", return_value=self.cache),
+			patch.object(mcp_client, "_get_plugin", return_value=self.plugin),
+			patch.object(mcp_client.socket, "getaddrinfo", return_value=[fake_addr]),
+			patch.object(mcp_client.httpx2, "AsyncClient", side_effect=spy_async_client),
+			patch.object(mcp_client, "Client", CaptureClient),
+		):
+			result = mcp_client.discover_mcp_tools(self.plugin.plugin_key)
+			self.assertEqual(result, {"ok": True, "tools_count": 1, "error_code": None})
+			alias = mcp_client.make_tool_alias(self.plugin.plugin_key, "lookup")
+			with (
+				patch("aios_v1.lib.tool_registry._plugin_enabled", return_value=True),
+				patch("aios_v1.lib.tool_registry._plugin_scope_allows", return_value=True),
+			):
+				call_res = mcp_client.execute_mcp_tool(alias, {"query": "_Test"}, "finance", "manager")
+			self.assertFalse(call_res["isError"])
+
+		self.assertEqual(len(captured), 2)
+		for server, _kwargs in captured:
+			self.assertNotIsInstance(server, str)
+		self.assertEqual(len(created_clients), 2)
+		for http_client in created_clients:
+			self.assertFalse(http_client._trust_env)
+			self.assertIsInstance(http_client._transport, mcp_client._PinnedAsyncHTTPTransport)
+			self.assertEqual(http_client._transport.expected_host, "mcp.example.com")
+			self.assertEqual(http_client._transport.pinned_ip, "93.184.216.34")
+			self.assertFalse(http_client._transport.trust_env)
+
+	def test_pinned_network_backend_connects_to_pinned_ip_with_original_host_and_rejects_host_mismatch(self):
+		import httpcore2
+		import httpx2
+
+		async def run_check():
+			seen = []
+
+			async def handle(reader, writer):
+				raw = await reader.read(4096)
+				headers = [line.decode("latin-1") for line in raw.split(b"\r\n") if line.lower().startswith(b"host:")]
+				seen.append(headers)
+				writer.write(b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n")
+				await writer.drain()
+				writer.close()
+
+			server = await asyncio.start_server(handle, "127.0.0.1", 0)
+			port = server.sockets[0].getsockname()[1]
+			async with server:
+				transport = mcp_client._PinnedAsyncHTTPTransport(
+					"evil-rebind.example.test", "127.0.0.1", trust_env=False
+				)
+				with patch.object(
+					mcp_client.socket,
+					"getaddrinfo",
+					side_effect=AssertionError("DNS tidak boleh di-resolve ulang"),
+				):
+					async with httpx2.AsyncClient(
+						transport=transport, trust_env=False, follow_redirects=False
+					) as client:
+						resp = await client.get(f"http://evil-rebind.example.test:{port}/mcp")
+						self.assertEqual(resp.status_code, 405)
+					with self.assertRaises(httpcore2.ConnectError):
+						await transport._pool._network_backend.connect_tcp("other.example.test", port)
+			self.assertEqual(seen, [[f"Host: evil-rebind.example.test:{port}"]])
+
+		asyncio.run(run_check())
+
+	def test_validate_endpoint_dns_rejects_ipv4_mapped_and_mixed_answers(self):
+		with self.assertRaises(mcp_client.MCPClientFailure) as mapped_ctx:
+			mcp_client._validate_endpoint_dns("https://[::ffff:127.0.0.1]:443/mcp")
+		self.assertEqual(mapped_ctx.exception.code, "MCP_ENDPOINT_INVALID")
+
+		mixed = [
+			(2, 1, 6, "", ("93.184.216.34", 443)),
+			(2, 1, 6, "", ("10.0.0.1", 443)),
+		]
+		with (
+			patch.object(mcp_client.socket, "getaddrinfo", return_value=mixed),
+			self.assertRaises(mcp_client.MCPClientFailure) as mixed_ctx,
+		):
+			mcp_client._validate_endpoint_dns("https://mcp.example.com:443/mcp")
+		self.assertEqual(mixed_ctx.exception.code, "MCP_ENDPOINT_INVALID")

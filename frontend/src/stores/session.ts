@@ -1,5 +1,11 @@
 import { defineStore } from 'pinia';
-import { fetchRegistrationStatus, fetchSessionContext, login as apiLogin, registerAccount } from '../api/session';
+import {
+  fetchRegistrationStatus,
+  fetchSessionContext,
+  login as apiLogin,
+  registerAccount,
+  updatePasswordWithKey,
+} from '../api/session';
 import { apiFetch } from '../api/client';
 import { currentBrand } from '../utils/theme';
 import { useWindowManager } from '../composables/useWindowManager';
@@ -9,7 +15,7 @@ import { useModulesStore } from './modules';
 import { useUiStore } from './ui';
 import type { SessionContext } from '../types';
 
-export type SessionPhase = 'boot' | 'lock' | 'register' | 'pending' | 'desktop';
+export type SessionPhase = 'boot' | 'lock' | 'register' | 'pending' | 'desktop' | 'update-password';
 
 let bootSkipResolve: (() => void) | null = null;
 let bootSeq = 0;
@@ -49,6 +55,9 @@ export const useSessionStore = defineStore('session', {
     /** Pesan aman saat status akun memblokir akses desktop (fail-closed). */
     blockedMessage: '',
     bootSkipped: false,
+    invitationKey: '',
+    updatingPassword: false,
+    updatePasswordError: '',
   }),
   getters: {
     csrfToken: (s) => s.context?.csrf_token ?? '',
@@ -235,6 +244,50 @@ export const useSessionStore = defineStore('session', {
     },
     lock() {
       this.phase = 'lock';
+    },
+    enterUpdatePassword(key: string) {
+      this.invitationKey = key.trim();
+      this.updatePasswordError = '';
+      this.phase = 'update-password';
+    },
+    async submitUpdatePassword(key: string, newPassword: string) {
+      this.updatingPassword = true;
+      this.updatePasswordError = '';
+      try {
+        let csrfToken = this.csrfToken;
+        if (!csrfToken) {
+          try {
+            const preCtx = await fetchSessionContext();
+            csrfToken = preCtx.csrf_token;
+          } catch (err) {
+            console.warn('Tidak ada sesi aktif sebelum update password (lanjut sebagai tamu):', err);
+          }
+        }
+        await updatePasswordWithKey(key, newPassword, csrfToken || undefined);
+        this.invitationKey = '';
+        if (typeof window !== 'undefined' && window.location.pathname === '/update-password') {
+          window.history.replaceState({}, '', '/');
+        }
+        try {
+          const regStatus = await fetchRegistrationStatus();
+          this.canRegister = regStatus.can_register;
+          this.siteRole = regStatus.site_role;
+        } catch {
+          this.canRegister = false;
+          this.siteRole = 'client';
+        }
+        try {
+          const ctx = await fetchSessionContext();
+          this.applyContext(ctx);
+        } catch {
+          this.phase = 'lock';
+        }
+      } catch (err) {
+        this.updatePasswordError = err instanceof Error ? err.message : 'Gagal menyetel kata sandi.';
+        throw err;
+      } finally {
+        this.updatingPassword = false;
+      }
     },
     restart() {
       void this.boot();

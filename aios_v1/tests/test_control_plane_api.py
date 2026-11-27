@@ -573,3 +573,25 @@ class TestControlPlaneDashboardApi(IntegrationTestCase):
 				"invitation_url": None,
 			},
 		)
+
+	def test_set_user_status_preserves_public_invitation_url_without_leaking_backend_base_url(self):
+		site = _managed_site(f"test.puburl.{uuid4().hex}.localhost").insert(
+			ignore_permissions=True
+		).name
+		self._as(self.admin)
+		for expected_url in (
+			"https://desk.client1.id/update-password?key=abc123",
+			"/update-password?key=abc123",
+		):
+			with patch(
+				"aios_v1.api.control_plane.control_client.activate_user",
+				return_value={
+					"ok": True,
+					"user": "user@example.test",
+					"aios_status": "Active",
+					"invitation_url": expected_url,
+				},
+			):
+				payload = self.api.set_user_status(site, "user@example.test", "Active")
+			self.assertEqual(payload["invitation_url"], expected_url)
+			self.assertNotIn(":8002", payload["invitation_url"])

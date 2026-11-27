@@ -1,0 +1,10 @@
+title = "AIOS V1 gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow dummy test fixtures in unit/integration tests"
+paths = [
+  '''^aios_v1/tests/''',
+]

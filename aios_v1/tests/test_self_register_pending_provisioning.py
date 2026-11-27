@@ -128,3 +128,7 @@ class TestSelfRegisterPendingProvisioning(IntegrationTestCase):
         status = get_registration_status()
         self.assertEqual(status, {"can_register": False, "site_role": "client"})
 
+    def test_register_account_allows_post_only(self):
+        allowed = list(frappe.allowed_http_methods_for_whitelisted_func.get(register_account, []))
+        self.assertEqual(allowed, ["POST"])
+

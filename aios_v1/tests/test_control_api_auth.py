@@ -180,7 +180,9 @@ class TestControlApiAuth(IntegrationTestCase):
 		self.assertNotIn(api_key, logged)
 		self.assertNotIn(api_secret, logged)
 
-	def test_t12_activate_user_invitation_url_includes_webserver_port(self):
+	def test_t12_activate_user_invitation_url_omits_backend_port(self):
+		from frappe.core.doctype.user.user import _get_user_for_update_password
+
 		control_api = _control_api()
 		target = self._make_user("AIOS Client", status="Pending Provisioning", enabled=0)
 		result = self._invoke(control_api.activate_user, user=target, status="Active")
@@ -188,11 +190,8 @@ class TestControlApiAuth(IntegrationTestCase):
 		url = result.get("invitation_url")
 		self.assertTrue(url, "activate_user harus mengembalikan invitation_url saat status Active")
 		parsed = urlparse(url)
-		expected_port = frappe.conf.http_port or frappe.conf.webserver_port
-		if expected_port and not (
-			frappe.conf.get("restart_supervisor_on_update")
-			or frappe.conf.get("restart_systemd_on_update")
-		):
-			self.assertEqual(parsed.port, expected_port)
+		self.assertIsNone(parsed.port)
 		self.assertEqual(parsed.path, "/update-password")
-		self.assertTrue(parse_qs(parsed.query).get("key"))
+		key = parse_qs(parsed.query).get("key", [None])[0]
+		self.assertTrue(key)
+		self.assertEqual(_get_user_for_update_password(key, None).get("user"), target)

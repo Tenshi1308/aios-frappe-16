@@ -1,16 +1,23 @@
 """External MCP Streamable HTTP client and cached tool catalog."""
 
 import asyncio
+import contextlib
 import hashlib
 import ipaddress
 import json
 import re
 import socket
+import ssl
 import threading
 from urllib.parse import urlsplit, urlunsplit
 
+import certifi
 import frappe
+import httpcore2
+import httpx2
+from httpcore2._backends.anyio import AnyIOBackend
 from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
 
 from aios_v1.lib.error_utils import log_exception, safe_error
 
@@ -25,6 +32,7 @@ MAX_TOOL_NAME_LENGTH = 64
 MCP_TOOL_PREFIX = "mcp__"
 _SLUG_PATTERN = re.compile(r"[^a-z0-9_-]+")
 _SECRET_CONFIG_PATTERN = re.compile(r"(?i)(token|secret|password|credential|auth|api[_-]?key)")
+_METADATA_IPS = frozenset({ipaddress.ip_address("169.254.169.254"), ipaddress.ip_address("fd00:ec2::254")})
 
 
 class MCPClientFailure(Exception):
@@ -240,21 +248,98 @@ def _save_discovery(plugin, tool_schemas):
 	_cache_set_json(index_key, index)
 
 
-async def _async_discover(endpoint_url, timeout_seconds):
-	async with Client(endpoint_url, read_timeout_seconds=timeout_seconds, cache=None) as client:
+class _PinnedNetworkBackend(AnyIOBackend):
+	"""AnyIO backend that forces TCP connections onto a pre-validated IP."""
+
+	def __init__(self, expected_host: str, pinned_ip: str):
+		self._expected_host = expected_host.lower()
+		self._pinned_ip = pinned_ip
+
+	async def connect_tcp(
+		self,
+		host: str,
+		port: int,
+		timeout: float | None = None,
+		local_address: str | None = None,
+		socket_options=None,
+	):
+		if host.lower() != self._expected_host:
+			raise httpcore2.ConnectError(f"Unexpected MCP host: {host}")
+		return await super().connect_tcp(
+			host=self._pinned_ip,
+			port=port,
+			timeout=timeout,
+			local_address=local_address,
+			socket_options=socket_options,
+		)
+
+
+class _PinnedAsyncHTTPTransport(httpx2.AsyncHTTPTransport):
+	"""httpx2 transport pinned to a single validated IP with trust_env disabled."""
+
+	def __init__(self, expected_host: str, pinned_ip: str, **kwargs):
+		kwargs["trust_env"] = False
+		kwargs.setdefault("verify", ssl.create_default_context(cafile=certifi.where()))
+		super().__init__(**kwargs)
+		self.expected_host = expected_host.rstrip(".").lower()
+		self.pinned_ip = pinned_ip
+		self.trust_env = False
+		self._pool._network_backend = _PinnedNetworkBackend(self.expected_host, self.pinned_ip)
+
+
+@contextlib.asynccontextmanager
+async def _pinned_mcp_client(endpoint_url: str, pinned_ip: str, timeout_seconds: float):
+	expected_host = (urlsplit(endpoint_url).hostname or "").rstrip(".").lower()
+	transport = _PinnedAsyncHTTPTransport(expected_host, pinned_ip, trust_env=False)
+	async with httpx2.AsyncClient(
+		transport=transport,
+		timeout=httpx2.Timeout(timeout_seconds),
+		trust_env=False,
+		follow_redirects=False,
+	) as http_client:
+		mcp_transport = streamable_http_client(endpoint_url, http_client=http_client)
+		async with Client(mcp_transport, read_timeout_seconds=timeout_seconds, cache=None) as client:
+			yield client
+
+
+async def _async_discover(endpoint_url, pinned_ip, timeout_seconds):
+	async with _pinned_mcp_client(endpoint_url, pinned_ip, timeout_seconds) as client:
 		return await client.list_tools(cache_mode="refresh")
 
 
-async def _async_call(endpoint_url, timeout_seconds, original_name, arguments):
-	async with Client(endpoint_url, read_timeout_seconds=timeout_seconds, cache=None) as client:
+async def _async_call(endpoint_url, pinned_ip, timeout_seconds, original_name, arguments):
+	async with _pinned_mcp_client(endpoint_url, pinned_ip, timeout_seconds) as client:
 		return await client.call_tool(original_name, arguments, read_timeout_seconds=timeout_seconds)
 
 
-def _validate_endpoint_dns(endpoint_url):
+def _is_public_mcp_ip(address) -> bool:
+	mapped = getattr(address, "ipv4_mapped", None)
+	if mapped is not None:
+		return _is_public_mcp_ip(mapped)
+	if (
+		address in _METADATA_IPS
+		or not address.is_global
+		or address.is_private
+		or address.is_loopback
+		or address.is_link_local
+		or address.is_multicast
+		or address.is_unspecified
+		or address.is_reserved
+	):
+		return False
+	return True
+
+
+def _validate_endpoint_dns(endpoint_url) -> str:
 	parts = urlsplit(endpoint_url)
-	host = parts.hostname
+	host = (parts.hostname or "").rstrip(".")
 	conf = getattr(frappe, "conf", None) or {}
-	literal = ipaddress.ip_address(host) if ":" in host or re.fullmatch(r"[0-9.]+", host) else None
+	literal = None
+	if ":" in host or re.fullmatch(r"[0-9.]+", host):
+		try:
+			literal = ipaddress.ip_address(host)
+		except ValueError as exc:
+			raise MCPClientFailure("MCP_ENDPOINT_INVALID", "Endpoint MCP tidak valid.") from exc
 	if literal is not None:
 		addresses = [literal]
 	else:
@@ -263,14 +348,15 @@ def _validate_endpoint_dns(endpoint_url):
 		except (OSError, socket.gaierror) as exc:
 			raise MCPClientFailure("MCP_SERVER_UNAVAILABLE", "Host MCP tidak dapat diresolusi.") from exc
 		addresses = [ipaddress.ip_address(answer[4][0]) for answer in answers]
-	if not addresses or any(not address.is_global for address in addresses):
+	if not addresses or any(not _is_public_mcp_ip(address) for address in addresses):
 		if (
 			parts.scheme == "http"
 			and host == "127.0.0.1"
 			and str(conf.get("developer_mode", "")).lower() in {"1", "true", "yes"}
 		):
-			return
+			return "127.0.0.1"
 		raise MCPClientFailure("MCP_ENDPOINT_INVALID", "Endpoint MCP harus mengarah ke alamat publik.")
+	return addresses[0].compressed
 
 
 def _run_async_in_thread(coroutine_factory, timeout_seconds):
@@ -327,10 +413,10 @@ def discover_mcp_tools(plugin_key):
 		if plugin.plugin_type != "EXTERNAL_MCP_HTTP":
 			raise MCPClientFailure("MCP_TRANSPORT_UNSUPPORTED", "Plugin bukan client MCP HTTP.")
 		endpoint = validate_mcp_endpoint(plugin.endpoint_url)
-		_validate_endpoint_dns(endpoint)
+		pinned_ip = _validate_endpoint_dns(endpoint)
 		config = parse_plugin_config(plugin.config_json)
 		result = _run_async_in_thread(
-			lambda: _async_discover(endpoint, config["timeout_seconds"]), config["timeout_seconds"]
+			lambda: _async_discover(endpoint, pinned_ip, config["timeout_seconds"]), config["timeout_seconds"]
 		)
 		tools = []
 		for tool in result.tools:
@@ -434,11 +520,12 @@ def execute_mcp_tool(alias, arguments, branch, worker_key):
 		if not isinstance(arguments, dict):
 			raise MCPClientFailure("MCP_TOOL_FAILED", "Argumen tool MCP tidak valid.")
 		endpoint = validate_mcp_endpoint(plugin.get("endpoint_url"))
-		_validate_endpoint_dns(endpoint)
+		pinned_ip = _validate_endpoint_dns(endpoint)
 		config = parse_plugin_config(plugin.get("config_json"))
 		response = _run_async_in_thread(
 			lambda: _async_call(
 				endpoint,
+				pinned_ip,
 				config["timeout_seconds"],
 				tool["original_name"],
 				arguments,

@@ -751,67 +751,81 @@ class TestDesktopSettings(IntegrationTestCase):
         with self.assertRaises(frappe.ValidationError):
             desktop_api.regenerate_client_staff_invite(target_user=staff_email)
 
-    def test_create_and_regenerate_client_staff_invitation_url_includes_webserver_port(self):
-        """Keputusan 1, 2, 3: invitation_url selalu memuat port webserver non-produksi tanpa hardcode."""
+    def test_create_and_regenerate_client_staff_invitation_url_omits_backend_port(self):
+        """Ronde 4 Opsi A: invitation_url tidak boleh membocorkan port/host backend."""
+        from unittest.mock import patch
         from urllib.parse import parse_qs, urlparse
+
+        from frappe.core.doctype.user.user import _get_user_for_update_password
 
         self._make_owner_session()
         staff_email = "_test.desktop.portcheck@example.com"
         if frappe.db.exists("User", staff_email):
             frappe.delete_doc("User", staff_email, force=True, ignore_permissions=True)
 
-        created = desktop_api.create_client_staff(
-            full_name="Port Tester", email=staff_email, persona="sales"
-        )
-        parsed_created = urlparse(created["invitation_url"])
-        expected_port = frappe.conf.http_port or frappe.conf.webserver_port
-        if expected_port and not (
-            frappe.conf.get("restart_supervisor_on_update")
-            or frappe.conf.get("restart_systemd_on_update")
-        ):
-            self.assertEqual(parsed_created.port, expected_port)
-        self.assertEqual(parsed_created.path, "/update-password")
-        self.assertTrue(parse_qs(parsed_created.query).get("key"))
+        with patch.dict(frappe.conf, {"http_port": 8001, "webserver_port": 8001}, clear=False):
+            frappe.conf.pop("aios_public_url", None)
+            created = desktop_api.create_client_staff(
+                full_name="Port Tester", email=staff_email, persona="sales"
+            )
+            parsed_created = urlparse(created["invitation_url"])
+            self.assertIsNone(parsed_created.port)
+            self.assertEqual(parsed_created.netloc, "")
+            self.assertEqual(parsed_created.path, "/update-password")
+            created_key = parse_qs(parsed_created.query).get("key", [None])[0]
+            self.assertTrue(created_key)
+            self.assertEqual(_get_user_for_update_password(created_key, None).get("user"), staff_email)
 
-        reinvited = desktop_api.regenerate_client_staff_invite(target_user=staff_email)
-        parsed_reinvited = urlparse(reinvited["invitation_url"])
-        if expected_port and not (
-            frappe.conf.get("restart_supervisor_on_update")
-            or frappe.conf.get("restart_systemd_on_update")
+            reinvited = desktop_api.regenerate_client_staff_invite(target_user=staff_email)
+            parsed_reinvited = urlparse(reinvited["invitation_url"])
+            self.assertIsNone(parsed_reinvited.port)
+            self.assertEqual(parsed_reinvited.netloc, "")
+            self.assertEqual(parsed_reinvited.path, "/update-password")
+            reinvited_key = parse_qs(parsed_reinvited.query).get("key", [None])[0]
+            self.assertTrue(reinvited_key)
+            self.assertEqual(_get_user_for_update_password(reinvited_key, None).get("user"), staff_email)
+
+        with patch.dict(
+            frappe.conf,
+            {"aios_public_url": "https://desk.klien.id", "http_port": 8001},
+            clear=False,
         ):
-            self.assertEqual(parsed_reinvited.port, expected_port)
-        self.assertEqual(parsed_reinvited.path, "/update-password")
-        self.assertTrue(parse_qs(parsed_reinvited.query).get("key"))
+            reinvited_pub = desktop_api.regenerate_client_staff_invite(target_user=staff_email)
+            parsed_pub = urlparse(reinvited_pub["invitation_url"])
+            self.assertEqual(parsed_pub.scheme, "https")
+            self.assertEqual(parsed_pub.netloc, "desk.klien.id")
+            self.assertIsNone(parsed_pub.port)
+            self.assertEqual(parsed_pub.path, "/update-password")
 
     def test_normalize_invitation_url_unit_behavior(self):
-        """Uji perilaku helper _normalize_invitation_url: idempotent, jaga path+key, patuh produksi & config."""
+        """Uji perilaku helper _normalize_invitation_url: tanpa port backend, patuh aios_public_url & produksi."""
         from unittest.mock import patch
-        from urllib.parse import parse_qs, urlparse
 
         from aios_v1.setup import _normalize_invitation_url
 
-        # (d) Normalisasi tidak menggandakan port bila link sudah ada port-nya
         raw_with_port = "http://aios-dev.localhost:8001/update-password?key=secret123"
-        self.assertEqual(_normalize_invitation_url(raw_with_port), raw_with_port)
-
-        # (e) Path + key tidak berubah setelah normalisasi (hanya port yang ditambah)
         raw_without_port = "http://aios-client1.localhost/update-password?key=secret123"
-        normalized = _normalize_invitation_url(raw_without_port)
-        parsed_raw = urlparse(raw_without_port)
-        parsed_norm = urlparse(normalized)
-        self.assertEqual(parsed_norm.path, parsed_raw.path)
-        self.assertEqual(parse_qs(parsed_norm.query), parse_qs(parsed_raw.query))
-        self.assertEqual(parsed_norm.scheme, parsed_raw.scheme)
-        self.assertEqual(parsed_norm.hostname, parsed_raw.hostname)
-        expected_port = frappe.conf.http_port or frappe.conf.webserver_port
-        if expected_port:
-            self.assertEqual(parsed_norm.port, expected_port)
 
-        # Mode produksi (restart_supervisor_on_update / restart_systemd_on_update): port tidak ditempel
-        with patch.dict(frappe.conf, {"restart_supervisor_on_update": True}):
+        with patch.dict(frappe.conf, {"http_port": 8001, "webserver_port": 8001}, clear=False):
+            frappe.conf.pop("aios_public_url", None)
+            self.assertEqual(_normalize_invitation_url(raw_with_port), "/update-password?key=secret123")
+            self.assertEqual(_normalize_invitation_url(raw_without_port), "/update-password?key=secret123")
+
+        with patch.dict(
+            frappe.conf,
+            {"aios_public_url": "https://desk.klien.id", "http_port": 8001},
+            clear=False,
+        ):
+            self.assertEqual(
+                _normalize_invitation_url(raw_with_port),
+                "https://desk.klien.id/update-password?key=secret123",
+            )
+
+        with patch.dict(frappe.conf, {"restart_supervisor_on_update": True}, clear=False):
+            frappe.conf.pop("aios_public_url", None)
             self.assertEqual(_normalize_invitation_url(raw_without_port), raw_without_port)
+            self.assertEqual(_normalize_invitation_url(raw_with_port), "http://aios-dev.localhost/update-password?key=secret123")
 
-        # Link kosong / None
         self.assertIsNone(_normalize_invitation_url(None))
         self.assertEqual(_normalize_invitation_url(""), "")
 

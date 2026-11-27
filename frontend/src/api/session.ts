@@ -1,4 +1,4 @@
-import { ApiError, apiFetch, unwrapMessage } from './client';
+import { ApiError, apiFetch, readBody, safeMessage, unwrapMessage } from './client';
 import type { SessionContext } from '../types';
 
 export async function fetchSessionContext(): Promise<SessionContext> {
@@ -76,4 +76,39 @@ export async function registerAccount(payload: RegisterPayload): Promise<Registr
     throw new ApiError('Respons pendaftaran tidak dikenal.');
   }
   return status;
+}
+
+export async function updatePasswordWithKey(
+  key: string,
+  newPassword: string,
+  csrfToken?: string,
+): Promise<void> {
+  let res: Response;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/x-www-form-urlencoded',
+  };
+  if (csrfToken?.trim()) {
+    headers['X-Frappe-CSRF-Token'] = csrfToken.trim();
+  }
+  try {
+    res = await fetch('/api/method/frappe.core.doctype.user.user.update_password', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers,
+      body: new URLSearchParams({
+        key,
+        new_password: newPassword,
+      }).toString(),
+    });
+  } catch (err) {
+    console.error('Update password network error:', err instanceof Error ? err.message : 'Network error');
+    throw new ApiError('Tidak dapat menghubungi server. Periksa koneksi.');
+  }
+  const data = await readBody(res);
+  if (res.status === 410) {
+    throw new ApiError('Tautan undangan tidak valid atau sudah kedaluwarsa.');
+  }
+  if (!res.ok) {
+    throw new ApiError(safeMessage(data, 'Kata sandi tidak memenuhi syarat atau tautan sudah tidak berlaku.'));
+  }
 }
