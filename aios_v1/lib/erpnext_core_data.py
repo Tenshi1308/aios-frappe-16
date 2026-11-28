@@ -432,8 +432,12 @@ def erpnext_doctype_schema(doctype):
         },
     },
 )
-def predict_customer_churn_risk_tool(customer, days_since_last_order=None):
+def predict_customer_churn_risk_tool(customer, days_since_last_order=None, allowed_company=None):
     """Tool wrapper: delegate to the shared churn implementation."""
     from aios_v1.lib.sales_proactive import predict_customer_churn_risk
 
-    return predict_customer_churn_risk(customer, days_since_last_order)
+    return predict_customer_churn_risk(
+        customer,
+        days_since_last_order,
+        allowed_company=allowed_company,
+    )

@@ -35,7 +35,10 @@ from aios_v1.lib.workspace import (
     validate_attachments,
 )
 from aios_v1.managers import get_manager
-from aios_v1.managers.base_manager import parse_referral_session_summary
+from aios_v1.managers.base_manager import (
+    parse_referral_session_summary,
+    verify_and_consume_handoff_token,
+)
 from aios_v1.plugin_manager.registry import get_branch, is_branch_enabled
 from aios_v1.services.usage import check_site_token_quota
 
@@ -562,10 +565,20 @@ def stream_chat(branch: str = "", message: str = "", worker_key: str | None = No
     if raw_handoff is not None:
         if not isinstance(raw_handoff, dict):
             _raise_safe(400, "HANDOFF_INVALID", "Konteks hand-off tidak valid.")
-        from_branch = str(raw_handoff.get("from_branch") or "").strip().lower()
+        handoff_token = str(raw_handoff.get("handoff_token") or "").strip()
+        if not handoff_token:
+            _raise_safe(403, "INVALID_HANDOFF_TOKEN", "Token pengalihan cabang wajib disertakan.")
+        verified_handoff = verify_and_consume_handoff_token(handoff_token, user, branch)
+        if not verified_handoff:
+            _raise_safe(
+                403,
+                "INVALID_HANDOFF_TOKEN",
+                "Token pengalihan cabang tidak valid atau sudah kedaluwarsa.",
+            )
+        from_branch = str(verified_handoff.get("from_branch") or "").strip().lower()
         if not from_branch or not is_branch_enabled(from_branch) or from_branch == branch:
             _raise_safe(400, "HANDOFF_INVALID", "Cabang asal hand-off tidak valid.")
-        source_conv_id = str(raw_handoff.get("source_conversation_id") or "").strip()
+        source_conv_id = str(verified_handoff.get("source_conversation_id") or "").strip()
         if source_conv_id:
             try:
                 get_owned_conversation(source_conv_id, user)
@@ -576,10 +589,10 @@ def stream_chat(branch: str = "", message: str = "", worker_key: str | None = No
         handoff_context = {
             "from_branch": from_branch,
             "from_branch_name": str(
-                raw_handoff.get("from_branch_name") or from_def.get("name") or from_branch
+                verified_handoff.get("from_branch_name") or from_def.get("name") or from_branch
             ).strip(),
-            "reason": str(raw_handoff.get("reason") or "").strip(),
-            "referral_summary": str(raw_handoff.get("referral_summary") or "").strip(),
+            "reason": str(verified_handoff.get("reason") or "").strip(),
+            "referral_summary": str(verified_handoff.get("referral_summary") or "").strip(),
             "source_conversation_id": source_conv_id,
         }
 
@@ -597,6 +610,18 @@ def stream_chat(branch: str = "", message: str = "", worker_key: str | None = No
         conv = frappe.get_doc("AIOS Conversation", conversation_id)
         if not frappe.has_permission("AIOS Conversation", "read", doc=conv):
             frappe.throw("Percakapan tidak ditemukan", frappe.DoesNotExistError)
+        if str(conv.branch or "").strip().lower() != str(branch or "").strip().lower():
+            _raise_safe(
+                403,
+                "CONVERSATION_BRANCH_MISMATCH",
+                "Percakapan tidak sesuai dengan cabang yang diminta.",
+            )
+        if not frappe.has_permission("AIOS Conversation", "write", doc=conv):
+            _raise_safe(
+                403,
+                "CONVERSATION_WRITE_FORBIDDEN",
+                "Anda tidak memiliki izin menulis ke percakapan ini.",
+            )
 
     attachments = []
     mgr = None

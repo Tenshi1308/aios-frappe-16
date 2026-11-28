@@ -376,6 +376,22 @@ def sync_aios_status_enabled(doc, method=None):
     doc.enabled = 1 if status == "Active" else 0
 
 
+def unlink_telegram_on_user_deactivate(doc, method=None):
+    """User.on_update: putuskan tautan Telegram saat user keluar dari Active/enabled atau kehilangan role AIOS Client."""
+    user_name = getattr(doc, "name", None)
+    if not user_name or user_name in ("Administrator", "Guest"):
+        return
+    roles = {row.role for row in (doc.get("roles") or [])}
+    status = str(doc.get("aios_status") or "").strip()
+    is_disabled = int(doc.get("enabled") or 0) != 1
+    non_active = bool(status and status != "Active")
+    missing_client_role = "AIOS Client" not in roles
+    if is_disabled or non_active or missing_client_role:
+        from aios_v1.lib.connector.linking import unlink_by_user
+
+        unlink_by_user(user_name, commit=False)
+
+
 CHANNEL_DEPENDENT_ROLES = {"AIOS Channel Receiver", "AIOS Client Owner"}
 CHANNEL_DEPENDENT_PROFILES = {"AIOS Channel Receiver Profile", "AIOS Client Owner Profile"}
 

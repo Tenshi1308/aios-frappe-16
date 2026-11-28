@@ -11,6 +11,7 @@ import frappe
 from mcp.types import CallToolResult, Tool
 
 from aios_v1.lib import mcp_client
+from aios_v1.lib.context_manager import UNTRUSTED_TOOL_OPEN_PREFIX, unwrap_untrusted_tool_result
 from aios_v1.lib.tool_registry import execute_tool
 
 
@@ -284,7 +285,10 @@ class TestMCPClient(unittest.TestCase):
 		):
 			result = mcp_client.execute_mcp_tool(alias, {"query": "_Test"}, "finance", "manager")
 		self.assertFalse(result["isError"])
-		self.assertEqual(result["content"][0]["text"], "_Test result")
+		self.assertTrue(result["untrusted_data"])
+		self.assertTrue(result["content"].startswith(UNTRUSTED_TOOL_OPEN_PREFIX))
+		unwrapped = json.loads(unwrap_untrusted_tool_result(result["content"]))
+		self.assertEqual(unwrapped["content"][0]["text"], "_Test result")
 
 	def test_official_sdk_tool_error_is_not_reported_as_success(self):
 		with patch.object(mcp_client, "_cache", return_value=self.cache):

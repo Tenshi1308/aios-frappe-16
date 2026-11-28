@@ -320,7 +320,7 @@ def unlink_thread(chat_id: str | int) -> bool:
     return True
 
 
-def unlink_by_user(user: str) -> bool:
+def unlink_by_user(user: str, commit: bool = True) -> bool:
     """Clear linked_user and linked_at for the specified employee user, rotating to clean Guest conversations."""
     threads = frappe.get_all(
         THREAD_DOCTYPE,
@@ -338,7 +338,8 @@ def unlink_by_user(user: str) -> bool:
             {"linked_user": None, "linked_at": None, "conversation": new_conv},
             update_modified=False,
         )
-    frappe.db.commit()
+    if commit:
+        frappe.db.commit()
 
     logger = frappe.logger("aios_connector", allow_site=True)
     logger.setLevel(logging.INFO)
@@ -349,7 +350,13 @@ def unlink_by_user(user: str) -> bool:
     for row in threads:
         chat_id = row.get("external_thread_id")
         if chat_id:
-            _sync_chat_commands(chat_id, False)
+            try:
+                _sync_chat_commands(chat_id, False)
+            except Exception as exc:
+                frappe.log_error(
+                    title="AIOS Connector Unlink Command Sync",
+                    message=f"user={user}; chat={chat_id}; error={exc}\n{frappe.get_traceback()}",
+                )
     return True
 
 

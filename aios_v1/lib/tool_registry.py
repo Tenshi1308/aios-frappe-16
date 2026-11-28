@@ -1,5 +1,6 @@
 import json
 import inspect
+import math
 import frappe
 from contextlib import contextmanager
 from datetime import datetime
@@ -64,6 +65,148 @@ def _public_parameters(parameters: Optional[Dict[str, Any]]):
         if is_required:
             required.append(key)
     return public, required
+
+
+_MAX_SCHEMA_VALIDATION_DEPTH = 8
+
+
+def _matches_schema_type(value: Any, schema_type: str) -> bool:
+    if schema_type == "string":
+        return isinstance(value, str)
+    if schema_type == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if schema_type == "number":
+        return (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(float(value))
+        )
+    if schema_type == "boolean":
+        return isinstance(value, bool)
+    if schema_type == "object":
+        return isinstance(value, dict)
+    if schema_type == "array":
+        return isinstance(value, list)
+    if schema_type == "null":
+        return value is None
+    return True
+
+
+def validate_arguments_against_schema(
+    value: Any,
+    schema: dict[str, Any] | None,
+    *,
+    allow_none_for_optional: bool = True,
+    default_additional_properties: bool = False,
+    _path: str = "arguments",
+    _depth: int = 0,
+) -> None:
+    """Validasi argumen JSON terhadap skema parameter (required, type, enum, dan batas object/array)."""
+    if not isinstance(schema, dict):
+        return
+    if _depth > _MAX_SCHEMA_VALIDATION_DEPTH:
+        raise ValueError(f"{_path} melebihi batas kedalaman skema.")
+
+    expected_type = schema.get("type")
+    if isinstance(expected_type, list):
+        if not any(_matches_schema_type(value, str(t)) for t in expected_type):
+            raise ValueError(f"Tipe nilai untuk '{_path}' tidak sesuai ({expected_type}).")
+    elif isinstance(expected_type, str) and expected_type:
+        if not _matches_schema_type(value, expected_type):
+            raise ValueError(f"Tipe nilai untuk '{_path}' harus '{expected_type}'.")
+
+    if "enum" in schema and isinstance(schema["enum"], list):
+        if value not in schema["enum"]:
+            raise ValueError(f"Nilai '{_path}' tidak ada di daftar pilihan yang diizinkan.")
+
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        num = float(value)
+        if "minimum" in schema and isinstance(schema["minimum"], (int, float)):
+            if num < float(schema["minimum"]):
+                raise ValueError(f"Nilai '{_path}' minimal {schema['minimum']}.")
+        if "exclusiveMinimum" in schema and isinstance(schema["exclusiveMinimum"], (int, float)):
+            if num <= float(schema["exclusiveMinimum"]):
+                raise ValueError(f"Nilai '{_path}' harus lebih besar dari {schema['exclusiveMinimum']}.")
+        if "maximum" in schema and isinstance(schema["maximum"], (int, float)):
+            if num > float(schema["maximum"]):
+                raise ValueError(f"Nilai '{_path}' maksimal {schema['maximum']}.")
+        if "exclusiveMaximum" in schema and isinstance(schema["exclusiveMaximum"], (int, float)):
+            if num >= float(schema["exclusiveMaximum"]):
+                raise ValueError(f"Nilai '{_path}' harus kurang dari {schema['exclusiveMaximum']}.")
+
+    if isinstance(value, str):
+        if "minLength" in schema and isinstance(schema["minLength"], int):
+            if len(value) < schema["minLength"]:
+                raise ValueError(f"Panjang '{_path}' minimal {schema['minLength']} karakter.")
+        if "maxLength" in schema and isinstance(schema["maxLength"], int):
+            if len(value) > schema["maxLength"]:
+                raise ValueError(f"Panjang '{_path}' maksimal {schema['maxLength']} karakter.")
+
+    if isinstance(value, dict):
+        props = schema.get("properties")
+        props_dict = props if isinstance(props, dict) else {}
+        req_fields = schema.get("required") or []
+        req_set = {str(r) for r in req_fields}
+        for req_key in req_fields:
+            if req_key not in value or value[req_key] is None:
+                raise ValueError(f"Parameter wajib '{req_key}' pada '{_path}' tidak boleh kosong.")
+
+        if "additionalProperties" in schema:
+            allow_extra = schema["additionalProperties"]
+        else:
+            allow_extra = default_additional_properties
+
+        for key, item_val in value.items():
+            if not isinstance(key, str):
+                raise ValueError(f"Nama field pada '{_path}' harus string.")
+            if key not in props_dict:
+                if allow_extra is False:
+                    raise ValueError(f"Field '{key}' tidak dikenal pada '{_path}'.")
+                if isinstance(allow_extra, dict):
+                    validate_arguments_against_schema(
+                        item_val,
+                        allow_extra,
+                        allow_none_for_optional=False,
+                        default_additional_properties=default_additional_properties,
+                        _path=f"{_path}.{key}",
+                        _depth=_depth + 1,
+                    )
+                continue
+            prop_schema = props_dict[key]
+            if item_val is None and key not in req_set:
+                # Izinkan None hanya untuk argumen top-level opsional (default None pada fungsi Python).
+                if _depth == 0 and allow_none_for_optional:
+                    continue
+                p_type = prop_schema.get("type") if isinstance(prop_schema, dict) else None
+                if not (isinstance(p_type, list) and "null" in p_type) and p_type != "null":
+                    raise ValueError(f"Tipe nilai untuk '{_path}.{key}' tidak boleh null.")
+            validate_arguments_against_schema(
+                item_val,
+                prop_schema,
+                allow_none_for_optional=False,
+                default_additional_properties=True,
+                _path=f"{_path}.{key}",
+                _depth=_depth + 1,
+            )
+
+    if isinstance(value, list):
+        if "minItems" in schema and isinstance(schema["minItems"], int):
+            if len(value) < schema["minItems"]:
+                raise ValueError(f"Jumlah item '{_path}' minimal {schema['minItems']}.")
+        if "maxItems" in schema and isinstance(schema["maxItems"], int):
+            if len(value) > schema["maxItems"]:
+                raise ValueError(f"Jumlah item '{_path}' maksimal {schema['maxItems']}.")
+        item_schema = schema.get("items")
+        if isinstance(item_schema, dict):
+            for idx, entry in enumerate(value):
+                validate_arguments_against_schema(
+                    entry,
+                    item_schema,
+                    allow_none_for_optional=False,
+                    default_additional_properties=True,
+                    _path=f"{_path}[{idx}]",
+                    _depth=_depth + 1,
+                )
 
 
 def _resolve_allowed_company() -> str:
@@ -524,6 +667,30 @@ def execute_tool(name: str, arguments_json: str, context: Optional[Dict[str, Any
 
         func = _TOOL_REGISTRY[name]["func"]
         signature = inspect.signature(func)
+
+        raw_params = tool_data.get("parameters") or {}
+        public_props, req_list = _public_parameters(raw_params)
+        effective_required = [
+            req_key
+            for req_key in req_list
+            if (
+                (isinstance(raw_params.get(req_key), dict) and "required" in raw_params[req_key])
+                or req_key not in signature.parameters
+                or signature.parameters[req_key].default is inspect.Parameter.empty
+            )
+        ]
+        validate_arguments_against_schema(
+            kwargs,
+            {
+                "type": "object",
+                "properties": public_props,
+                "required": effective_required,
+                "additionalProperties": False,
+            },
+            allow_none_for_optional=True,
+            default_additional_properties=False,
+        )
+
         if "user_id" in signature.parameters:
             kwargs["user_id"] = ctx["user_id"]
         if "allowed_company" in signature.parameters:
@@ -554,7 +721,8 @@ def execute_tool(name: str, arguments_json: str, context: Optional[Dict[str, Any
     parameters={
         "timezone": {
             "type": "string",
-            "description": "Timezone string, contoh: 'Asia/Jakarta' atau 'UTC'"
+            "description": "Timezone string, contoh: 'Asia/Jakarta' atau 'UTC'",
+            "required": False,
         }
     }
 )

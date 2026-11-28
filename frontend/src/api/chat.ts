@@ -360,6 +360,7 @@ export async function streamChat(
       reason?: string;
       referral_summary?: string;
       source_conversation_id?: string;
+      handoff_token?: string;
     };
   },
   csrfToken: string,

@@ -2307,7 +2307,15 @@ class TestListPendingDrafts(TestConnectorDraftActions):
         self.assertEqual(res_capped.get("status"), "ok")
         self.assertEqual(res_capped.get("limit"), MAX_LIST_LIMIT)
 
-        for invalid_val in (0, -1, True, False, "abc", [10], {"limit": 10}):
+        for invalid_val, expected_code in (
+            (0, "INVALID_LIMIT"),
+            (-1, "INVALID_LIMIT"),
+            (True, "VALIDATION_FAILED"),
+            (False, "VALIDATION_FAILED"),
+            ("abc", "VALIDATION_FAILED"),
+            ([10], "VALIDATION_FAILED"),
+            ({"limit": 10}, "VALIDATION_FAILED"),
+        ):
             res_invalid = json.loads(
                 execute_tool(
                     "list_pending_drafts",
@@ -2317,7 +2325,11 @@ class TestListPendingDrafts(TestConnectorDraftActions):
             )
             self.assertFalse(res_invalid.get("success", True), f"limit={invalid_val!r} should fail")
             self.assertTrue(res_invalid.get("error"), f"limit={invalid_val!r} should have error message")
-            self.assertEqual(res_invalid.get("code"), "INVALID_LIMIT", f"limit={invalid_val!r} should be INVALID_LIMIT")
+            self.assertEqual(
+                res_invalid.get("code"),
+                expected_code,
+                f"limit={invalid_val!r} should be {expected_code}",
+            )
 
     def test_cross_user_visibility_no_starvation_and_has_more_accurate(self):
         init_res = json.loads(

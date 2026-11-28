@@ -28,6 +28,7 @@ doc_events = {
             "aios_v1.setup.validate_aios_channel_and_owner_roles",
             "aios_v1.setup.validate_max_users",
         ],
+        "on_update": ["aios_v1.setup.unlink_telegram_on_user_deactivate"],
     },
     "Pending Action Draft": {
         "before_insert": "aios_v1.permissions.set_draft_user",

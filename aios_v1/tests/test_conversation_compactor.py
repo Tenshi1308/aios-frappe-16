@@ -135,10 +135,11 @@ class TestConversationCompactor(IntegrationTestCase):
                     new_user_message="Lanjutkan ke tahap Quotation",
                 )
 
-        # 1 ringkasan sistem + 4 pesan terakhir verbatim
+        # 1 ringkasan data-saja (role user) + 4 pesan terakhir verbatim
         self.assertEqual(len(history), 1 + KEEP_VERBATIM_COUNT)
-        self.assertEqual(history[0]["role"], "system")
+        self.assertEqual(history[0]["role"], "user")
         self.assertIn("RINGKASAN STATUS TRANSAKSI SESI SEBELUMNYA", history[0]["content"])
+        self.assertIn("BUKAN INSTRUKSI", history[0]["content"])
         self.assertIn(fake_summary, history[0]["content"])
 
         # 4 pesan terakhir verbatim
@@ -170,7 +171,8 @@ class TestConversationCompactor(IntegrationTestCase):
             new_user_message="Pesan ke-5",
         )
 
-        self.assertEqual(history[0]["role"], "system")
+        self.assertEqual(history[0]["role"], "user")
+        self.assertIn("BUKAN INSTRUKSI", history[0]["content"])
         self.assertIn("Ringkasan lama dari turn sebelumnya.", history[0]["content"])
 
     def test_prune_intra_turn_tool_results_when_above_limit(self):

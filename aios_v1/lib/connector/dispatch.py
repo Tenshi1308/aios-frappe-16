@@ -65,6 +65,44 @@ def _sync_chat_commands(chat_id, is_linked: bool) -> bool:
         return False
 
 
+def _is_active_linked_employee(user: str) -> bool:
+    """Verifikasi bahwa linked_user masih aktif (enabled=1, aios_status='Active', role AIOS Client)."""
+    if not user or user in ("Guest", "Administrator"):
+        return False
+    row = frappe.db.get_value("User", user, ["enabled", "aios_status"], as_dict=True)
+    if not row or int(row.get("enabled") or 0) != 1:
+        return False
+    if str(row.get("aios_status") or "").strip() != "Active":
+        return False
+    return "AIOS Client" in set(frappe.get_roles(user))
+
+
+def _resolve_effective_thread_user(thread: dict, chat_id: str | int) -> str:
+    """Kembalikan linked_user bila masih aktif; jika tidak, cabut tautan, rotasi sesi, dan layani sebagai Guest."""
+    linked_user = str(thread.get("linked_user") or "").strip()
+    if not linked_user:
+        return "Guest"
+    if _is_active_linked_employee(linked_user):
+        return linked_user
+
+    log_exception(
+        "AIOS Connector Inactive Linked User",
+        context=f"thread={thread.get('name')}; user={linked_user}; chat={chat_id}",
+    )
+    from aios_v1.lib.connector.linking import unlink_thread
+
+    try:
+        unlink_thread(chat_id)
+    except Exception as exc:
+        log_exception("AIOS Connector Auto-Unlink Failed", exc=exc, context=f"chat={chat_id}")
+    thread["linked_user"] = None
+    refreshed_conv = frappe.db.get_value(THREAD_DOCTYPE, thread.get("name"), "conversation")
+    if refreshed_conv:
+        thread["conversation"] = str(refreshed_conv)
+    _sync_chat_commands(chat_id, False)
+    return "Guest"
+
+
 def _strip_inline_markdown(line: str) -> str:
     """Convert inline markdown syntax in one line to readable plain text."""
     line = re.sub(r"\[([^\[\]]+)\]\(([^()\s]+)\)", r"\1 (\2)", line)
@@ -478,13 +516,13 @@ def process_message(update: dict) -> dict:
         from aios_v1.lib.connector.linking import rotate_thread_conversation
 
         thread = get_or_create_thread(chat_id, from_user)
-        effective_user = thread.get("linked_user") or "Guest"
+        effective_user = _resolve_effective_thread_user(thread, chat_id)
         thread["conversation"] = rotate_thread_conversation(thread["name"], effective_user)
-        if thread.get("linked_user"):
-            reply = f"Halo {thread['linked_user']}! Anda terhubung sebagai karyawan. Ada yang bisa dibantu untuk urusan penjualan hari ini?"
+        if effective_user != "Guest":
+            reply = f"Halo {effective_user}! Anda terhubung sebagai karyawan. Ada yang bisa dibantu untuk urusan penjualan hari ini?"
         else:
             reply = "Halo! Selamat datang di layanan kami. Ada informasi barang atau katalog produk yang ingin Anda tanyakan?"
-        _sync_chat_commands(chat_id, bool(thread.get("linked_user")))
+        _sync_chat_commands(chat_id, effective_user != "Guest")
         telegram_client.send_message(chat_id, reply)
         return {
             "success": True,
@@ -499,11 +537,11 @@ def process_message(update: dict) -> dict:
         from aios_v1.lib.connector.linking import rotate_thread_conversation
 
         thread = get_or_create_thread(chat_id, from_user)
-        effective_user = thread.get("linked_user") or "Guest"
+        effective_user = _resolve_effective_thread_user(thread, chat_id)
         thread["conversation"] = rotate_thread_conversation(thread["name"], effective_user)
-        if thread.get("linked_user"):
+        if effective_user != "Guest":
             reply = (
-                f"Riwayat percakapan telah dibersihkan. Halo {thread['linked_user']}! "
+                f"Riwayat percakapan telah dibersihkan. Halo {effective_user}! "
                 "Silakan mulai percakapan baru sebagai karyawan."
             )
         else:
@@ -511,7 +549,7 @@ def process_message(update: dict) -> dict:
                 "Riwayat percakapan telah dibersihkan. Halo! Selamat datang di layanan kami. "
                 "Ada informasi barang atau katalog produk yang ingin Anda tanyakan?"
             )
-        _sync_chat_commands(chat_id, bool(thread.get("linked_user")))
+        _sync_chat_commands(chat_id, effective_user != "Guest")
         telegram_client.send_message(chat_id, reply)
         return {
             "success": True,
@@ -549,8 +587,8 @@ def process_message(update: dict) -> dict:
 
     # 4. Standard message processing
     thread = get_or_create_thread(chat_id, from_user)
+    effective_user = _resolve_effective_thread_user(thread, chat_id)
     conversation = thread["conversation"]
-    effective_user = thread.get("linked_user") or "Guest"
 
     previous_user = frappe.session.user
     previous_channel = getattr(frappe.local, "aios_channel", None)

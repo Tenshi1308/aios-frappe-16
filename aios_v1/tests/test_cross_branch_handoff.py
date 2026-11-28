@@ -423,6 +423,7 @@ class TestCrossBranchHandoff(IntegrationTestCase):
         self.assertEqual(handoff_ev["query"], "Analisa file jurnal ini di pembukuan")
         self.assertEqual(handoff_ev["file_ids"], [saved["file_id"]])
         self.assertIn("ACC-JV-1", handoff_ev["referral_summary"])
+        self.assertTrue(handoff_ev.get("handoff_token"))
 
         # 3. Call target stream_chat (accounting) with new_conversation + handoff + same file_ids
         _json_request(
@@ -437,6 +438,7 @@ class TestCrossBranchHandoff(IntegrationTestCase):
                     "reason": handoff_ev["reason"],
                     "referral_summary": handoff_ev["referral_summary"],
                     "source_conversation_id": handoff_ev["source_conversation_id"],
+                    "handoff_token": handoff_ev["handoff_token"],
                 },
             }
         )

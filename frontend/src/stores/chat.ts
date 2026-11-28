@@ -672,6 +672,7 @@ export const useChatStore = defineStore('chat', {
                   reason: opts.handoff.reason,
                   referral_summary: opts.handoff.referral_summary,
                   source_conversation_id: opts.handoff.source_conversation_id,
+                  handoff_token: opts.handoff.handoff_token,
                 }
               : undefined,
           },

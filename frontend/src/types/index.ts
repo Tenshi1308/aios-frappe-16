@@ -88,6 +88,7 @@ export interface HandoffEvent {
   referral_summary: string;
   file_ids: string[];
   source_conversation_id: string;
+  handoff_token?: string;
 }
 
 export interface ConversationReferral {
