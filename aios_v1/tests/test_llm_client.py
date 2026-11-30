@@ -294,3 +294,230 @@ class TestLLMClient(unittest.TestCase):
         list(chat_stream([{"role": "user", "content": "Halo"}], max_tokens=1500))
         sent_payload = mock_post.call_args.kwargs["json"]
         self.assertEqual(sent_payload["max_tokens"], 1500)
+
+    @patch("aios_v1.lib.llm_client.requests.post")
+    @patch("aios_v1.lib.llm_client.get_llm_config")
+    def test_chat_stream_preserves_extra_content_thought_signature(self, mock_get_config, mock_post):
+        mock_get_config.return_value = {
+            "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+            "api_key": "mock_key",
+            "model": "gemini-3.5-flash-lite",
+            "temperature": 0.2,
+            "default_max_tokens": 8192,
+            "timeout": 10,
+        }
+        mock_response = MagicMock()
+        mock_response.ok = True
+        mock_response.iter_lines.return_value = iter(
+            [
+                'data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"erpnext_doc_list","arguments":"{\\"doctype\\":\\"Item\\"}"},"extra_content":{"google":{"thought_signature":"sig_abc_123"}}}]}}]}',
+                "data: [DONE]",
+            ]
+        )
+        mock_post.return_value = mock_response
+
+        output_calls = []
+        list(chat_stream([{"role": "user", "content": "Katalog"}], tool_calls=output_calls))
+        self.assertEqual(len(output_calls), 1)
+        self.assertEqual(
+            output_calls[0].get("extra_content"),
+            {"google": {"thought_signature": "sig_abc_123"}},
+        )
+
+    @patch("aios_v1.lib.llm_client.requests.post")
+    @patch("aios_v1.lib.llm_client.get_llm_config")
+    def test_chat_stream_omits_extra_content_when_absent(self, mock_get_config, mock_post):
+        mock_get_config.return_value = {
+            "base_url": "https://mock-api.com/v1",
+            "api_key": "mock_key",
+            "model": "mock-model",
+            "temperature": 0.2,
+            "default_max_tokens": 8192,
+            "timeout": 10,
+        }
+        mock_response = MagicMock()
+        mock_response.ok = True
+        mock_response.iter_lines.return_value = iter(
+            [
+                'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_std","type":"function","function":{"name":"erpnext_doc_list","arguments":"{\\"doctype\\":\\"Item\\"}"}}]}}]}',
+                "data: [DONE]",
+            ]
+        )
+        mock_post.return_value = mock_response
+
+        output_calls = []
+        list(chat_stream([{"role": "user", "content": "Katalog"}], tool_calls=output_calls))
+        self.assertEqual(len(output_calls), 1)
+        self.assertNotIn("extra_content", output_calls[0])
+
+    @patch("aios_v1.lib.llm_client.requests.post")
+    @patch("aios_v1.lib.llm_client.get_llm_config")
+    def test_chat_stream_separates_parallel_tool_calls_without_index_and_keeps_first_signature(
+        self, mock_get_config, mock_post
+    ):
+        mock_get_config.return_value = {
+            "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+            "api_key": "mock_key",
+            "model": "gemini-3.5-flash-lite",
+            "temperature": 0.2,
+            "default_max_tokens": 8192,
+            "timeout": 10,
+        }
+        mock_response = MagicMock()
+        mock_response.ok = True
+        mock_response.iter_lines.return_value = iter(
+            [
+                'data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"id":"call_a","type":"function","function":{"name":"get_weather","arguments":"{\\"city\\":\\"Jakarta\\"}"},"extra_content":{"google":{"thought_signature":"sig_par_1"}}}]}}]}',
+                'data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"id":"call_b","type":"function","function":{"name":"get_time","arguments":"{\\"city\\":\\"Jakarta\\"}"}}]}}]}',
+                "data: [DONE]",
+            ]
+        )
+        mock_post.return_value = mock_response
+
+        output_calls = []
+        list(chat_stream([{"role": "user", "content": "Cuaca dan jam"}], tool_calls=output_calls))
+        self.assertEqual(len(output_calls), 2)
+        self.assertEqual(output_calls[0]["id"], "call_a")
+        self.assertEqual(output_calls[0]["function"]["name"], "get_weather")
+        self.assertEqual(output_calls[0]["function"]["arguments"], '{"city":"Jakarta"}')
+        self.assertEqual(
+            output_calls[0].get("extra_content"),
+            {"google": {"thought_signature": "sig_par_1"}},
+        )
+        self.assertEqual(output_calls[1]["id"], "call_b")
+        self.assertEqual(output_calls[1]["function"]["name"], "get_time")
+        self.assertEqual(output_calls[1]["function"]["arguments"], '{"city":"Jakarta"}')
+        self.assertNotIn("extra_content", output_calls[1])
+
+    @patch("aios_v1.lib.llm_client.requests.post")
+    @patch("aios_v1.lib.llm_client.get_llm_config")
+    def test_chat_stream_handles_continuation_fragments_without_index_or_id(
+        self, mock_get_config, mock_post
+    ):
+        mock_get_config.return_value = {
+            "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+            "api_key": "mock_key",
+            "model": "gemini-3.5-flash-lite",
+            "temperature": 0.2,
+            "default_max_tokens": 8192,
+            "timeout": 10,
+        }
+        mock_response = MagicMock()
+        mock_response.ok = True
+        mock_response.iter_lines.return_value = iter(
+            [
+                'data: {"choices":[{"delta":{"tool_calls":[{"id":"call_c","type":"function","function":{"name":"erpnext_doc_list","arguments":"{\\"doctype\\":"},"extra_content":{"google":{"thought_signature":"sig_c"}}}]}}]}',
+                'data: {"choices":[{"delta":{"tool_calls":[{"function":{"arguments":"\\"Item\\"}"}}]}}]}',
+                "data: [DONE]",
+            ]
+        )
+        mock_post.return_value = mock_response
+
+        output_calls = []
+        list(chat_stream([{"role": "user", "content": "Katalog"}], tool_calls=output_calls))
+        self.assertEqual(len(output_calls), 1)
+        self.assertEqual(output_calls[0]["function"]["arguments"], '{"doctype":"Item"}')
+        self.assertEqual(
+            output_calls[0].get("extra_content"),
+            {"google": {"thought_signature": "sig_c"}},
+        )
+
+    @patch("aios_v1.lib.llm_client.requests.post")
+    @patch("aios_v1.lib.llm_client.get_llm_config")
+    def test_chat_stream_captures_reasoning_content_without_yielding_to_user_text(
+        self, mock_get_config, mock_post
+    ):
+        mock_get_config.return_value = {
+            "base_url": "https://api.minimax.io/v1",
+            "api_key": "mock_key",
+            "model": "MiniMax-M3.1-Flash",
+            "temperature": 0.2,
+            "default_max_tokens": 8192,
+            "timeout": 10,
+        }
+        mock_response = MagicMock()
+        mock_response.ok = True
+        mock_response.iter_lines.return_value = iter(
+            [
+                'data: {"choices":[{"delta":{"reasoning_content":"Langkah 1. "}}]}',
+                'data: {"choices":[{"delta":{"reasoning_content":"Panggil tool."}}]}',
+                'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_r1","type":"function","function":{"name":"erpnext_doc_list","arguments":"{}"}}]}}]}',
+                'data: {"choices":[{"delta":{"content":"Sebentar ya."}}]}',
+                "data: [DONE]",
+            ]
+        )
+        mock_post.return_value = mock_response
+
+        usage = {}
+        calls = []
+        yielded = "".join(
+            list(chat_stream([{"role": "user", "content": "Cek"}], usage=usage, tool_calls=calls))
+        )
+        self.assertEqual(yielded, "Sebentar ya.")
+        self.assertEqual(usage.get("reasoning_content"), "Langkah 1. Panggil tool.")
+
+    @patch("aios_v1.lib.llm_client.requests.post")
+    @patch("aios_v1.lib.llm_client.get_llm_config")
+    def test_chat_stream_omits_reasoning_content_when_absent(self, mock_get_config, mock_post):
+        mock_get_config.return_value = {
+            "base_url": "https://mock-api.com/v1",
+            "api_key": "mock_key",
+            "model": "mock-model",
+            "temperature": 0.2,
+            "default_max_tokens": 8192,
+            "timeout": 10,
+        }
+        mock_response = MagicMock()
+        mock_response.ok = True
+        mock_response.iter_lines.return_value = iter(
+            [
+                'data: {"choices":[{"delta":{"content":"Halo"}}]}',
+                "data: [DONE]",
+            ]
+        )
+        mock_post.return_value = mock_response
+
+        usage = {}
+        yielded = "".join(list(chat_stream([{"role": "user", "content": "Halo"}], usage=usage)))
+        self.assertEqual(yielded, "Halo")
+        self.assertNotIn("reasoning_content", usage)
+
+    @patch("aios_v1.lib.llm_client.time.sleep")
+    @patch("aios_v1.lib.llm_client.log_exception")
+    @patch("aios_v1.lib.llm_client.requests.post")
+    @patch("aios_v1.lib.llm_client.get_llm_config")
+    def test_chat_stream_resets_reasoning_content_between_retry_attempts(
+        self, mock_get_config, mock_post, _mock_log, _mock_sleep
+    ):
+        mock_get_config.return_value = {
+            "base_url": "https://api.deepseek.com/v1",
+            "api_key": "mock_key",
+            "model": "deepseek-chat",
+            "temperature": 0.2,
+            "default_max_tokens": 8192,
+            "timeout": 10,
+        }
+        resp1 = MagicMock()
+        resp1.ok = True
+
+        def iter_fail(decode_unicode=True):
+            yield 'data: {"choices":[{"delta":{"reasoning_content":"gagal_awal"}}]}'
+            raise Exception("stream putus")
+
+        resp1.iter_lines = iter_fail
+
+        resp2 = MagicMock()
+        resp2.ok = True
+        resp2.iter_lines.return_value = iter(
+            [
+                'data: {"choices":[{"delta":{"reasoning_content":"bersih_attempt_2"}}]}',
+                'data: {"choices":[{"delta":{"content":"OK"}}]}',
+                "data: [DONE]",
+            ]
+        )
+        mock_post.side_effect = [resp1, resp2]
+
+        usage = {}
+        yielded = "".join(list(chat_stream([{"role": "user", "content": "Tes"}], usage=usage)))
+        self.assertEqual(yielded, "OK")
+        self.assertEqual(usage.get("reasoning_content"), "bersih_attempt_2")

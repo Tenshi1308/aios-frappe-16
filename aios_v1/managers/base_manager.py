@@ -53,6 +53,14 @@ MAX_TOOL_ROUNDS_MESSAGE = "Batas langkah penggunaan tool tercapai. Silakan perse
 TRUNCATION_NOTICE = "_[Jawaban terpotong karena batas output model.]_"
 
 
+def _assistant_tool_call_message(tool_calls, reasoning_content=None):
+    """Bangun pesan assistant untuk putaran tool call; sertakan reasoning_content hanya bila ada."""
+    message = {"role": "assistant", "content": None, "tool_calls": tool_calls}
+    if isinstance(reasoning_content, str) and reasoning_content:
+        message["reasoning_content"] = reasoning_content
+    return message
+
+
 def _workspace_artifact_event(tool_name, result_json):
     """Event `artifact_created` FILE dari hasil `workspace_create_file`; None bila bukan/belum dibuat."""
     if tool_name != "workspace_create_file":
@@ -632,7 +640,7 @@ class BaseManager:
                 if not calls:
                     completed = True
                     break
-                messages.append({"role": "assistant", "content": None, "tool_calls": calls})
+                messages.append(_assistant_tool_call_message(calls, turn_usage.get("reasoning_content")))
                 for call in calls:
                     function = call.get("function") or {}
                     name = function.get("name", "")
@@ -754,7 +762,7 @@ class BaseManager:
                 if not calls:
                     completed = True
                     break
-                messages.append({"role": "assistant", "content": None, "tool_calls": calls})
+                messages.append(_assistant_tool_call_message(calls, turn_usage.get("reasoning_content")))
                 for call in calls:
                     function = call.get("function") or {}
                     name = function.get("name", "")
@@ -937,6 +945,7 @@ class BaseManager:
         failed = False
         stopped = False
         last_finish_reason = ""
+        last_reasoning_content = ""
         tool_schemas = get_tools_schema_for_worker(self.branch.get("key"), worker_key or "manager", user=user)
         stop_cache_key = f"aios:stream_stop:{user}:{conversation_id}"
         try:
@@ -952,7 +961,7 @@ class BaseManager:
                 return False
 
         def stream_llm_turn():
-            nonlocal full_reply, failed, stopped, last_finish_reason
+            nonlocal full_reply, failed, stopped, last_finish_reason, last_reasoning_content
             turn_usage = {}
             turn_tool_calls = []
             for delta in chat_stream(llm_messages, usage=turn_usage, tools=tool_schemas, tool_calls=turn_tool_calls):
@@ -965,6 +974,7 @@ class BaseManager:
             # Reset per turn: `length` pada turn tool-call tidak boleh membocor
             # ke penilaian turn jawaban akhir.
             last_finish_reason = turn_usage.get("finish_reason") or ""
+            last_reasoning_content = turn_usage.get("reasoning_content") or ""
             for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
                 if turn_usage.get(key) is not None:
                     accumulated_usage[key] += int(turn_usage[key] or 0)
@@ -988,7 +998,7 @@ class BaseManager:
                     break
                 if failed or not tool_calls:
                     break
-                llm_messages.append({"role": "assistant", "content": None, "tool_calls": tool_calls})
+                llm_messages.append(_assistant_tool_call_message(tool_calls, last_reasoning_content))
                 for call in tool_calls:
                     if _is_stopped():
                         stopped = True

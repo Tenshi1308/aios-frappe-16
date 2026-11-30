@@ -699,3 +699,305 @@ class TestPhase2aEvents(IntegrationTestCase):
             "doctype": "Sales Order",
             "branch": "finance",
         })
+
+
+class TestMultiModelToolLoopCompatibility(IntegrationTestCase):
+    """Regresi multi-model (Gemini extra_content/parallel & reasoning_content lintas loop)."""
+
+    def setUp(self):
+        super().setUp()
+        self.original_commit = frappe.db.commit
+        frappe.db.commit = lambda *args, **kwargs: None
+        self._cleaned_up = False
+        self.addCleanup(self._restore_and_rollback)
+        self.manager = BaseManager({"key": "finance", "name": "Finance"})
+        self.doc = MagicMock()
+
+    def _restore_and_rollback(self):
+        if getattr(self, "_cleaned_up", False):
+            return
+        self._cleaned_up = True
+        frappe.db.commit = self.original_commit
+        frappe.set_user("Administrator")
+        frappe.db.rollback()
+
+    def tearDown(self):
+        self._restore_and_rollback()
+        super().tearDown()
+
+    def _mock_sse_response(self, lines):
+        resp = MagicMock()
+        resp.ok = True
+        resp.iter_lines.return_value = iter(lines)
+        return resp
+
+    def _llm_config(self):
+        return {
+            "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+            "api_key": "_test",
+            "model": "gemini-3.5-flash-lite",
+            "temperature": 0.2,
+            "default_max_tokens": 8192,
+            "timeout": 10,
+        }
+
+    def _run_real_stream_handle(self, round_responses):
+        captured_payloads = []
+        responses = list(round_responses)
+
+        def fake_post(url, headers=None, json=None, stream=True, timeout=None):
+            captured_payloads.append(deepcopy(json))
+            return self._mock_sse_response(responses.pop(0))
+
+        with (
+            patch.object(self.manager, "ensure_conversation", return_value=7),
+            patch.object(self.manager, "get_worker_def", return_value=None),
+            patch.object(self.manager, "build_system_prompt", return_value="_Test prompt"),
+            patch("aios_v1.managers.base_manager.get_tools_schema_for_worker", return_value=[{"type": "function"}]),
+            patch("aios_v1.lib.llm_client.get_llm_config", return_value=self._llm_config()),
+            patch("aios_v1.lib.llm_client.requests.post", side_effect=fake_post),
+            patch("aios_v1.managers.base_manager.frappe.new_doc", return_value=self.doc),
+            patch("aios_v1.managers.base_manager.frappe.get_list", return_value=[]),
+            patch("aios_v1.managers.base_manager.record_token_usage_batch"),
+            patch("aios_v1.managers.base_manager.execute_tool", return_value='{"ok": true}'),
+        ):
+            events = list(self.manager.handle_stream("_Test request", conversation_id=7, user="_test@example.com"))
+        return events, captured_payloads
+
+    def test_handle_stream_echoes_thought_signature_across_sequential_rounds(self):
+        sig_1 = {"google": {"thought_signature": "sig_round_1"}}
+        sig_2 = {"google": {"thought_signature": "sig_round_2"}}
+        rounds = [
+            [
+                f'data: {json.dumps({"choices": [{"delta": {"role": "assistant", "tool_calls": [{"id": "call_seq_1", "type": "function", "function": {"name": "erpnext_doc_list", "arguments": "{}"}, "extra_content": sig_1}]}}]})}',
+                "data: [DONE]",
+            ],
+            [
+                f'data: {json.dumps({"choices": [{"delta": {"role": "assistant", "tool_calls": [{"id": "call_seq_2", "type": "function", "function": {"name": "erpnext_doc_get", "arguments": "{}"}, "extra_content": sig_2}]}}]})}',
+                "data: [DONE]",
+            ],
+            [
+                'data: {"choices":[{"delta":{"content":"Selesai berurutan"}}]}',
+                "data: [DONE]",
+            ],
+        ]
+
+        events, payloads = self._run_real_stream_handle(rounds)
+        self.assertEqual(len(payloads), 3)
+        self.assertTrue(any("Selesai berurutan" in ev for ev in events))
+
+        round2_asst = [m for m in payloads[1]["messages"] if m.get("role") == "assistant"]
+        self.assertEqual(len(round2_asst), 1)
+        self.assertEqual(round2_asst[0]["tool_calls"][0].get("extra_content"), sig_1)
+
+        round3_asst = [m for m in payloads[2]["messages"] if m.get("role") == "assistant"]
+        self.assertEqual(len(round3_asst), 2)
+        self.assertEqual(round3_asst[0]["tool_calls"][0].get("extra_content"), sig_1)
+        self.assertEqual(round3_asst[1]["tool_calls"][0].get("extra_content"), sig_2)
+
+    def test_handle_stream_echoes_parallel_tool_calls_without_index_non_interleaved(self):
+        sig_par = {"google": {"thought_signature": "sig_par_a"}}
+        item_args = json.dumps({"doctype": "Item"})
+        rounds = [
+            [
+                f'data: {json.dumps({"choices": [{"delta": {"role": "assistant", "tool_calls": [{"id": "call_p1", "type": "function", "function": {"name": "erpnext_doc_list", "arguments": item_args}, "extra_content": sig_par}]}}]})}',
+                f'data: {json.dumps({"choices": [{"delta": {"role": "assistant", "tool_calls": [{"id": "call_p2", "type": "function", "function": {"name": "get_current_time", "arguments": "{}"}}]}}]})}',
+                "data: [DONE]",
+            ],
+            [
+                'data: {"choices":[{"delta":{"content":"Hasil paralel"}}]}',
+                "data: [DONE]",
+            ],
+        ]
+
+        events, payloads = self._run_real_stream_handle(rounds)
+        self.assertEqual(len(payloads), 2)
+        self.assertTrue(any("Hasil paralel" in ev for ev in events))
+
+        tail = payloads[1]["messages"][-3:]
+        self.assertEqual([m["role"] for m in tail], ["assistant", "tool", "tool"])
+        calls = tail[0]["tool_calls"]
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0]["id"], "call_p1")
+        self.assertEqual(calls[0].get("extra_content"), sig_par)
+        self.assertEqual(calls[1]["id"], "call_p2")
+        self.assertNotIn("extra_content", calls[1])
+        self.assertEqual(tail[1]["tool_call_id"], "call_p1")
+        self.assertEqual(tail[2]["tool_call_id"], "call_p2")
+
+    def test_subagent_and_consult_readonly_echo_thought_signature(self):
+        from aios_v1.plugin_manager.registry import get_branch
+
+        sig_sub = {"google": {"thought_signature": "sig_sub"}}
+        sig_con = {"google": {"thought_signature": "sig_consult"}}
+        sub_payloads = []
+        con_payloads = []
+
+        sub_responses = [
+            [
+                f'data: {json.dumps({"choices": [{"delta": {"tool_calls": [{"id": "call_sub_1", "type": "function", "function": {"name": "erpnext_doc_list", "arguments": "{}"}, "extra_content": sig_sub}]}}]})}',
+                "data: [DONE]",
+            ],
+            ['data: {"choices":[{"delta":{"content":"Subagent selesai"}}]}', "data: [DONE]"],
+        ]
+        con_responses = [
+            [
+                f'data: {json.dumps({"choices": [{"delta": {"tool_calls": [{"id": "call_con_1", "type": "function", "function": {"name": "erpnext_doc_list", "arguments": "{}"}, "extra_content": sig_con}]}}]})}',
+                "data: [DONE]",
+            ],
+            ['data: {"choices":[{"delta":{"content":"Konsultasi selesai"}}]}', "data: [DONE]"],
+        ]
+
+        def fake_sub_post(url, headers=None, json=None, stream=True, timeout=None):
+            sub_payloads.append(deepcopy(json))
+            return self._mock_sse_response(sub_responses.pop(0))
+
+        def fake_con_post(url, headers=None, json=None, stream=True, timeout=None):
+            con_payloads.append(deepcopy(json))
+            return self._mock_sse_response(con_responses.pop(0))
+
+        mgr = BaseManager(get_branch("finance"))
+        with (
+            patch.object(mgr, "build_system_prompt", return_value="prompt"),
+            patch("aios_v1.managers.base_manager.get_tools_schema_for_worker", return_value=[{"type": "function"}]),
+            patch("aios_v1.lib.llm_client.get_llm_config", return_value=self._llm_config()),
+            patch("aios_v1.lib.llm_client.requests.post", side_effect=fake_sub_post),
+            patch("aios_v1.managers.base_manager.execute_tool", return_value='{"ok": true}'),
+        ):
+            list(mgr._run_subagent("treasurer", "cek", {}, "Administrator", [], result_holder=[]))
+
+        self.assertEqual(len(sub_payloads), 2)
+        sub_asst = next(m for m in sub_payloads[1]["messages"] if m.get("role") == "assistant")
+        self.assertEqual(sub_asst["tool_calls"][0].get("extra_content"), sig_sub)
+
+        with (
+            patch("aios_v1.managers.base_manager.is_branch_enabled", return_value=True),
+            patch.object(mgr, "build_system_prompt", return_value="prompt"),
+            patch("aios_v1.managers.base_manager.get_tools_schema_for_worker", return_value=[{"type": "function"}]),
+            patch("aios_v1.lib.llm_client.get_llm_config", return_value=self._llm_config()),
+            patch("aios_v1.lib.llm_client.requests.post", side_effect=fake_con_post),
+            patch("aios_v1.managers.base_manager.execute_tool", return_value='{"doctype": "Sales Order"}'),
+            patch("aios_v1.managers.base_manager.record_token_usage_batch"),
+        ):
+            res = mgr.consult_readonly("cek saldo?", "sales", "Administrator")
+
+        self.assertEqual(res["answer"], "Konsultasi selesai")
+        self.assertEqual(len(con_payloads), 2)
+        con_asst = next(m for m in con_payloads[1]["messages"] if m.get("role") == "assistant")
+        self.assertEqual(con_asst["tool_calls"][0].get("extra_content"), sig_con)
+
+    def test_prune_intra_turn_tool_results_preserves_extra_content_and_reasoning_content(self):
+        from aios_v1.lib.context_manager import prune_intra_turn_tool_results, wrap_untrusted_tool_result
+
+        long_json = json.dumps({"status": "ok", "doctype": "Item", "name": "ITEM-1", "blob": "x" * 500})
+        llm_messages = [{"role": "system", "content": "sys"}, {"role": "user", "content": "q"}]
+        for idx in range(4):
+            llm_messages.append(
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "reasoning_content": f"reason_{idx}",
+                    "tool_calls": [
+                        {
+                            "id": f"call_{idx}",
+                            "type": "function",
+                            "function": {"name": "erpnext_doc_list", "arguments": "{}"},
+                            "extra_content": {"google": {"thought_signature": f"sig_{idx}"}},
+                        }
+                    ],
+                }
+            )
+            llm_messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": f"call_{idx}",
+                    "content": wrap_untrusted_tool_result("erpnext_doc_list", long_json),
+                }
+            )
+
+        with patch("aios_v1.lib.context_manager.log_exception"):
+            pruned = prune_intra_turn_tool_results(llm_messages, context_limit=100)
+
+        tool_msgs = [m for m in pruned if m.get("role") == "tool"]
+        self.assertIn("_pruned", tool_msgs[0]["content"])
+        asst_msgs = [m for m in pruned if m.get("role") == "assistant"]
+        self.assertEqual(len(asst_msgs), 4)
+        for idx, msg in enumerate(asst_msgs):
+            self.assertEqual(msg.get("reasoning_content"), f"reason_{idx}")
+            self.assertEqual(
+                msg["tool_calls"][0].get("extra_content"),
+                {"google": {"thought_signature": f"sig_{idx}"}},
+            )
+
+    def test_reasoning_content_echoed_in_all_three_loops_without_leaking_to_user_or_db(self):
+        from aios_v1.plugin_manager.registry import get_branch
+
+        def make_rounds():
+            return [
+                [
+                    'data: {"choices":[{"delta":{"reasoning_content":"Analisis internal rahasia"}}]}',
+                    'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_r","type":"function","function":{"name":"erpnext_doc_list","arguments":"{}"}}]}}]}',
+                    "data: [DONE]",
+                ],
+                [
+                    'data: {"choices":[{"delta":{"content":"Jawaban final"}}]}',
+                    "data: [DONE]",
+                ],
+            ]
+
+        # 1. handle_stream
+        events, handle_payloads = self._run_real_stream_handle(make_rounds())
+        self.assertEqual(len(handle_payloads), 2)
+        h_asst = next(m for m in handle_payloads[1]["messages"] if m.get("role") == "assistant")
+        self.assertEqual(h_asst.get("reasoning_content"), "Analisis internal rahasia")
+        self.assertFalse(any("Analisis internal rahasia" in ev for ev in events))
+        self.assertNotIn("Analisis internal rahasia", str(self.doc.content or ""))
+
+        # 2. _run_subagent & 3. consult_readonly
+        mgr = BaseManager(get_branch("finance"))
+        for mode in ("subagent", "consult"):
+            rounds = make_rounds()
+            payloads = []
+
+            def fake_post(url, headers=None, json=None, stream=True, timeout=None, _rounds=rounds, _payloads=payloads):
+                _payloads.append(deepcopy(json))
+                return self._mock_sse_response(_rounds.pop(0))
+
+            with (
+                patch("aios_v1.managers.base_manager.is_branch_enabled", return_value=True),
+                patch.object(mgr, "build_system_prompt", return_value="prompt"),
+                patch("aios_v1.managers.base_manager.get_tools_schema_for_worker", return_value=[{"type": "function"}]),
+                patch("aios_v1.lib.llm_client.get_llm_config", return_value=self._llm_config()),
+                patch("aios_v1.lib.llm_client.requests.post", side_effect=fake_post),
+                patch("aios_v1.managers.base_manager.execute_tool", return_value='{"doctype": "Sales Order"}'),
+                patch("aios_v1.managers.base_manager.record_token_usage_batch"),
+            ):
+                if mode == "subagent":
+                    list(mgr._run_subagent("treasurer", "cek", {}, "Administrator", [], result_holder=[]))
+                else:
+                    mgr.consult_readonly("cek?", "sales", "Administrator")
+
+            self.assertEqual(len(payloads), 2, f"loop={mode} harus 2 round")
+            asst = next(m for m in payloads[1]["messages"] if m.get("role") == "assistant")
+            self.assertEqual(asst.get("reasoning_content"), "Analisis internal rahasia", f"loop={mode}")
+
+    def test_non_thinking_provider_payload_has_no_extra_metadata_keys(self):
+        rounds = [
+            [
+                'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_ds","type":"function","function":{"name":"erpnext_doc_list","arguments":"{}"}}]}}]}',
+                "data: [DONE]",
+            ],
+            [
+                'data: {"choices":[{"delta":{"content":"OK non-thinking"}}]}',
+                "data: [DONE]",
+            ],
+        ]
+
+        events, payloads = self._run_real_stream_handle(rounds)
+        self.assertEqual(len(payloads), 2)
+        self.assertTrue(any("OK non-thinking" in ev for ev in events))
+        asst_msg = next(m for m in payloads[1]["messages"] if m.get("role") == "assistant")
+        self.assertEqual(set(asst_msg.keys()), {"role", "content", "tool_calls"})
+        self.assertNotIn("reasoning_content", asst_msg)
+        self.assertEqual(set(asst_msg["tool_calls"][0].keys()), {"id", "type", "function"})
+        self.assertNotIn("extra_content", asst_msg["tool_calls"][0])

@@ -1,5 +1,6 @@
 import json
 import time
+from copy import deepcopy
 from urllib.parse import urlparse
 
 import requests
@@ -46,6 +47,19 @@ def get_llm_config():
     }
 
 
+def _merge_extra_content(target: dict, incoming: dict) -> None:
+    """Gabungkan dict extra_content secara rekursif tanpa menimpa nilai non-kosong dengan kosong."""
+    for key, value in incoming.items():
+        if isinstance(value, dict):
+            existing = target.get(key)
+            if isinstance(existing, dict):
+                _merge_extra_content(existing, value)
+            else:
+                target[key] = deepcopy(value)
+        elif value not in (None, "") or key not in target:
+            target[key] = value
+
+
 def chat_stream(messages, max_tokens=None, temperature=None, timeout=None, usage=None, tools=None, tool_calls=None):
     """Stream content delta and aggregate fragmented tool calls into `tool_calls`."""
     cfg = get_llm_config()
@@ -80,6 +94,8 @@ def chat_stream(messages, max_tokens=None, temperature=None, timeout=None, usage
 
     for attempt in range(1, max_attempts + 1):
         collected_calls = {}
+        call_id_to_index = {}
+        reasoning_parts = []
         finish_reason = ""
         try:
             res = requests.post(url, headers=headers, json=payload, stream=True, timeout=req_timeout)
@@ -110,25 +126,48 @@ def chat_stream(messages, max_tokens=None, temperature=None, timeout=None, usage
                 if choices[0].get("finish_reason"):
                     finish_reason = choices[0]["finish_reason"]
                 delta_obj = choices[0].get("delta") or {}
+                reasoning_delta = delta_obj.get("reasoning_content")
+                if isinstance(reasoning_delta, str) and reasoning_delta:
+                    reasoning_parts.append(reasoning_delta)
                 delta = delta_obj.get("content", "")
                 if delta:
                     yield delta
                 for fragment in delta_obj.get("tool_calls") or []:
-                    index = fragment.get("index", 0)
+                    raw_index = fragment.get("index")
+                    frag_id = fragment.get("id")
+                    if raw_index is not None:
+                        index = raw_index
+                    elif frag_id and frag_id in call_id_to_index:
+                        index = call_id_to_index[frag_id]
+                    elif frag_id:
+                        index = (max(collected_calls) + 1) if collected_calls else 0
+                    else:
+                        index = max(collected_calls) if collected_calls else 0
                     call = collected_calls.setdefault(
                         index,
                         {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
                     )
-                    if fragment.get("id") and not call["id"]:
-                        call["id"] = fragment["id"]
+                    if frag_id and not call["id"]:
+                        call["id"] = frag_id
+                    if call["id"]:
+                        call_id_to_index[call["id"]] = index
                     function = fragment.get("function") or {}
                     if function.get("name") and not call["function"]["name"]:
                         call["function"]["name"] = function["name"]
                     if function.get("arguments"):
                         call["function"]["arguments"] += function["arguments"]
+                    extra_content = fragment.get("extra_content")
+                    if isinstance(extra_content, dict) and extra_content:
+                        existing_extra = call.get("extra_content")
+                        if isinstance(existing_extra, dict):
+                            _merge_extra_content(existing_extra, extra_content)
+                        else:
+                            call["extra_content"] = deepcopy(extra_content)
 
             if finish_reason and usage is not None:
                 usage["finish_reason"] = finish_reason
+            if reasoning_parts and usage is not None:
+                usage["reasoning_content"] = "".join(reasoning_parts)
             if tool_calls is not None:
                 tool_calls.extend(collected_calls[index] for index in sorted(collected_calls))
 
