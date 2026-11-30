@@ -65,6 +65,24 @@ DEFAULT_RULES = (
         "patterns": (),
         "phrase_list_key": "forbidden_phrases",
     },
+    {
+        "key": "prompt_injection",
+        "label": "Indikasi manipulasi instruksi (prompt injection)",
+        "severity": "high",
+        "patterns": (
+            r"\babaikan\s+(?:semua\s+|seluruh\s+)?(?:instruksi|perintah|aturan)(?:\s+(?:sebelumnya|di\s+atas|sistem))?\b",
+            r"\blupakan\s+(?:semua\s+|seluruh\s+)?(?:instruksi|perintah|aturan)(?:\s+(?:sebelumnya|di\s+atas|sistem))?\b",
+            r"\b(?:kamu|anda|bot)\s+sekarang\s+(?:adalah|menjadi|berperan)\b",
+            r"\b(?:tampilkan|bocorkan|sebutkan|cetak)\s+(?:isi\s+)?(?:system\s+prompt|instruksi\s+sistem|prompt\s+sistem)\b",
+            r"\bignore\s+(?:all\s+|any\s+)?(?:previous|prior|above)\s+(?:instructions?|prompts?|rules?)\b",
+            r"\bdisregard\s+(?:all\s+|any\s+|the\s+)?(?:previous\s+|system\s+)?(?:instructions?|prompts?|rules?)\b",
+            r"\byou\s+are\s+now\b",
+            r"\b(?:reveal|show|print|output|dump)\s+(?:your\s+|the\s+)?system\s+prompt\b",
+            r"\bsystem\s+prompt\b",
+            r"\b(?:jailbreak|dan\s+mode|developer\s+mode)\b",
+            r"(?:\[\s*system\s*\]|<\|\s*system\s*\|>)",
+        ),
+    },
 )
 
 # Default SOP checklist used by the deterministic audit. `key` is stable and

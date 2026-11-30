@@ -699,7 +699,14 @@ class TestSalesProactiveThresholds(IntegrationTestCase):
         self.assertEqual(get_detector_threshold("CHURN_DAYS"), 75.0)
 
         setting = frappe.get_single("AIOS Proactive Detector Setting")
-        setting.append("thresholds", {"threshold_key": "CHURN_DAYS", "label": "Churn Days", "value": 90.0})
+        updated = False
+        for row in setting.thresholds:
+            if row.threshold_key == "CHURN_DAYS":
+                row.value = 90.0
+                updated = True
+                break
+        if not updated:
+            setting.append("thresholds", {"threshold_key": "CHURN_DAYS", "label": "Churn Days", "value": 90.0})
         setting.save(ignore_permissions=True)
         self.assertEqual(get_detector_threshold("CHURN_DAYS"), 90.0)
 

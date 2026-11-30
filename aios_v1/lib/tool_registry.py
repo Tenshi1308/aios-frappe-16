@@ -32,6 +32,7 @@ CONSULTATION_FORBIDDEN_TOOLS = frozenset({
     "workspace_create_file",
     "open_module",
     "open_domain",
+    "open_window",
     *DRAFT_TOOLS,
 })
 MAX_DELEGATION_DEPTH = 2

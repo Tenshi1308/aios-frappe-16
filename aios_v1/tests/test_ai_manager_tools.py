@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 import frappe
 
 import aios_v1.lib.ai_manager_tools  # noqa: F401 - mendaftarkan tools ke registry
+from aios_v1.lib.context_manager import unwrap_untrusted_tool_result
 from aios_v1.lib.tool_registry import _TOOL_REGISTRY, execute_tool, get_all_tools_schema, get_tools_schema_for_worker
 from aios_v1.lib.draft_manager import create_draft
 from aios_v1.managers.base_manager import BaseManager
@@ -331,7 +332,7 @@ class TestDelegationWorkerKey(IntegrationTestCase):
         run_subagent.assert_not_called()
         tool_messages = [message for message in snapshots[-1] if message.get("role") == "tool"]
         self.assertEqual(len(tool_messages), 1)
-        payload = json.loads(tool_messages[0]["content"])
+        payload = json.loads(unwrap_untrusted_tool_result(tool_messages[0]["content"]))
         self.assertFalse(payload["success"])
         self.assertEqual(payload["code"], "DELEGATION_INVALID")
         self.assertIn("tidak-ada", payload["error"])

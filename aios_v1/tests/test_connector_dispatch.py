@@ -119,6 +119,8 @@ class ConnectorTestBase(IntegrationTestCase):
         frappe.db.set_value(SETTING, SETTING, "poll_offset", 0)
         dispatch.clear_rate_limit(CHAT_ID)
         dispatch.clear_rate_limit(CHAT_ID_B)
+        notify.clear_order_notify_coalesce(CHAT_ID)
+        notify.clear_order_notify_coalesce(CHAT_ID_B)
         self._cleanup_threads()
 
     def _restore_and_rollback(self):
@@ -131,6 +133,8 @@ class ConnectorTestBase(IntegrationTestCase):
         self._cleanup_threads()
         dispatch.clear_rate_limit(CHAT_ID)
         dispatch.clear_rate_limit(CHAT_ID_B)
+        notify.clear_order_notify_coalesce(CHAT_ID)
+        notify.clear_order_notify_coalesce(CHAT_ID_B)
         for email in (OWNER, OTHER, SECOND_RECEIVER):
             for cname in frappe.get_all("Contact", filters={"user": email}, pluck="name"):
                 frappe.delete_doc("Contact", cname, ignore_permissions=True, force=True, delete_permanently=True)

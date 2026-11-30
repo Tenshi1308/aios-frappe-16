@@ -91,11 +91,38 @@ def erpnext_action_draft_create(action_type, doctype, data, reason="", name=None
     sess_user = getattr(frappe.session, "user", None)
     is_guest = (ctx_user == "Guest" or sess_user == "Guest")
 
+    if getattr(frappe.local, "aios_hold_draft_creation", False):
+        return safe_error(
+            "Pembuatan draf ditahan sementara karena pesan memerlukan peninjauan keamanan oleh tim kami.",
+            "DRAFT_HELD_SECURITY_FLAG",
+        )
+
+    channel_thread = getattr(frappe.local, "aios_channel_thread", None)
+    guest_chat_id = ""
+    if channel_thread:
+        raw_chat_id = (
+            getattr(channel_thread, "external_thread_id", None)
+            or (channel_thread.get("external_thread_id") if isinstance(channel_thread, dict) else None)
+        )
+        guest_chat_id = str(raw_chat_id or "").strip()
+
     if is_guest:
         if action_type != "CREATE":
             return safe_error("Tamu hanya diizinkan membuat draf baru (CREATE).", "ACTION_FORBIDDEN_FOR_GUEST")
         if doctype not in {"Sales Order", "Quotation"}:
             return safe_error("Tamu hanya diizinkan membuat draf pemesanan Sales Order atau Quotation.", "DOCTYPE_FORBIDDEN_FOR_GUEST")
+        if guest_chat_id:
+            from aios_v1.lib.connector.dispatch import (
+                GUEST_DRAFT_LIMIT_DAY,
+                is_guest_draft_limit_reached,
+            )
+
+            if is_guest_draft_limit_reached(guest_chat_id):
+                return safe_error(
+                    f"Batas maksimal {GUEST_DRAFT_LIMIT_DAY} draf pesanan per hari untuk chat ini telah tercapai. "
+                    "Silakan lanjutkan besok atau hubungi tim kami.",
+                    "GUEST_DRAFT_LIMIT_EXCEEDED",
+                )
 
     if action_type not in {"CREATE", "UPDATE_DRAFT", "CANCEL_AND_AMEND"}:
         return safe_error("Jenis aksi draft tidak didukung.", "ACTION_TYPE_UNSUPPORTED")
@@ -326,10 +353,13 @@ def erpnext_action_draft_create(action_type, doctype, data, reason="", name=None
         user=draft_owner,
     )
     if is_guest:
+        if guest_chat_id:
+            from aios_v1.lib.connector.dispatch import increment_guest_draft_count
+
+            increment_guest_draft_count(guest_chat_id)
         from aios_v1.lib.connector.notify import notify_order_draft
 
-        thread = getattr(frappe.local, "aios_channel_thread", None)
-        notify_order_draft(draft, thread=thread)
+        notify_order_draft(draft, thread=channel_thread)
     response = {
         "status": "PENDING_APPROVAL",
         "draft_id": draft.name,

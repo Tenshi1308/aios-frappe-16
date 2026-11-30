@@ -42,6 +42,7 @@ RATE_LIMIT_MSG = "Maaf, Anda telah mencapai batas pengiriman pesan sementara. Mo
 RATE_LIMIT_MINUTE = 15
 RATE_LIMIT_HOUR = 60
 RATE_LIMIT_DAY = 200
+GUEST_DRAFT_LIMIT_DAY = 5
 TELEGRAM_MAX_MESSAGE_LENGTH = 4096
 
 GUEST_COMMANDS: list[dict[str, str]] = [
@@ -290,6 +291,51 @@ def clear_rate_limit(chat_id: str | int) -> None:
     cache.delete_value(f"aios_tg_rate_h:{chat_str}:{h_bucket}")
     cache.delete_value(f"aios_tg_rate_d:{chat_str}:{d_bucket}")
     cache.delete_value(f"aios_tg_rate_warned:{chat_str}")
+    clear_guest_draft_limit(chat_str, now=now)
+
+
+def _guest_draft_day_key(chat_id: str | int, now: float | None = None) -> str:
+    ts = time.time() if now is None else now
+    d_bucket = int(ts // 86400)
+    return f"aios_tg_draft_d:{chat_id}:{d_bucket}"
+
+
+def _read_guest_draft_count(cache, key: str) -> int:
+    val = cache.get_value(key)
+    try:
+        return int(val) if val is not None else 0
+    except (TypeError, ValueError) as exc:
+        log_exception("AIOS Guest Draft Limit Error", exc=exc)
+        return 0
+
+
+def is_guest_draft_limit_reached(chat_id: str | int, now: float | None = None) -> bool:
+    """Return True when guest chat_id has reached GUEST_DRAFT_LIMIT_DAY for today."""
+    chat_str = str(chat_id or "").strip()
+    if not chat_str:
+        return False
+    key = _guest_draft_day_key(chat_str, now=now)
+    return _read_guest_draft_count(frappe.cache(), key) >= GUEST_DRAFT_LIMIT_DAY
+
+
+def increment_guest_draft_count(chat_id: str | int, now: float | None = None) -> int:
+    """Increment and return today's created order draft count for guest chat_id."""
+    chat_str = str(chat_id or "").strip()
+    if not chat_str:
+        return 0
+    cache = frappe.cache()
+    key = _guest_draft_day_key(chat_str, now=now)
+    next_count = _read_guest_draft_count(cache, key) + 1
+    cache.set_value(key, str(next_count), expires_in_sec=172800)
+    return next_count
+
+
+def clear_guest_draft_limit(chat_id: str | int, now: float | None = None) -> None:
+    """Clear guest daily order draft counter for chat_id."""
+    chat_str = str(chat_id or "").strip()
+    if not chat_str:
+        return
+    frappe.cache().delete_value(_guest_draft_day_key(chat_str, now=now))
 
 
 class ConnectorConfigError(Exception):
@@ -411,9 +457,22 @@ def _transcript(conversation: str) -> list[dict]:
     )
 
 
-def _raise_flags(thread: dict, text: str, message_name: str | None) -> list[str]:
+def _has_high_injection_hit(hits: list[dict]) -> bool:
+    return any(
+        hit.get("rule_key") == "prompt_injection" and hit.get("severity") == "high"
+        for hit in hits
+    )
+
+
+def _raise_flags(
+    thread: dict,
+    text: str,
+    message_name: str | None,
+    hits: list[dict] | None = None,
+) -> list[str]:
     """Create flags for deterministic hits; the LLM only explains them."""
-    hits = rules.evaluate(text, rules.load_config())
+    if hits is None:
+        hits = rules.evaluate(text, rules.load_config())
     if not hits:
         return []
 
@@ -593,10 +652,14 @@ def process_message(update: dict) -> dict:
     previous_user = frappe.session.user
     previous_channel = getattr(frappe.local, "aios_channel", None)
     previous_thread = getattr(frappe.local, "aios_channel_thread", None)
+    previous_hold = getattr(frappe.local, "aios_hold_draft_creation", None)
     frappe.set_user(effective_user)
     frappe.local.aios_channel = CHANNEL
     frappe.local.aios_channel_thread = thread
     try:
+        pre_hits = rules.evaluate(text, rules.load_config())
+        frappe.local.aios_hold_draft_creation = _has_high_injection_hit(pre_hits)
+
         telegram_client.send_chat_action(chat_id, "typing")
 
         try:
@@ -620,7 +683,7 @@ def process_message(update: dict) -> dict:
             telegram_client.send_message(chat_id, bubble)
 
         message_name = _ensure_inbound_recorded(conversation, text)
-        flags = _raise_flags(thread, text, message_name)
+        flags = _raise_flags(thread, text, message_name, hits=pre_hits)
 
         frappe.db.set_value(
             THREAD_DOCTYPE,
@@ -648,6 +711,11 @@ def process_message(update: dict) -> dict:
                 delattr(frappe.local, "aios_channel_thread")
         else:
             frappe.local.aios_channel_thread = previous_thread
+        if previous_hold is None:
+            if hasattr(frappe.local, "aios_hold_draft_creation"):
+                delattr(frappe.local, "aios_hold_draft_creation")
+        else:
+            frappe.local.aios_hold_draft_creation = previous_hold
 
 
 def process_update(update: dict) -> dict:

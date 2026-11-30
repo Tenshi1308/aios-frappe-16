@@ -599,7 +599,7 @@ class BaseManager:
         yield trace_subagent_prompt(branch, worker_key, role_summary, task_instruction)
         try:
             prompt = self.build_system_prompt(worker_def, user)
-            schemas = get_tools_schema_for_worker(branch, worker_key)
+            schemas = get_tools_schema_for_worker(branch, worker_key, user=user)
         except Exception as exc:
             log_exception("AIOS Sub-agent Prompt", exc=exc)
             usage_records.append({"branch": branch, "agent": worker_key, "input_tokens": 0,
@@ -649,7 +649,15 @@ class BaseManager:
                     }
                     if conversation_id is not None:
                         subagent_tool_context["conversation_id"] = str(conversation_id)
-                    result = execute_tool(name, function.get("arguments") or "{}", context=subagent_tool_context)
+                    previous_user = getattr(frappe.session, "user", None)
+                    switched_user = bool(user and user != previous_user)
+                    if switched_user:
+                        frappe.set_user(user)
+                    try:
+                        result = execute_tool(name, function.get("arguments") or "{}", context=subagent_tool_context)
+                    finally:
+                        if switched_user and previous_user:
+                            frappe.set_user(previous_user)
                     tool_progress = True
                     artifact_event = _workspace_artifact_event(name, result)
                     if artifact_event is not None:

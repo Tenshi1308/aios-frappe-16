@@ -21,6 +21,7 @@ from aios_v1.lib.error_utils import log_exception
 # A dedicated type keeps channel alerts separable from Desk mentions and lets
 # users mute them through Notification Settings.
 NOTIFICATION_TYPE = "AIOS Channel Alert"
+ORDER_NOTIFY_COALESCE_WINDOW_SECONDS = 300
 
 
 def ensure_notification_type() -> str | None:
@@ -150,6 +151,105 @@ def _format_order_draft_telegram_message(draft, target_doctype: str, customer_la
     return "\n".join(lines)
 
 
+def _format_order_draft_batch_telegram_message(customer_label: str, draft_ids: list[str]) -> str:
+    """Format aggregated plain-text Telegram summary for multiple drafts from one chat."""
+    draft_list = ", ".join(draft_ids)
+    lines = [
+        f"Beberapa Draf Pesanan Baru ({len(draft_ids)} draf dalam 5 menit terakhir)",
+        f"Pemesan: {customer_label}",
+        f"No. Draf: {draft_list}",
+        "Draf berikutnya dari chat ini dalam jendela 5 menit tetap tercatat di Ekasa Desk tanpa push tambahan.",
+        "Silakan buka Peringatan Kanal di Ekasa Desk untuk meninjau semua draf.",
+    ]
+    return "\n".join(lines)
+
+
+def _order_notify_coalesce_key(chat_id: str | int) -> str:
+    return f"aios_tg_order_notify_agg:{chat_id}"
+
+
+def clear_order_notify_coalesce(chat_id: str | int) -> None:
+    """Clear per-chat order draft Telegram notification coalescing state."""
+    chat_str = str(chat_id or "").strip()
+    if not chat_str:
+        return
+    frappe.cache().delete_value(_order_notify_coalesce_key(chat_str))
+
+
+def _read_coalesce_state(key: str) -> dict | None:
+    raw = frappe.cache().get_value(key)
+    if not raw:
+        return None
+    if isinstance(raw, dict):
+        return dict(raw)
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+            return dict(parsed) if isinstance(parsed, dict) else None
+        except (TypeError, ValueError) as exc:
+            log_exception("AIOS Order Notify Coalesce Parse", exc=exc)
+            return None
+    return None
+
+
+def _send_order_draft_telegram_notifications(
+    recipients: list[str],
+    draft,
+    target_doctype: str,
+    customer_label: str,
+    thread: dict | None,
+) -> None:
+    """Send Telegram push per-chat using Opsi 2A (1st normal, 2nd summary, 3rd+ suppressed in 5 min)."""
+    if not _get_linked_telegram_targets(recipients):
+        return
+
+    chat_id = str((thread or {}).get("external_thread_id") or "").strip()
+    draft_ref = str(getattr(draft, "name", None) or "-").strip()
+    if not chat_id:
+        _send_telegram_to_linked_employees(
+            recipients,
+            _format_order_draft_telegram_message(draft, target_doctype, customer_label),
+        )
+        return
+
+    cache = frappe.cache()
+    key = _order_notify_coalesce_key(chat_id)
+    state = _read_coalesce_state(key)
+    if state is None:
+        _send_telegram_to_linked_employees(
+            recipients,
+            _format_order_draft_telegram_message(draft, target_doctype, customer_label),
+        )
+        cache.set_value(
+            key,
+            json.dumps({"draft_ids": [draft_ref], "summary_sent": False}),
+            expires_in_sec=ORDER_NOTIFY_COALESCE_WINDOW_SECONDS,
+        )
+        return
+
+    draft_ids = [str(item) for item in (state.get("draft_ids") or []) if item]
+    if draft_ref and draft_ref not in draft_ids:
+        draft_ids.append(draft_ref)
+
+    if not state.get("summary_sent"):
+        _send_telegram_to_linked_employees(
+            recipients,
+            _format_order_draft_batch_telegram_message(customer_label, draft_ids),
+        )
+        cache.set_value(
+            key,
+            json.dumps({"draft_ids": draft_ids, "summary_sent": True}),
+            expires_in_sec=ORDER_NOTIFY_COALESCE_WINDOW_SECONDS,
+        )
+        return
+
+    cache.set_value(
+        key,
+        json.dumps({"draft_ids": draft_ids, "summary_sent": True}),
+        expires_in_sec=ORDER_NOTIFY_COALESCE_WINDOW_SECONDS,
+    )
+
+
 def _send_telegram_to_linked_employees(recipients: list[str], message: str) -> None:
     """Best-effort Telegram push to linked channel recipients; never raises."""
     for user, chat_id in _get_linked_telegram_targets(recipients):
@@ -260,9 +360,12 @@ def notify_order_draft(draft, thread: dict | None = None) -> bool:
             },
             dedupe_on=["document_name"],
         )
-        _send_telegram_to_linked_employees(
+        _send_order_draft_telegram_notifications(
             recipients,
-            _format_order_draft_telegram_message(draft, target_doctype, customer_label),
+            draft,
+            target_doctype,
+            customer_label,
+            thread,
         )
         return True
     except Exception as exc:

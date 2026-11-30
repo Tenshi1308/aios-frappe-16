@@ -113,6 +113,8 @@ class ConnectorBatch3Test(IntegrationTestCase):
             cache.delete_value(f"aios_tg_rate_h:{chat_id}:{h_bucket}")
             cache.delete_value(f"aios_tg_rate_d:{chat_id}:{d_bucket}")
             cache.delete_value(f"aios_tg_rate_warned:{chat_id}")
+            dispatch.clear_guest_draft_limit(chat_id)
+            notify.clear_order_notify_coalesce(chat_id)
 
         for name in frappe.get_all(
             THREAD, filters={"external_thread_id": ("in", [CHAT_A, CHAT_B])}, pluck="name"

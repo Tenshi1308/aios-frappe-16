@@ -51,7 +51,7 @@ class TestSubagentDelegationReal(IntegrationTestCase):
             events = []
             events.extend(runner)
             result = json.loads(result_holder[0])
-        schema.assert_called_once_with("finance", "treasurer")
+        schema.assert_called_once_with("finance", "treasurer", user="Administrator")
         self.assertEqual([event["type"] for event in events], ["trace_subagent_prompt", "trace_subagent_result"])
         self.assertEqual(result["status"], "success")
         self.assertEqual(usage_records[0]["total_tokens"], 16)
