@@ -115,9 +115,3 @@ The AIOS wrappers use these official Frappe APIs:
 - Author: Matt Holt
 - Source repository: [mholt/PapaParse](https://github.com/mholt/PapaParse)
 - License: MIT
-
-### SheetJS Community Edition (`xlsx`)
-
-- Author: SheetJS LLC
-- Source repository: [SheetJS/sheetjs](https://github.com/SheetJS/sheetjs)
-- License: Apache-2.0

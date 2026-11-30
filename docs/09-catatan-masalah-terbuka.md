@@ -31,8 +31,11 @@ Legenda status: `Dikerjakan` · `Belum` · `Ditunda` · `Dibatalkan`.
 | B3 | Tab "Pendaftar" + `signup_leads()` | sedang | **Dikerjakan** (selesai: tab Pendaftar di `admin/src/App.vue:34` + API, commit `a994143`) |
 | B4 | Hook `setup_wizard_complete` (normalisasi user hasil wizard) | **tinggi** | **Dikerjakan** (selesai: `hooks.py:21` + `normalize_wizard_user` `setup.py:495`, commit `4b4c034`) |
 | B5 | Prosedur manual admin tertulis | sedang | **Dikerjakan** (`docs/04` §6.0) |
-| R1 | Endpoint guest tanpa verifikasi email | sedang | Risiko diterima untuk PoC |
-| R2 | Site klien baru tanpa outgoing `Email Account` | rendah | Risiko diterima; tautan dikirim manual |
+| Risiko R1 | Endpoint guest tanpa verifikasi email | sedang | Risiko diterima untuk PoC |
+| Risiko R2 | Site klien baru tanpa outgoing `Email Account` | rendah | Risiko diterima; tautan dikirim manual |
+| Risiko R3 | Tool calling `DeepSeek-R1 (legacy deepseek-reasoner)` tanpa penjaga runtime | sedang | Risiko operasional diterima; dilarang dikonfigurasi untuk agent ber-tool |
+| Risiko R4 | Keterbatasan hold 1-turn `sinyal rule prompt_injection (high)` (Temuan 20) | sedang | Risiko tercatat (`dispatch.py:714-718`, `erpnext_action_drafts.py:94-98`) |
+| Risiko R5 | Penundaan upgrade `pypdf` (`6.15.0`) hingga Frappe v16 sebelum go-live (`969d11d`) | sedang | Risiko tercatat; upgrade pra-go-live |
 | C1 | Pendaftaran user ke-2 dst | sedang | **Dikerjakan** (2026-11-06: menu `Kelola Staf` khusus `AIOS Client Owner` + `invitation_url`, commit `70b54ee`) |
 | C2 | `max_users` belum diimplementasikan | sedang | **Dikerjakan** (2026-11-06: `AIOS Setting.max_users` + validasi `User.before_insert` & `User.validate`, commit `70b54ee`) |
 
@@ -54,7 +57,7 @@ Legenda status: `Dikerjakan` · `Belum` · `Ditunda` · `Dibatalkan`.
 3. Email duplikat: `Lead.validate` → `check_email_id_is_unique` melempar error. Tangkap, `frappe.log_error`, respons tetap seragam (anti-enumerasi).
 4. **Proteksi Tampilan UI:** Tombol "Daftar" di `LoginView.vue` disembunyikan pada site client (`v-if="session.canRegister"`), route `/register` dialihkan ke `/lock` via navigation guard, dan endpoint status publik `aios_v1.auth.get_registration_status` mengekspos ketersediaan registrasi secara fail-closed.
 
-**Catatan:** `aios_v1/auth.py` berisi `register_account` dan `get_registration_status`. Rate limit `@rate_limit` tetap.
+**Catatan:** `aios_v1/auth.py` berisi `register_account` (`@frappe.whitelist(allow_guest=True, methods=["POST"])` per `Audit Keamanan Ronde 4 [AST-K2]`, `aios_v1/auth.py:34-36`) dan `get_registration_status`. Rate limit `@rate_limit` tetap.
 
 ---
 
@@ -119,15 +122,15 @@ Masih ada user utuh `route-b@example.test` di `aios-4a1-check.localhost`.
 
 ### B1 — Tautan undangan
 
-**Status: Dikerjakan.** `activate_user` mengembalikan `invitation_url` (`aios_v1/api/control.py:179,187`); dialog salin tautan undangan tersedia di `admin/src/App.vue:66, 175-189, 418-472` (commit `a994143`, 2026-10-30).
+**Status: Dikerjakan (diperbarui ke Opsi A pada Audit Keamanan Ronde 4, `754f7d1`).** `activate_user` mengembalikan `invitation_url` (`aios_v1/api/control.py:179,187`) yang dinormalisasi via `_normalize_invitation_url` (`aios_v1/setup.py:537-565`); dialog salin tautan undangan tersedia di `admin/src/App.vue:175-189, 276-284` (`control_plane.py:396` meneruskan `invitation_url` tanpa rewrite ke `base_url`).
 
-**Kondisi:** `aios_v1/api/control.py:135-164` — `activate_user(user, status)` hanya mengembalikan `{"ok": True, "user": user, "aios_status": status}`.
+**Kondisi:** `aios_v1/api/control.py:135-164` — `activate_user(user, status)` awalnya hanya mengembalikan `{"ok": True, "user": user, "aios_status": status}`.
 
 **Dampak:** client tidak menerima apa pun; `PendingView.vue` menjanjikan tautan yang tidak pernah dibuat.
 
-**Rencana:** panggil `User._reset_password(send_email=False)` (`frappe/core/doctype/user/user.py`), yang mengembalikan `get_url("/update-password?key=...")`; kembalikan sebagai `invitation_url`; tampilkan di `/aios-admin` dengan tombol salin.
+**Rencana (Opsi A):** panggil `User._reset_password(send_email=False)` (`frappe/core/doctype/user/user.py`), lalu normalisasi lewat `_normalize_invitation_url` (`aios_v1/setup.py:537-565`: memakai `aios_public_url` bila diset, di produksi membuang port selain 80/443, di dev mengembalikan URL relatif `/update-password?key=...` tanpa port backend `http_port`/`webserver_port`); kembalikan sebagai `invitation_url`; tampilkan di `/aios-admin` dengan tombol salin. Halaman `/update-password` dilayani langsung di Ekasa Desk (`UpdatePasswordView.vue`, route `/update-password`).
 
-**Catatan resmi:** `_reset_password` berawalan underscore tetapi dipakai Frappe sendiri (`send_welcome_mail_to_user`). Satu-satunya API publik setara, `reset_password(user)`, selalu mengirim email sehingga tidak cocok untuk fase manual. Karena itu pakai `_reset_password` + **satu test kontrak** yang gagal bila signature berubah saat upgrade Frappe. Halaman `/update-password` dan penyimpanan password sepenuhnya resmi Frappe. Hash key disimpan di `User.reset_password_key`; tautan sekali pakai.
+**Catatan resmi:** `_reset_password` berawalan underscore tetapi dipakai Frappe sendiri (`send_welcome_mail_to_user`). Satu-satunya API publik setara, `reset_password(user)`, selalu mengirim email sehingga tidak cocok untuk fase manual. Karena itu pakai `_reset_password` + **satu test kontrak** yang gagal bila signature berubah saat upgrade Frappe. Penyimpanan password tetap lewat primitif resmi Frappe; hash key disimpan di `User.reset_password_key`; tautan sekali pakai.
 
 ---
 
@@ -173,8 +176,11 @@ Masih ada user utuh `route-b@example.test` di `aios-4a1-check.localhost`.
 
 ## R. Risiko yang dicatat
 
-- **R1 — Endpoint guest tanpa verifikasi email.** Hanya `rate_limit`. Siapa pun bisa mendaftarkan email orang lain atau membanjiri `Lead`. Mitigasi PoC: konfirmasi manual `AIOS Admin` sebelum site dibuat. Perlu ditinjau ulang sebelum registrasi dibuka publik.
-- **R2 — Outgoing `Email Account`.** Site klien baru belum punya; email Frappe (welcome/reset) tidak akan terkirim. Fase manual mengirim tautan lewat kanal sendiri.
+- **`Risiko R1` — Endpoint guest tanpa verifikasi email.** Hanya `rate_limit`. Siapa pun bisa mendaftarkan email orang lain atau membanjiri `Lead`. Mitigasi PoC: konfirmasi manual `AIOS Admin` sebelum site dibuat. Perlu ditinjau ulang sebelum registrasi dibuka publik.
+- **`Risiko R2` — Outgoing `Email Account` (site klien baru).** Site klien baru belum punya; email Frappe (welcome/reset) tidak akan terkirim. Fase manual mengirim tautan lewat kanal sendiri.
+- **`Risiko R3` — Tool calling `DeepSeek-R1 (legacy deepseek-reasoner)` tanpa penjaga runtime (`2e7ec23`).** Tidak ada blokir runtime di `llm_client.py`, `aios_setting.py`, atau `base_manager.py` bila `DeepSeek-R1 (legacy deepseek-reasoner)` dipasangkan dengan pengiriman `tools`. Mitigasi sementara: keputusan dokumentasi/operasional — dilarang mengonfigurasi `DeepSeek-R1 (legacy deepseek-reasoner)` untuk agent ber-tool hingga guard atau dukungan H1 dibuat.
+- **`Risiko R4` — Keterbatasan hold 1-turn untuk `sinyal rule prompt_injection (high)` / Temuan 20 (`42d5d2a`).** `aios_hold_draft_creation` dibersihkan di blok `finally` akhir `process_message` (`dispatch.py:714-718`) dan `erpnext_action_drafts.py:94-98` tidak membaca `AIOS Conversation Flag` `Open`. Bila serangan `Prompt Injection` di turn N diikuti konfirmasi jinak di turn N+1, penahanan draf ini tidak lagi aktif (bergantung pada guard lapis lain seperti kunci harga/item/konfirmasi staf).
+- **`Risiko R5` — Penundaan upgrade `pypdf` (`6.15.0`) hingga Frappe v16 sebelum go-live (`969d11d`).** `pypdf>=6.15.0` dipertahankan bersama `defusedxml==0.7.1` demi kompatibilitas lingkungan; paparan bug/CVE parser PDF perlu ditutup lewat upgrade bersama Frappe v16 sebelum produksi.
 
 ---
 
@@ -233,10 +239,10 @@ Masih ada user utuh `route-b@example.test` di `aios-4a1-check.localhost`.
 Memetakan **Flow Utama langkah 6** (`docs/00` §1.1: "Client memakai app" / Ekasa Desk). Catatan ringkas; detail normatif ada di `docs/02`, `docs/04` Alur 3, `docs/08` §10.
 
 - **Dihapus:** `aios_v1/api/dispatcher.py`, `aios_v1/lib/auth.py`, hook `before_request` (`hooks.py`), cookie `aios_session` + `cookie_to_set/clear`, CORS manual (`add_cors_headers`).
-- **17 method** whitelisted di `/api/method/aios_v1.api.<module>.<method>`: `branches.list_branches`; `monitoring.usage_summary|usage_by_company|usage_by_branch`; `chat.parse_pdf|upload_file|list_conversations|get_conversation|stream_chat`; `connector.list_threads|list_flags|close_flag|list_orders|review_order|create_link_token|get_link_status|unlink_telegram`.
+- **Baseline endpoint:** awal Fase 1 mencatat **17 method** whitelisted di `/api/method/aios_v1.api.<module>.<method>`: `branches.list_branches`; `monitoring.usage_summary|usage_by_company|usage_by_branch` (`usage_by_company` dan `usage_by_branch` melalui `_require_client_user` di `aios_v1/api/monitoring.py:86-106` mewajibkan `company_id` non-kosong & user `AIOS Client` aktif tanpa fallback `clients[0]` per `Audit-R2 [SEC-K8]`); `chat.parse_pdf|upload_file|list_conversations|get_conversation|stream_chat`; `connector.list_threads|list_flags|close_flag|list_orders|review_order|create_link_token|get_link_status|unlink_telegram`. *(Pembaruan AST `HEAD 2e7ec23`, 30 Nov 2026: total endpoint whitelisted kini **72 endpoint** — `61` `@frappe.whitelist` + `11` `@_safe_api_errors` di `aios_v1/api/desktop.py:102`, ditambah `report_guard.py:18` via `override_whitelisted_methods`.)*
 - **6 rute dihapus tanpa pengganti:** `api/auth/me`, `api/auth/login`, `api/auth/register`, `api/payment/status`, `api/payment/checkout`, `api/connector/health`. Logout = `/api/method/logout` bawaan (bukan `/api/auth/logout`).
 - **Kontrak tamu berubah:** 401 (dispatcher) → **403** (`frappe.PermissionError` lewat `is_whitelisted`); POST wajib `X-Frappe-CSRF-Token` (`frappe/auth.py::validate_csrf_token`).
-- **E1:** `frappe.set_user("Administrator")` di `confirm_draft_cash_payment` dibungkus save/restore `frappe.local.session` (sid + data + `form_dict`) agar sesi login tidak rusak.
+- **E1:** `frappe.set_user("Administrator")` di `confirm_draft_cash_payment` (`@frappe.whitelist(methods=["POST"])` per `Audit-R1 [SEC-K2]`, `draft_manager.py:1563`) dibungkus save/restore `frappe.local.session` (sid + data + `form_dict`) agar sesi login tidak rusak.
 - **SSE-1:** `stream_chat` mengembalikan `werkzeug.wrappers.Response` ber-generator lewat *Response passthrough* resmi Frappe, header `Cache-Control: no-cache, no-transform`, `Connection: keep-alive`, `X-Accel-Buffering: no`; generator commit sendiri. Menggantikan `/api/chat/<branch>/stream`.
 - **Monitoring:** gate `_is_admin` (`aios_v1/permissions.py`) = Administrator + role `AIOS Admin`; **System Manager tidak lagi diizinkan** (pengetatan).
 - **CORS:** manual dihapus; produksi memakai `allow_cors` resmi di `site_config`. **Masih TERBUKA:** saat ini hanya origin DEV (`http://localhost:5173`, `http://aios-client1.localhost:5173`); **belum ada domain frontend produksi** dan `bench set-config` dijalankan Ten di environment writable. Domain produksi menyusul keputusan Ten — jangan mengarang domain.
@@ -264,6 +270,13 @@ Memetakan **Flow Utama langkah 6** (`docs/00` §1.1: "Client memakai app" / Ekas
      - `frontend/src/components/windows/AboutWindow.vue:27` dan `frontend/src/views/LoginView.vue:51` masih memuat teks statis `Ekasa Desk`. *(Catatan: `frontend/index.html` serta `DomainWindow.vue` & `SearchFlyout.vue` sudah diselesaikan pada `3601dc8`.)*
   4. **Catatan kecil 18 Nov & server testing:** tombol *"Tanya agent"* pada modul `Journal Entry`, hasil `Ctrl+K` yang memunculkan `GL Entry`, serta kondisi server testing Ekasa (belum terverifikasi ulang sejak 16 Nov 2026).
   5. **Verifikasi visual pengaturan Telegram saat Sales mati:** catatan "Fitur ini hanya tersedia untuk bidang Sales" beserta tombol Hubungkan/Salin/Buka yang nonaktif di tab Konektor baru bisa dikonfirmasi di layar oleh Ten (backend terverifikasi runtime: `create_link_token` ditolak tanpa token tercipta; status tautan terbaca; putus tautan berhasil).
+  6. **Backlog tindak lanjut teknis pasca-Audit Keamanan Ronde 1–5 (26–30 Nov 2026) (baseline AST 72 endpoint pada `HEAD 2e7ec23`, menggantikan baseline 17 method Fase 1):**
+     1. **`Audit-R1 [SEC-K3]` parsial (`pet.ts` & `session.ts`):** `usePetStore` (`frontend/src/stores/pet.ts:127-503`) dan `lockError`/`blockedMessage` (`session.ts:48,56`) belum ikut di-reset pada `logout()`.
+     2. **`Audit-R1/R2 [SEC-K5]` & `[SEC-K11]` parsial (`setup.py` & `desktop.py`):** `validate_aios_status` (`setup.py:589`, `auth_hooks`) & `_require_active_client` (`desktop.py:141`) masih melempar `"Akun belum aktif"` (hanya `on_login` yang memakai `"Invalid login credentials"`), dan `sync_aios_status_enabled` (`setup.py:371`) masih melewatkan status kosong.
+     3. **`Audit-R2 [SEC-K9]` parsial (`erpnext_action_drafts.py:479`):** filter `["like", f"%{clean_id}%"]` belum memakai `_escape_like` (termitigasi cek exact match di `:491`).
+     4. **Undangan admin (`admin/src/App.vue:276-284`):** belum memakai formatter URL relatif `formatInvitationUrl` seperti `SettingsWindow.vue:463-471`.
+     5. **Inventaris endpoint (baseline AST 72 endpoint):** 12 dari 72 endpoint whitelisted masih tanpa `methods=`, dan belum ada test AST otomatis yang mengunci angka baseline `72`.
+     6. **Test ekspektasi lama:** `aios_v1/tests/test_authz_user_isolation.py:191` (masih assert `erp_company_query_conditions("Guest", "Item") == ""`, berlawanan dengan `permissions.py:113`) dan `aios_v1/tests/test_auth_switch_contract.py:25` (masih cek substring exact `"@frappe.whitelist(allow_guest=True)"` terhadap `auth.py:34-36`).
 
 ---
 
@@ -276,6 +289,8 @@ Saat dokumen ini dibuat (diperbarui 2026-11-09):
 - Site aktif: `aios-v16.localhost` (developer), `aios-client1.localhost` (klien aktif), `ekasa-logbook.localhost` (di luar catatan ini); `aios-4a1-check.localhost` sudah tidak ada di disk
 - `aios_site_role` sudah diset `"developer"` di `sites/aios-v16.localhost/site_config.json`; site klien tanpa kunci (fail-closed)
 - Registry `AIOS Managed Site`: 1 record aktif `aios-client1.localhost` (`base_url: http://aios-client1.localhost:8001/`, `status: Active`, `contact_email: tenshigemini1308@gmail.com`); record lama `aios-4a1-check.localhost` telah dihapus (2026-11-09)
+- **Aturan migrate kedua site (dipindahkan dari `docs/aturan-aios.md`, Ten, 2026-11-19):** tiap kali `migrate`, wajib dijalankan di site dev (`aios-v16.localhost`) DAN site client (`aios-client1.localhost`) — jangan hanya satu site.
+- **Aturan simulasi & cek live (dipindahkan dari `docs/aturan-aios.md`):** simulasi tulis/approve HANYA dijalankan di site tanpa token `aios-v16.localhost`; cek ke `aios-client1.localhost` hanya query read-only. Hasil cek live TIDAK dibersihkan (menjadi arsip); yang dibersihkan hanya data `tests_`.
 
 ---
 

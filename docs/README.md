@@ -94,3 +94,14 @@ Folder `docs/` ini memuat spesifikasi produk, arsitektur teknis, tata kelola *Si
 - **[Plan Lapis B — Purchasing & Branding Finto OS/Fino](./superpowers/plans/2026-11-19-lapis-b-purchasing.md)** — *plan eksekusi*
   - Rincian Batch 1 (Purchase Order, Purchase Receipt, Supplier Quotation) dan Batch 2 (Branding Finto OS/Fino) + Agent Purchasing Opsi A.
 
+## Konvensi Pemisahan 6 Istilah
+
+Untuk mencegah tabrakan istilah lintas dokumen (rincian penuh di [`00 — Target PoC` §5 Glossary](./00-poc-target.md#5-glossary)):
+
+1. **Kode `K1–K12`:** Dilarang menulis `K1..K12` mentah; pisahkan menjadi `Audit-R1/R2 [SEC-K1..K11]`, `Sales-Proaktif [SALES-K1..K12]`, dan `Fondasi-Higienitas [HYG-K1..K11]`.
+2. **Penomoran `"Ronde"`:** Selalu tulis lengkap `Audit Keamanan Ronde 1–5 (26–30 Nov 2026)` vs `Unifikasi Pola Tampilan UI Ronde 1–7 (25–26 Nov 2026)`.
+3. **Label `R1`:** Gunakan `Risiko R1`–`Risiko R5` di `docs/09` §0/§R, dan tulis utuh `DeepSeek-R1 (legacy deepseek-reasoner)` untuk model LLM.
+4. **Gabungan Sales vs Push Draf:** Gunakan `Ringkasan Pemindaian Proaktif Sales (build_proactive_summary)` vs `Coalescing Push Telegram Draf Pesanan (Opsi 2A, jendela 5 menit)` (jangan memakai `"ringkasan gabungan"` untuk Opsi 2A).
+5. **Istilah `"injeksi"`:** Gunakan `Penyuntikan Paksa (Server-Side Binding) allowed_company/user_id` untuk konteks `execute_tool`, dan tulis utuh `Prompt Injection` / `Anti-Prompt-Injection` / `sinyal rule prompt_injection (high)` untuk serangan/guard LLM.
+6. **Istilah `"server-side"`:** Selalu sertakan objeknya: `Validasi Snapshot before & ALLOWED_DRAFT_DOCTYPES (H4)`, `Proyeksi Katalog Cabang Publik (list_branches)`, `Pratinjau .xlsx Server-Side (openpyxl+defusedxml, Ronde 3)`, dan `Verifikasi Konfirmasi Eksplisit & Tantangan Snapshot draft_hash 2-Langkah di Server (Ronde 5 P0)`.
+
