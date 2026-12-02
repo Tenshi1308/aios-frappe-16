@@ -774,7 +774,12 @@ def validate_and_lock_sales_create_data(
                     f"Field item berikut tidak diizinkan untuk tamu: {', '.join(disallowed_itm)}.",
                 )
             item_code = str(itm.get("item_code") or "").strip()
-            if not item_code or not frappe.db.exists("Item", item_code):
+            if not item_code:
+                raise DraftExecutionError(
+                    "ITEM_CODE_REQUIRED",
+                    "Field 'item_code' wajib diisi pada setiap baris 'items' menggunakan kode produk resmi dari katalog.",
+                )
+            if not frappe.db.exists("Item", item_code):
                 raise DraftExecutionError("ITEM_NOT_FOUND", f"Produk '{item_code}' tidak ditemukan.")
             item_flags = frappe.db.get_value(
                 "Item", item_code, ["disabled", "is_sales_item"], as_dict=True

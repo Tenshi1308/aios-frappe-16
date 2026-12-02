@@ -66,8 +66,16 @@ from aios_v1.lib.tool_registry import ai_tool, get_tool_context
                         "type": "object",
                         "additionalProperties": True,
                         "properties": {
+                            "item_code": {
+                                "type": "string",
+                                "description": "Kode produk resmi (item_code) dari katalog ERPNext, wajib diisi untuk setiap item",
+                            },
                             "qty": {"type": "number", "exclusiveMinimum": 0},
                             "rate": {"type": "number", "minimum": 0},
+                            "delivery_date": {
+                                "type": "string",
+                                "description": "Tanggal pengiriman item (format YYYY-MM-DD)",
+                            },
                         },
                     },
                 }
