@@ -343,12 +343,14 @@ def erpnext_action_draft_create(
         validate_data_fields(target_meta, draft_data)
         if target_meta.has_field("company"):
             draft_data["company"] = company
-        if doctype in {"Sales Order", "Quotation"}:
+        if is_guest:
+            payload["created_by_guest"] = True
+        if doctype in {"Sales Order", "Quotation"} and not is_guest:
             try:
                 validate_and_lock_sales_create_data(
                     doctype,
                     draft_data,
-                    is_guest=is_guest,
+                    is_guest=False,
                     company=company,
                 )
             except DraftExecutionError as exc:
@@ -357,18 +359,9 @@ def erpnext_action_draft_create(
                     exc=exc,
                     context=f"doctype={doctype}; guest={is_guest}; code={exc.code}",
                 )
-                if is_guest:
-                    return safe_error(
-                        f"{exc} Draf BELUM dibuat. Periksa ulang kode dan harga produk dari katalog resmi "
-                        "lalu coba perbaiki satu kali jika keliru, atau minta perbaikan data pelanggan secara jujur. "
-                        "Dilarang mengatakan kendala teknis atau menjanjikan proses manual.",
-                        exc.code,
-                    )
                 raise
-        if is_guest:
-            payload["created_by_guest"] = True
         payload["data"] = draft_data
-        if doctype in {"Sales Order", "Quotation"}:
+        if doctype in {"Sales Order", "Quotation"} and not is_guest:
             snap_summary = _build_draft_summary(None, payload, action="approve")
             payload["approved_snapshot"] = {
                 "requested_customer": snap_summary.get("requested_customer", ""),
@@ -443,6 +436,16 @@ def erpnext_action_draft_create(
             effective_is_separate_order = True
 
     if is_guest and action_type == "CREATE" and doctype in {"Sales Order", "Quotation"}:
+        preview_data, preview_err = _match_guest_catalog_items_for_preview(
+            doctype=doctype,
+            draft_data=draft_data,
+            conversation_id=tool_context.get("conversation_id"),
+            guest_chat_id=guest_chat_id,
+        )
+        if preview_err:
+            return preview_err
+        draft_data = preview_data
+        payload["data"] = draft_data
         guest_summary = _build_draft_summary(None, payload, action="approve")
         halt_resp = _verify_or_issue_guest_create_confirmation(
             guest_chat_id=guest_chat_id,
@@ -456,6 +459,47 @@ def erpnext_action_draft_create(
         )
         if halt_resp:
             return halt_resp
+
+        # Validasi keras & penguncian hanya berjalan di Langkah 2 sesudah gerbang konfirmasi lolos.
+        try:
+            validate_and_lock_sales_create_data(
+                doctype,
+                draft_data,
+                is_guest=True,
+                company=company,
+            )
+        except DraftExecutionError as exc:
+            log_exception(
+                "AIOS Draft Create Validation Rejected",
+                exc=exc,
+                context=f"doctype={doctype}; guest=True; step=2; code={exc.code}",
+            )
+            return safe_error(
+                f"STATUS: BELUM TERCATAT (BELUM ADA NOMOR DRAF). {exc} "
+                "Sampaikan kendala ini dengan jujur kepada pelanggan tanpa meminta 'Setuju' lagi.",
+                exc.code,
+            )
+        payload["data"] = draft_data
+        snap_summary = _build_draft_summary(None, payload, action="approve")
+        payload["approved_snapshot"] = {
+            "requested_customer": snap_summary.get("requested_customer", ""),
+            "resolved_customer": snap_summary.get("resolved_customer", ""),
+            "resolved_customer_name": snap_summary.get("resolved_customer_name", ""),
+            "matched_existing_customer": bool(snap_summary.get("matched_existing_customer")),
+            "customer_redirected": bool(snap_summary.get("customer_redirected")),
+            "gross_total": snap_summary.get("gross_total"),
+            "discount_amount": snap_summary.get("discount_amount"),
+            "additional_discount_percentage": snap_summary.get("additional_discount_percentage"),
+            "base_total": snap_summary.get("base_total"),
+            "formatted_base_total": snap_summary.get("formatted_base_total"),
+            "tax_amount": snap_summary.get("tax_amount"),
+            "formatted_tax_amount": snap_summary.get("formatted_tax_amount"),
+            "grand_total": snap_summary.get("total"),
+            "total": snap_summary.get("total"),
+            "formatted_total": snap_summary.get("formatted_total"),
+            "currency": snap_summary.get("currency"),
+            "taxes_and_charges": snap_summary.get("taxes_and_charges", ""),
+        }
 
     draft_owner = None
     if is_guest:
@@ -721,26 +765,228 @@ def _guest_create_confirm_cache_key(guest_chat_id: str, conversation_id: str | N
     return f"aios_tg_guest_create_confirm:{scope_chat}:{scope_conv}"
 
 
+def _suggest_guest_catalog_items(
+    raw_query: str,
+    conversation_id: str | None,
+    guest_chat_id: str = "",
+    limit: int = 5,
+) -> list[dict]:
+    """Cari kandidat produk aktif di Item master untuk petunjuk perbaikan kode resmi."""
+    if not frappe.db.exists("DocType", "Item"):
+        return []
+    items = frappe.get_all(
+        "Item",
+        filters={"disabled": 0, "is_sales_item": 1},
+        fields=["item_code", "item_name"],
+        order_by="item_name asc",
+        limit_page_length=100,
+    )
+    if not items:
+        return []
+    user_msgs = _conversation_user_messages_since_current_order(conversation_id, guest_chat_id)
+    tokens = {
+        tok
+        for tok in re.findall(r"[a-z0-9]{2,}", f"{raw_query} {' '.join(user_msgs)}".lower())
+        if tok not in {"itm", "item", "pcs", "unit", "mau", "beli", "pesan", "order"}
+    }
+    scored: list[tuple[int, dict]] = []
+    for row in items:
+        code = str(row.get("item_code") or "").strip()
+        name = str(row.get("item_name") or "").strip()
+        hay = f"{code} {name}".lower()
+        score = sum(1 for tok in tokens if tok in hay)
+        if score > 0:
+            scored.append((score, {"item_code": code, "item_name": name}))
+    scored.sort(key=lambda pair: (-pair[0], pair[1]["item_name"]))
+    if scored:
+        return [pair[1] for pair in scored[:limit]]
+    return [{"item_code": str(r.get("item_code") or ""), "item_name": str(r.get("item_name") or "")} for r in items[:limit]]
+
+
+def _match_guest_catalog_items_for_preview(
+    *,
+    doctype: str,
+    draft_data: dict,
+    conversation_id: str | None,
+    guest_chat_id: str = "",
+) -> tuple[dict, dict | None]:
+    """Pencocokan katalog ringan di Langkah 1 agar kode produk resmi tervalidasi sebelum gerbang."""
+    from aios_v1.lib.draft_manager import (
+        FORBIDDEN_SALES_CREATE_FIELDS,
+        FORBIDDEN_SALES_ITEM_FIELDS,
+        GUEST_ALLOWED_QUOTATION_FIELDS,
+        GUEST_ALLOWED_SALES_ITEM_FIELDS,
+        GUEST_ALLOWED_SALES_ORDER_FIELDS,
+        STANDARD_SELLING_PRICE_LIST,
+        _lookup_official_item_price,
+    )
+
+    preview = dict(draft_data)
+    forbidden_top = sorted(k for k in preview if k in FORBIDDEN_SALES_CREATE_FIELDS)
+    if forbidden_top:
+        return preview, safe_error(
+            f"STATUS: BELUM TERCATAT. Field berikut tidak diizinkan dalam draf {doctype}: {', '.join(forbidden_top)}.",
+            "FIELD_FORBIDDEN_IN_DRAFT",
+        )
+    allowed_top = GUEST_ALLOWED_SALES_ORDER_FIELDS if doctype == "Sales Order" else GUEST_ALLOWED_QUOTATION_FIELDS
+    disallowed_top = sorted(k for k in preview if k not in allowed_top)
+    if disallowed_top:
+        return preview, safe_error(
+            f"STATUS: BELUM TERCATAT. Field berikut tidak diizinkan untuk draf tamu {doctype}: {', '.join(disallowed_top)}.",
+            "GUEST_FIELD_NOT_ALLOWED",
+        )
+    req_pl = str(preview.get("selling_price_list") or STANDARD_SELLING_PRICE_LIST).strip()
+    if req_pl != STANDARD_SELLING_PRICE_LIST:
+        return preview, safe_error(
+            f"STATUS: BELUM TERCATAT. Draf tamu hanya diizinkan menggunakan daftar harga '{STANDARD_SELLING_PRICE_LIST}'.",
+            "PRICE_LIST_NOT_ALLOWED",
+        )
+    preview["selling_price_list"] = STANDARD_SELLING_PRICE_LIST
+
+    raw_items = preview.get("items")
+    if not isinstance(raw_items, list) or not raw_items:
+        return preview, safe_error(f"STATUS: BELUM TERCATAT. Daftar item wajib diisi pada draf tamu {doctype}.", "ITEMS_REQUIRED")
+
+    matched_items = []
+    for raw_itm in raw_items:
+        if not isinstance(raw_itm, dict):
+            return preview, safe_error("STATUS: BELUM TERCATAT. Baris item pada draf tidak valid.", "INVALID_ITEM_ROW")
+        itm = dict(raw_itm)
+        forbidden_itm = sorted(k for k in itm if k in FORBIDDEN_SALES_ITEM_FIELDS)
+        if forbidden_itm:
+            return preview, safe_error(
+                f"STATUS: BELUM TERCATAT. Field item berikut tidak diizinkan dalam draf {doctype}: {', '.join(forbidden_itm)}.",
+                "FIELD_FORBIDDEN_IN_DRAFT",
+            )
+        disallowed_itm = sorted(k for k in itm if k not in GUEST_ALLOWED_SALES_ITEM_FIELDS)
+        if disallowed_itm:
+            return preview, safe_error(
+                f"STATUS: BELUM TERCATAT. Field item berikut tidak diizinkan untuk tamu: {', '.join(disallowed_itm)}.",
+                "GUEST_ITEM_FIELD_NOT_ALLOWED",
+            )
+        raw_code = str(itm.get("item_code") or "").strip()
+        if not raw_code:
+            return preview, safe_error(
+                "STATUS: BELUM TERCATAT. Field 'item_code' wajib diisi pada setiap baris 'items' menggunakan kode produk resmi dari katalog.",
+                "ITEM_CODE_REQUIRED",
+            )
+        matched_row = frappe.db.get_value(
+            "Item",
+            {"item_code": raw_code, "disabled": 0, "is_sales_item": 1},
+            ["item_code", "item_name"],
+            as_dict=True,
+        )
+        if not matched_row:
+            by_name = frappe.get_all(
+                "Item",
+                filters={"item_name": raw_code, "disabled": 0, "is_sales_item": 1},
+                fields=["item_code", "item_name"],
+                limit_page_length=2,
+            )
+            if len(by_name) == 1:
+                matched_row = by_name[0]
+        if not matched_row:
+            suggestions = _suggest_guest_catalog_items(raw_code, conversation_id, guest_chat_id)
+            hint_lines = ", ".join(f"{s['item_code']} ({s['item_name']})" for s in suggestions)
+            hint_suffix = f" Kode produk resmi yang tersedia: {hint_lines}." if hint_lines else ""
+            return preview, safe_error(
+                f"STATUS: BELUM TERCATAT (BELUM ADA NOMOR DRAF). Draf BELUM dibuat. Produk dengan kode '{raw_code}' tidak ditemukan di katalog aktif."
+                f"{hint_suffix} Perbaiki item_code menggunakan kode resmi di atas lalu panggil ulang Langkah 1 (confirmed=false); jangan meminta 'Setuju' sebelum ringkasan resmi terbentuk. "
+                "Dilarang mengatakan kendala teknis atau menjanjikan proses manual.",
+                "ITEM_NOT_FOUND",
+            )
+
+        official_code = str(matched_row["item_code"])
+        qty = float(itm.get("qty") or 0)
+        if qty <= 0:
+            return preview, safe_error(
+                f"STATUS: BELUM TERCATAT. Jumlah untuk produk '{official_code}' harus lebih besar dari 0.",
+                "INVALID_QTY",
+            )
+        official_rate = _lookup_official_item_price(official_code, STANDARD_SELLING_PRICE_LIST)
+        if official_rate is None or official_rate <= 0:
+            return preview, safe_error(
+                f"STATUS: BELUM TERCATAT. Harga jual resmi ({STANDARD_SELLING_PRICE_LIST}) untuk produk '{official_code}' belum tersedia.",
+                "ITEM_PRICE_NOT_FOUND",
+            )
+        supplied_rate = itm.get("rate")
+        if supplied_rate is not None:
+            try:
+                supplied_val = float(supplied_rate)
+            except (TypeError, ValueError) as exc:
+                log_exception("AIOS Guest Preview Rate Parse", exc=exc, context=f"item={official_code}")
+                return preview, safe_error(f"STATUS: BELUM TERCATAT. Harga produk '{official_code}' tidak valid.", "INVALID_ITEM_RATE")
+            if abs(supplied_val - float(official_rate)) > 0.01:
+                return preview, safe_error(
+                    f"STATUS: BELUM TERCATAT. Harga produk '{official_code}' tidak sesuai harga katalog resmi ({STANDARD_SELLING_PRICE_LIST}).",
+                    "ITEM_RATE_MISMATCH",
+                )
+        itm["item_code"] = official_code
+        itm["rate"] = float(official_rate)
+        matched_items.append(itm)
+
+    preview["items"] = matched_items
+    return preview, None
+
+
 def _compute_guest_create_snapshot_hash(
     payload: dict,
     summary: dict,
     replace_pending_order: bool,
     is_separate_order: bool,
 ) -> str:
-    """Compute SHA-256 snapshot hash over locked guest order payload and summary."""
+    """Compute SHA-256 snapshot hash over normalized core business facts (excluding reason)."""
+    raw_items = summary.get("items") or (payload.get("data") or {}).get("items") or []
+    norm_items = sorted(
+        (
+            {
+                "item_code": str(i.get("item_code") or "").strip(),
+                "qty": round(float(i.get("qty") or 0), 6),
+                "rate": round(float(i.get("rate") or 0), 2),
+            }
+            for i in raw_items
+            if isinstance(i, dict)
+        ),
+        key=lambda x: (x["item_code"], x["qty"], x["rate"]),
+    )
+    raw_cinfo = payload.get("customer_info") if isinstance(payload.get("customer_info"), dict) else {}
+    norm_cinfo = {
+        "customer_type": str(raw_cinfo.get("customer_type") or "").strip(),
+        "customer_name": " ".join(str(raw_cinfo.get("customer_name") or "").strip().lower().split()),
+        "mobile_no": _normalize_guest_mobile(raw_cinfo.get("mobile_no") or ""),
+        "address": " ".join(str(raw_cinfo.get("address") or "").strip().lower().split()),
+        "contact_person": " ".join(str(raw_cinfo.get("contact_person") or "").strip().lower().split()),
+        "payment_method": str(raw_cinfo.get("payment_method") or "").strip(),
+    }
+    delivery_date = str((payload.get("data") or {}).get("delivery_date") or summary.get("delivery_date") or "").strip()
     canonical = {
-        "doctype": payload.get("doctype"),
-        "data": payload.get("data"),
-        "customer_info": payload.get("customer_info"),
-        "reason": payload.get("reason") or "",
-        "summary_base_total": summary.get("base_total"),
-        "summary_tax_amount": summary.get("tax_amount"),
-        "summary_total": summary.get("total"),
+        "doctype": str(payload.get("doctype") or "").strip(),
+        "items": norm_items,
+        "delivery_date": delivery_date,
+        "customer_info": norm_cinfo,
+        "summary_base_total": round(float(summary.get("base_total") or 0), 2),
+        "summary_tax_amount": round(float(summary.get("tax_amount") or 0), 2),
+        "summary_total": round(float(summary.get("total") or 0), 2),
         "replace_pending_order": bool(replace_pending_order),
         "is_separate_order": bool(is_separate_order),
     }
     encoded = json.dumps(canonical, sort_keys=True, default=str).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+def _format_official_items_inline(summary: dict) -> str:
+    items = summary.get("items") or []
+    parts = []
+    for itm in items:
+        if not isinstance(itm, dict):
+            continue
+        code = str(itm.get("item_code") or "").strip()
+        name = str(itm.get("item_name") or code).strip()
+        qty = itm.get("qty") or 1
+        qty_str = str(int(qty)) if float(qty).is_integer() else str(qty)
+        if code:
+            parts.append(f"{code} ({name} x{qty_str})")
+    return ", ".join(parts)
 
 
 def _verify_or_issue_guest_create_confirmation(
@@ -762,6 +1008,12 @@ def _verify_or_issue_guest_create_confirmation(
     )
     confirmed_flag = _parse_bool_flag(confirmed)
     tok = str(confirmation_token or "").strip()
+    official_items_text = _format_official_items_inline(summary)
+    items_hint = f" Kode produk resmi (salin persis di Langkah 2): {official_items_text}." if official_items_text else ""
+    status_prefix = (
+        "STATUS: BELUM TERCATAT (BELUM ADA NOMOR DRAF — DRAF BELUM DIBUAT). "
+        "Nomor draf resmi (DRF-...) hanya ada sesudah Langkah 2 berhasil."
+    )
 
     def _issue() -> dict:
         raw_token = frappe.generate_hash(length=12)
@@ -785,11 +1037,14 @@ def _verify_or_issue_guest_create_confirmation(
             "executed": False,
             "confirmation_token": raw_token,
             "doctype": payload.get("doctype"),
+            "official_items": official_items_text,
             "summary": summary,
             "message": (
-                "Draf BELUM dibuat. Tampilkan satu Ringkasan Pemesanan lengkap (termasuk Harga Dasar, "
+                f"{status_prefix}{items_hint} "
+                "Tampilkan satu Ringkasan Pemesanan lengkap (kode produk resmi, Harga Dasar, "
                 "PPN 11%, Total, data pemesan, tanggal pengiriman, dan ketentuan pembayaran Cash) "
-                "kepada pelanggan lalu tunggu konfirmasi eksplisit ('Setuju' atau 'Ya') pada pesan berikutnya."
+                "kepada pelanggan lalu tunggu konfirmasi eksplisit ('Setuju' atau 'Ya') pada pesan berikutnya. "
+                "DILARANG menyatakan pesanan sudah tercatat sebelum nomor DRF-... terbit."
             ),
         }
 
@@ -802,6 +1057,10 @@ def _verify_or_issue_guest_create_confirmation(
 
     stored_hash = str(challenge.get("snapshot_hash") or "")
     if not stored_hash or not hmac.compare_digest(stored_hash, snapshot_hash):
+        log_exception(
+            "AIOS Guest Draft Confirm Snapshot Changed",
+            context=f"chat={guest_chat_id}; conv={conversation_id}",
+        )
         frappe.cache().delete_value(cache_key)
         return _issue()
 
@@ -822,10 +1081,13 @@ def _verify_or_issue_guest_create_confirmation(
                 "requires_confirmation": True,
                 "executed": False,
                 "doctype": payload.get("doctype"),
+                "official_items": official_items_text,
                 "summary": summary,
                 "message": (
+                    f"{status_prefix}{items_hint} "
                     "Tampilkan ringkasan pemesanan lengkap ini ke pelanggan dan tunggu balasan "
-                    "konfirmasi eksplisit ('Setuju' atau 'Ya') pada pesan berikutnya sebelum membuat draf."
+                    "konfirmasi eksplisit ('Setuju' atau 'Ya') pada pesan berikutnya sebelum membuat draf. "
+                    "DILARANG menyatakan pesanan sudah tercatat sebelum nomor DRF-... terbit."
                 ),
             }
         confirmed_ok, verdict = _is_explicit_user_confirmation(latest_msg_content, "create")
@@ -839,7 +1101,10 @@ def _verify_or_issue_guest_create_confirmation(
                     "executed": False,
                     "doctype": payload.get("doctype"),
                     "summary": summary,
-                    "message": "Pembuatan draf dibatalkan atau ditunda sesuai balasan pelanggan.",
+                    "message": (
+                        f"{status_prefix} "
+                        "Pembuatan draf dibatalkan atau ditunda sesuai balasan pelanggan."
+                    ),
                 }
             return {
                 "status": "CONFIRMATION_REQUIRED",
@@ -847,10 +1112,13 @@ def _verify_or_issue_guest_create_confirmation(
                 "requires_confirmation": True,
                 "executed": False,
                 "doctype": payload.get("doctype"),
+                "official_items": official_items_text,
                 "summary": summary,
                 "message": (
+                    f"{status_prefix}{items_hint} "
                     "Balasan pelanggan belum memuat konfirmasi eksplisit. Minta pelanggan mengonfirmasi "
-                    "ulang secara eksplisit dengan menjawab 'Setuju' atau 'Ya' sebelum membuat draf."
+                    "ulang secara eksplisit dengan menjawab 'Setuju' atau 'Ya' sebelum membuat draf. "
+                    "DILARANG menyatakan pesanan sudah tercatat sebelum nomor DRF-... terbit."
                 ),
             }
     elif not tok:

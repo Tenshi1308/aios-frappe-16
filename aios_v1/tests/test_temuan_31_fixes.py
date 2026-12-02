@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from unittest.mock import patch
 
 import frappe
 from frappe.utils import add_days, nowdate
@@ -326,3 +327,190 @@ class TestTemuan31Fixes(IntegrationTestCase):
         self.assertNotEqual(shishi_d2["draft_id"], d1["draft_id"])
         # Draf Tenten tetap PENDING_APPROVAL (tidak di-supersede)
         self.assertEqual(frappe.db.get_value("Pending Action Draft", d1["draft_id"], "status"), "PENDING_APPROVAL")
+
+    # --- Perbaikan Gagal Live Temuan 31 (a-f) ---
+
+    def _ensure_router_catalog_item(self) -> str:
+        code = "RTR-GW-01"
+        frappe.set_user("Administrator")
+        if not frappe.db.exists("Item", code):
+            item_group = frappe.get_all("Item Group", pluck="name", limit=1)[0]
+            frappe.get_doc(
+                {
+                    "doctype": "Item",
+                    "item_code": code,
+                    "item_name": "Router Dual-WAN Enterprise Gigabit",
+                    "item_group": item_group,
+                    "stock_uom": "Unit",
+                    "is_stock_item": 0,
+                    "is_sales_item": 1,
+                    "disabled": 0,
+                    "standard_rate": 3500000,
+                }
+            ).insert(ignore_permissions=True)
+        if not frappe.db.exists("Item Price", {"item_code": code, "price_list": "Standard Selling", "selling": 1}):
+            frappe.get_doc(
+                {
+                    "doctype": "Item Price",
+                    "item_code": code,
+                    "price_list": "Standard Selling",
+                    "price_list_rate": 3500000,
+                    "selling": 1,
+                }
+            ).insert(ignore_permissions=True)
+        frappe.set_user("Guest")
+        return code
+
+    def test_live_fix_a_reason_changed_between_turns_still_creates_single_draft(self):
+        from aios_v1.lib.erpnext_action_drafts import _guest_create_confirm_cache_key
+
+        self._add_user_msg("Pesan 1 pcs perorangan Asha, HP 084373123567, kirim 2026-12-09")
+        step1 = self._exec_guest(
+            self._base_create_args(
+                "Asha",
+                "084373123567",
+                reason="Pesanan Router Dual-WAN oleh Kak Asha",
+            )
+        )
+        self.assertEqual(step1.get("status"), "CONFIRMATION_REQUIRED")
+
+        self._add_user_msg("Setuju")
+        step2 = self._exec_guest(
+            self._base_create_args(
+                "Asha",
+                "084373123567",
+                reason="Konfirmasi akhir pembuatan draf untuk Asha",
+                confirmed=True,
+                confirmation_token=step1["confirmation_token"],
+            )
+        )
+        self.assertEqual(step2.get("status"), "PENDING_APPROVAL")
+        self.assertTrue(step2.get("draft_id"))
+        self.assertIsNone(
+            frappe.cache().get_value(_guest_create_confirm_cache_key(CHAT_ID, self.conversation_id))
+        )
+
+        # Uji mismatch nyata (qty berubah) -> harus log_exception dan terbitkan ulang CONFIRMATION_REQUIRED
+        self._add_user_msg("Pesan lagi 1 pcs perorangan Asha, kirim 2026-12-10")
+        args_second = self._base_create_args("Asha", "084373123567", reason="Pesanan kedua Asha")
+        args_second["data"]["delivery_date"] = add_days(nowdate(), 2)
+        s1 = self._exec_guest(args_second)
+        self.assertEqual(s1.get("status"), "CONFIRMATION_REQUIRED")
+        self._add_user_msg("Setuju")
+        changed_args = self._base_create_args("Asha", "084373123567", reason="Pesanan kedua Asha", confirmed=True)
+        changed_args["data"]["delivery_date"] = add_days(nowdate(), 2)
+        changed_args["data"]["items"][0]["qty"] = 2
+        with patch("aios_v1.lib.erpnext_action_drafts.log_exception") as mock_log:
+            mismatch = self._exec_guest(changed_args)
+        self.assertEqual(mismatch.get("status"), "CONFIRMATION_REQUIRED")
+        self.assertTrue(
+            any("Snapshot Changed" in str(c.args[0]) for c in mock_log.call_args_list),
+            f"Expected Snapshot Changed log_exception, got {mock_log.call_args_list}",
+        )
+
+    def test_live_fix_b_wrong_item_code_in_step1_returns_official_code_hint_without_challenge(self):
+        from aios_v1.lib.erpnext_action_drafts import _guest_create_confirm_cache_key
+
+        router_code = self._ensure_router_catalog_item()
+        self._add_user_msg("Aku mau router, perorangan Asha, HP 084373123567, kirim 2026-12-09")
+
+        for wrong_code in ("RTR-ENT-02", "ROUTER-ENT-01", "ITM-00002"):
+            args = self._base_create_args("Asha", "084373123567")
+            args["data"]["items"] = [{"item_code": wrong_code, "qty": 1}]
+            res = self._exec_guest(args)
+            self.assertEqual(res.get("code"), "ITEM_NOT_FOUND")
+            self.assertNotEqual(res.get("status"), "CONFIRMATION_REQUIRED")
+            err_text = res.get("error") or res.get("message") or ""
+            self.assertIn(router_code, err_text)
+            self.assertIn("BELUM TERCATAT", err_text)
+            self.assertIsNone(
+                frappe.cache().get_value(_guest_create_confirm_cache_key(CHAT_ID, self.conversation_id))
+            )
+            self.assertEqual(_current_guest_draft_count(CHAT_ID), 0)
+
+    def test_live_fix_c_hooh_and_hoohh_never_create_draft(self):
+        self._add_user_msg("Pesan 1 pcs perorangan Asha, kirim besok")
+        step1 = self._exec_guest(self._base_create_args("Asha", "084373123567"))
+        self.assertEqual(step1.get("status"), "CONFIRMATION_REQUIRED")
+
+        for word in ("hooh", "hoohh", "Ho'oh"):
+            self._add_user_msg(word)
+            res = self._exec_guest(self._base_create_args("Asha", "084373123567", confirmed=True))
+            self.assertEqual(res.get("code"), "CONFIRMATION_REPLY_NOT_EXPLICIT")
+            self.assertEqual(_current_guest_draft_count(CHAT_ID), 0)
+
+    def test_live_fix_d_explicit_setuju_creates_one_draft_and_deletes_challenge(self):
+        from aios_v1.lib.erpnext_action_drafts import _guest_create_confirm_cache_key
+
+        router_code = self._ensure_router_catalog_item()
+        self._add_user_msg("Aku mau router perorangan Asha, kirim 2026-12-09")
+        args = self._base_create_args("Asha", "084373123567")
+        args["data"]["items"] = [{"item_code": router_code, "qty": 1}]
+        step1 = self._exec_guest(args)
+        self.assertEqual(step1.get("status"), "CONFIRMATION_REQUIRED")
+
+        self._add_user_msg("Setuju")
+        args2 = dict(args, confirmed=True, confirmation_token=step1["confirmation_token"])
+        step2 = self._exec_guest(args2)
+        self.assertEqual(step2.get("status"), "PENDING_APPROVAL")
+        self.assertEqual(_current_guest_draft_count(CHAT_ID), 1)
+        self.assertIsNone(
+            frappe.cache().get_value(_guest_create_confirm_cache_key(CHAT_ID, self.conversation_id))
+        )
+
+    def test_live_fix_e_unexecuted_gate_responses_carry_belum_tercatat_status_and_official_item_code(self):
+        from aios_v1.shared.guest_persona import GUEST_ACTIVE_DIRECTIVE, GUEST_CS_PERSONA
+
+        self._add_user_msg("Pesan 1 pcs perorangan Asha, kirim besok")
+        s1 = self._exec_guest(self._base_create_args("Asha", "084373123567"))
+        self.assertIn("STATUS: BELUM TERCATAT", s1.get("message", ""))
+        self.assertIn(self.item_code, s1.get("message", ""))
+        self.assertEqual(s1["summary"]["items"][0]["item_code"], self.item_code)
+
+        pending_same_turn = self._exec_guest(self._base_create_args("Asha", "084373123567", confirmed=True))
+        self.assertEqual(pending_same_turn.get("code"), "CONFIRMATION_PENDING_USER_REPLY")
+        self.assertIn("STATUS: BELUM TERCATAT", pending_same_turn.get("message", ""))
+        self.assertIn(self.item_code, pending_same_turn.get("message", ""))
+
+        self._add_user_msg("Ho'oh")
+        not_explicit = self._exec_guest(self._base_create_args("Asha", "084373123567", confirmed=True))
+        self.assertEqual(not_explicit.get("code"), "CONFIRMATION_REPLY_NOT_EXPLICIT")
+        self.assertIn("STATUS: BELUM TERCATAT", not_explicit.get("message", ""))
+        self.assertIn(self.item_code, not_explicit.get("message", ""))
+
+        self._add_user_msg("Batal")
+        declined = self._exec_guest(self._base_create_args("Asha", "084373123567", confirmed=True))
+        self.assertEqual(declined.get("code"), "CONFIRMATION_DECLINED")
+        self.assertIn("STATUS: BELUM TERCATAT", declined.get("message", ""))
+
+        for text in (GUEST_CS_PERSONA, GUEST_ACTIVE_DIRECTIVE):
+            self.assertIn("DRF-", text)
+            self.assertIn("2 langkah", text.lower())
+        self.assertNotIn("sampaikan nomor draf sudah tercatat dan menunggu persetujuan tim", GUEST_ACTIVE_DIRECTIVE)
+
+    def test_live_fix_f_guest_catalog_doc_list_always_includes_official_item_code_and_handles_virtual_fields(self):
+        from aios_v1.shared.guest_persona import GUEST_CS_PERSONA
+
+        router_code = self._ensure_router_catalog_item()
+        item_res = json.loads(
+            execute_tool(
+                "erpnext_doc_list",
+                json.dumps({"doctype": "Item", "fields": ["item_name"], "limit": 50}),
+                context=self._guest_ctx(),
+            )
+        )
+        rows = item_res.get("data") or []
+        self.assertTrue(any(r.get("item_code") == router_code for r in rows))
+        self.assertTrue(all(r.get("item_code") for r in rows))
+
+        ip_res = json.loads(
+            execute_tool(
+                "erpnext_doc_list",
+                json.dumps({"doctype": "Item Price", "fields": ["item_name", "base_rate", "rate_with_ppn_11"], "limit": 50}),
+                context=self._guest_ctx(),
+            )
+        )
+        ip_rows = ip_res.get("data") or []
+        self.assertTrue(any(r.get("item_code") == router_code for r in ip_rows))
+        self.assertTrue(all(r.get("item_code") for r in ip_rows))
+        self.assertIn("Kode produk", GUEST_CS_PERSONA)

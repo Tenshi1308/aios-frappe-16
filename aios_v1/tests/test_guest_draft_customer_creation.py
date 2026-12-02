@@ -1386,7 +1386,7 @@ class TestGuestDraftCustomerCreation(IntegrationTestCase):
             # Verify prompt enforcement across turns
             self.assertEqual(len(captured_prompts), 3)
             self.assertIn(GUEST_ACTIVE_DIRECTIVE, captured_prompts[-1])
-            self.assertIn("minta satu kali konfirmasi saja sebelum membuat draf", captured_prompts[0])
+            self.assertIn("minta satu kali konfirmasi eksplisit ('Setuju' atau 'Ya') sebelum membuat draf", captured_prompts[0])
             self.assertNotIn("(belum termasuk pajak/PPN)", captured_prompts[0])
 
             # Verify Item Price enrichment & Draft match ERPNext calculation

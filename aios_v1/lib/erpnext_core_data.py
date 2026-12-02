@@ -71,11 +71,13 @@ GUEST_ITEM_FILTERABLE_FIELDS = GUEST_ITEM_PUBLIC_FIELD_SET | frozenset({"disable
 
 _GUEST_DOC_LIST_DESCRIPTION = (
     f"Membaca daftar dokumen katalog perusahaan. "
-    f"DocType yang diizinkan: {_GUEST_ALLOWED_DOCTYPE_TEXT}."
-    " Saat menggunakan hasil tool ini, sebutkan filter yang kamu pakai dan "
+    f"DocType yang diizinkan: {_GUEST_ALLOWED_DOCTYPE_TEXT}. "
+    "Setiap baris katalog selalu menyertakan kode produk resmi ('item_code'), nama produk ('item_name'), dan untuk Item Price otomatis menyertakan rincian PPN 11% resmi ERPNext "
+    "(base_rate, ppn_11_per_unit, rate_with_ppn_11 beserta format Rupiahnya). "
+    "Saat menampilkan katalog ke pelanggan, selalu cantumkan kode produk resmi beserta nama dan harga; "
+    "jika tidak yakin field yang tersedia, panggil tanpa parameter 'fields'. "
+    "Saat menggunakan hasil tool ini, sebutkan filter yang kamu pakai dan "
     "cakupannya; jangan menyebut hasil terfilter sebagai seluruh data."
-    " Untuk Item Price, hasil otomatis menyertakan rincian PPN 11% resmi ERPNext "
-    "(base_rate, ppn_11_per_unit, rate_with_ppn_11 beserta format Rupiahnya)."
 )
 _GUEST_DOC_GET_DESCRIPTION = (
     f"Membaca detail satu dokumen katalog perusahaan yang diizinkan. "
@@ -264,7 +266,8 @@ def erpnext_doc_list(doctype, fields=None, filters=None, limit=None, offset=0, o
     guest_item_price = doctype == "Item Price" and _is_guest()
 
     if guest_item:
-        if fields is not None and any(field not in GUEST_ITEM_PUBLIC_FIELD_SET for field in fields):
+        allowed_item_req = GUEST_ITEM_PUBLIC_FIELD_SET | {"name"}
+        if fields is not None and any(field not in allowed_item_req for field in fields):
             return safe_error(
                 "Field yang diminta tidak tersedia untuk katalog publik.",
                 "FIELD_NOT_ALLOWED",
@@ -287,7 +290,31 @@ def erpnext_doc_list(doctype, fields=None, filters=None, limit=None, offset=0, o
                 )
         filters["disabled"] = 0
         filters["is_sales_item"] = 1
-        query_fields = list(fields) if fields is not None else list(GUEST_ITEM_PUBLIC_FIELDS)
+        if fields is not None:
+            mapped_fields = [("item_code" if f == "name" else f) for f in fields]
+            query_fields = list(dict.fromkeys(["item_code", "item_name", *mapped_fields]))
+        else:
+            query_fields = list(GUEST_ITEM_PUBLIC_FIELDS)
+    elif guest_item_price:
+        allowed_ip_fields = valid | {
+            "base_rate",
+            "formatted_base_rate",
+            "ppn_11_per_unit",
+            "formatted_ppn_11_per_unit",
+            "rate_with_ppn_11",
+            "formatted_rate_with_ppn_11",
+            "taxes_and_charges",
+            "description",
+            "stock_uom",
+        }
+        if fields is not None and any(field not in allowed_ip_fields for field in fields):
+            return safe_error(
+                "Field yang diminta tidak tersedia untuk katalog harga publik.",
+                "FIELD_NOT_ALLOWED",
+            )
+        if any(key not in valid for key in filters):
+            frappe.throw("filters memuat field yang tidak dikenal.")
+        query_fields = ["name", "item_code", "item_name", "price_list_rate", "currency", "uom"]
     else:
         fields = _validate_fields(doctype, fields, "fields")
         if any(key not in valid for key in filters):
@@ -302,12 +329,6 @@ def erpnext_doc_list(doctype, fields=None, filters=None, limit=None, offset=0, o
     if guest_item_price:
         filters["price_list"] = STANDARD_SELLING_PRICE_LIST
         filters["selling"] = 1
-        if fields is not None:
-            for req_field in ("price_list_rate", "currency", "item_code", "item_name", "uom"):
-                if req_field not in query_fields and req_field in valid:
-                    query_fields.append(req_field)
-        else:
-            query_fields = ["name", "item_code", "item_name", "price_list_rate", "currency", "uom"]
 
     try:
         limit = DEFAULT_LIST_LIMIT if limit is None else int(limit)
@@ -366,6 +387,14 @@ def erpnext_doc_get(doctype, name):
     if error:
         return error
     if _is_guest():
+        if doctype == "Item Price" and not frappe.db.exists("Item Price", name):
+            matched_ip = frappe.db.get_value(
+                "Item Price",
+                {"item_code": name, "price_list": STANDARD_SELLING_PRICE_LIST, "selling": 1},
+                "name",
+            )
+            if matched_ip:
+                name = matched_ip
         doc = frappe.get_doc(doctype, name)
     else:
         doc = frappe.get_doc(doctype, name, check_permission="read")
