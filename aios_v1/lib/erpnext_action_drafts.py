@@ -110,6 +110,23 @@ from aios_v1.lib.tool_registry import ai_tool, get_tool_context
             ),
             "required": False,
         },
+        "confirmed": {
+            "type": "boolean",
+            "description": (
+                "Khusus tamu: isi false pada langkah 1 untuk mengambil ringkasan resmi pra-draf; "
+                "isi true pada langkah 2 setelah pelanggan menjawab konfirmasi eksplisit ('Setuju' / 'Ya') "
+                "pada pesan berikutnya."
+            ),
+            "required": False,
+        },
+        "confirmation_token": {
+            "type": "string",
+            "description": (
+                "Token tantangan dari hasil langkah 1 bila tersedia (wajib di luar percakapan tanpa riwayat; "
+                "opsional di dalam AIOS Conversation yang sama pada langkah 2)."
+            ),
+            "required": False,
+        },
     },
 )
 def erpnext_action_draft_create(
@@ -121,6 +138,8 @@ def erpnext_action_draft_create(
     customer_info=None,
     replace_pending_order: bool = False,
     is_separate_order: bool = False,
+    confirmed: bool = False,
+    confirmation_token: str = "",
 ):
     ctx_user = get_tool_context().get("user_id")
     sess_user = getattr(frappe.session, "user", None)
@@ -158,6 +177,15 @@ def erpnext_action_draft_create(
                     "Silakan lanjutkan besok atau hubungi tim kami.",
                     "GUEST_DRAFT_LIMIT_EXCEEDED",
                 )
+
+        lapis2_err = _validate_guest_stated_order_signals(
+            doctype=doctype,
+            customer_info=customer_info,
+            conversation_id=get_tool_context().get("conversation_id"),
+            guest_chat_id=guest_chat_id,
+        )
+        if lapis2_err:
+            return lapis2_err
 
     if action_type not in {"CREATE", "UPDATE_DRAFT", "CANCEL_AND_AMEND"}:
         return safe_error("Jenis aksi draft tidak didukung.", "ACTION_TYPE_UNSUPPORTED")
@@ -376,6 +404,7 @@ def erpnext_action_draft_create(
             "before": snapshot_fields(target, data),
         })
     tool_context = get_tool_context()
+    effective_is_separate_order = bool(is_separate_order)
     if is_guest and guest_chat_id:
         existing_pending = _find_identical_guest_pending_draft(
             guest_chat_id=guest_chat_id,
@@ -405,6 +434,28 @@ def erpnext_action_draft_create(
                         f"kepada pelanggan bahwa draf {existing_id} sudah aktif dan menunggu persetujuan tim."
                     ),
                 }
+        if not bool(replace_pending_order) and _has_different_customer_pending_draft(
+            guest_chat_id=guest_chat_id,
+            doctype=doctype,
+            data=draft_data if doctype in {"Sales Order", "Quotation"} else data,
+            customer_info=validated_customer_info or customer_info,
+        ):
+            effective_is_separate_order = True
+
+    if is_guest and action_type == "CREATE" and doctype in {"Sales Order", "Quotation"}:
+        guest_summary = _build_draft_summary(None, payload, action="approve")
+        halt_resp = _verify_or_issue_guest_create_confirmation(
+            guest_chat_id=guest_chat_id,
+            conversation_id=tool_context.get("conversation_id"),
+            payload=payload,
+            summary=guest_summary,
+            confirmed=confirmed,
+            confirmation_token=confirmation_token,
+            replace_pending_order=bool(replace_pending_order),
+            is_separate_order=effective_is_separate_order,
+        )
+        if halt_resp:
+            return halt_resp
 
     draft_owner = None
     if is_guest:
@@ -521,6 +572,293 @@ def _is_newer_message(latest_name: str | None, issued_name: str | None) -> bool:
     if s_latest.isdigit() and s_issued.isdigit():
         return int(s_latest) > int(s_issued)
     return s_latest > s_issued
+
+
+_GUEST_DELIVERY_DATE_SIGNAL_RE = re.compile(
+    r"(?:"
+    r"\b\d{4}-\d{1,2}-\d{1,2}\b|"
+    r"\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b|"
+    r"\b(?:besok|esok|lusa|hari\s+ini|minggu\s+depan|pekan\s+depan|bulan\s+depan|"
+    r"secepatnya|asap|segera|tgl|tanggal|"
+    r"senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu|"
+    r"januari|februari|maret|april|mei|juni|juli|agustus|september|oktober|november|desember|"
+    r"jan|feb|mar|apr|jun|jul|agu|ags|sep|okt|nov|des)\b|"
+    r"\b\d+\s*(?:hari|minggu|pekan|bulan)\s*(?:lagi|ke\s*depan)\b"
+    r")",
+    re.IGNORECASE,
+)
+_GUEST_CUSTOMER_TYPE_SIGNAL_RE = re.compile(
+    r"\b(?:perorangan|pribadi|individu|individual|personal|"
+    r"perusahaan|instansi|kantor|korporat|corporate|company|"
+    r"pt|cv|ud|yayasan|toko|organisasi|badan\s+usaha|pemerintah|dinas|sekolah|universitas)\b",
+    re.IGNORECASE,
+)
+
+
+def _latest_guest_draft_creation(guest_chat_id: str) -> object | None:
+    """Ambil timestamp creation draf tamu terakhir untuk membatasi jendela Lapis 2 ke pesanan aktif."""
+    if not frappe.db.exists("DocType", "Pending Action Draft"):
+        return None
+    chat_str = str(guest_chat_id or "").strip()
+    rows = frappe.get_all(
+        "Pending Action Draft",
+        fields=["name", "creation", "payload"],
+        order_by="creation desc, name desc",
+        limit_page_length=20,
+    )
+    for row in rows:
+        raw_payload = getattr(row, "payload", None)
+        if not raw_payload:
+            continue
+        try:
+            parsed = json.loads(raw_payload) if isinstance(raw_payload, str) else raw_payload
+        except (TypeError, ValueError) as exc:
+            log_exception("erpnext_action_draft_create.latest_guest_draft_parse", exc=exc, context=f"draft={row.name}")
+            continue
+        if not isinstance(parsed, dict) or not parsed.get("created_by_guest"):
+            continue
+        if chat_str and str(parsed.get("source_telegram_chat_id") or "").strip() != chat_str:
+            continue
+        return row.get("creation")
+    return None
+
+
+def _conversation_user_messages_since_current_order(
+    conversation_id: str | None,
+    guest_chat_id: str = "",
+) -> list[str]:
+    """Baca seluruh pesan user di percakapan sejak pesanan tamu saat ini dimulai."""
+    if not conversation_id or not frappe.db.exists("DocType", "AIOS Message"):
+        return []
+    filters: dict = {"conversation": str(conversation_id), "role": "user"}
+    last_draft_dt = _latest_guest_draft_creation(guest_chat_id)
+    if last_draft_dt:
+        filters["creation"] = [">", last_draft_dt]
+    rows = frappe.get_all(
+        "AIOS Message",
+        filters=filters,
+        fields=["content"],
+        order_by="creation asc, name asc",
+        limit_page_length=50,
+    )
+    return [str(r.get("content") or "") for r in (rows or []) if str(r.get("content") or "").strip()]
+
+
+def _validate_guest_stated_order_signals(
+    *,
+    doctype: str,
+    customer_info,
+    conversation_id: str | None,
+    guest_chat_id: str = "",
+) -> dict | None:
+    """Lapis 2: tolak bila pelanggan belum menyebut sinyal tanggal kirim atau tipe pelanggan."""
+    if doctype not in {"Sales Order", "Quotation"}:
+        return None
+    user_msgs = _conversation_user_messages_since_current_order(conversation_id, guest_chat_id)
+    if not user_msgs:
+        return None
+    combined_text = "\n".join(user_msgs)
+    if doctype == "Sales Order" and not _GUEST_DELIVERY_DATE_SIGNAL_RE.search(combined_text):
+        return safe_error(
+            "Pelanggan belum menyebutkan tanggal pengiriman yang diinginkan (atau 'secepatnya'). "
+            "Dilarang menebak tanggal pengiriman; tanyakan terlebih dahulu kepada pelanggan sebelum menampilkan ringkasan.",
+            "DELIVERY_DATE_NOT_STATED_BY_CUSTOMER",
+        )
+    if customer_info is not None and not _GUEST_CUSTOMER_TYPE_SIGNAL_RE.search(combined_text):
+        return safe_error(
+            "Pelanggan belum menyebutkan tipe pemesan (Perorangan atau Perusahaan/Instansi). "
+            "Dilarang menebak tipe pemesan; tanyakan terlebih dahulu kepada pelanggan sebelum menampilkan ringkasan.",
+            "CUSTOMER_TYPE_NOT_STATED_BY_CUSTOMER",
+        )
+    return None
+
+
+def _has_different_customer_pending_draft(
+    guest_chat_id: str,
+    doctype: str,
+    data: dict | None,
+    customer_info: dict | None,
+) -> bool:
+    """Deteksi apakah chat tamu memiliki draf PENDING_APPROVAL atas identitas pelanggan berbeda (Pilihan A / E2)."""
+    chat_str = str(guest_chat_id or "").strip()
+    new_name, new_mobile = _extract_guest_customer_identity(data, customer_info)
+    if not chat_str or not new_name or not new_mobile:
+        return False
+    candidates = frappe.get_all(
+        "Pending Action Draft",
+        filters={"status": "PENDING_APPROVAL"},
+        fields=["name", "payload"],
+        order_by="creation desc, name desc",
+        limit_page_length=20,
+    )
+    has_other = False
+    for row in candidates:
+        raw_payload = getattr(row, "payload", None)
+        if not raw_payload:
+            continue
+        try:
+            parsed = json.loads(raw_payload) if isinstance(raw_payload, str) else raw_payload
+        except (TypeError, ValueError) as exc:
+            log_exception("erpnext_action_draft_create.latest_guest_draft_parse", exc=exc, context=f"draft={row.name}")
+            continue
+        if not isinstance(parsed, dict) or not parsed.get("created_by_guest"):
+            continue
+        if str(parsed.get("source_telegram_chat_id") or "").strip() != chat_str:
+            continue
+        if doctype and parsed.get("doctype") != doctype:
+            continue
+        cand_name, cand_mobile = _extract_guest_customer_identity(parsed.get("data"), parsed.get("customer_info"))
+        if (cand_name, cand_mobile) == (new_name, new_mobile):
+            return False
+        if cand_name and cand_mobile:
+            has_other = True
+    return has_other
+
+
+def _guest_create_confirm_cache_key(guest_chat_id: str, conversation_id: str | None) -> str:
+    scope_chat = str(guest_chat_id or "web_guest").strip()
+    scope_conv = str(conversation_id or "no_conv").strip()
+    return f"aios_tg_guest_create_confirm:{scope_chat}:{scope_conv}"
+
+
+def _compute_guest_create_snapshot_hash(
+    payload: dict,
+    summary: dict,
+    replace_pending_order: bool,
+    is_separate_order: bool,
+) -> str:
+    """Compute SHA-256 snapshot hash over locked guest order payload and summary."""
+    canonical = {
+        "doctype": payload.get("doctype"),
+        "data": payload.get("data"),
+        "customer_info": payload.get("customer_info"),
+        "reason": payload.get("reason") or "",
+        "summary_base_total": summary.get("base_total"),
+        "summary_tax_amount": summary.get("tax_amount"),
+        "summary_total": summary.get("total"),
+        "replace_pending_order": bool(replace_pending_order),
+        "is_separate_order": bool(is_separate_order),
+    }
+    encoded = json.dumps(canonical, sort_keys=True, default=str).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _verify_or_issue_guest_create_confirmation(
+    *,
+    guest_chat_id: str,
+    conversation_id: str | None,
+    payload: dict,
+    summary: dict,
+    confirmed: bool,
+    confirmation_token: str,
+    replace_pending_order: bool,
+    is_separate_order: bool,
+) -> dict | None:
+    """Enforce 2-step confirmation across user turns before creating a guest draft."""
+    cache_key = _guest_create_confirm_cache_key(guest_chat_id, conversation_id)
+    latest_msg_name, latest_msg_content = _latest_conversation_user_msg_info(conversation_id)
+    snapshot_hash = _compute_guest_create_snapshot_hash(
+        payload, summary, replace_pending_order, is_separate_order
+    )
+    confirmed_flag = _parse_bool_flag(confirmed)
+    tok = str(confirmation_token or "").strip()
+
+    def _issue() -> dict:
+        raw_token = frappe.generate_hash(length=12)
+        token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        challenge = {
+            "token_hash": token_hash,
+            "snapshot_hash": snapshot_hash,
+            "guest_chat_id": str(guest_chat_id or ""),
+            "conversation_id": str(conversation_id) if conversation_id else "",
+            "issued_user_msg": latest_msg_name or "",
+        }
+        frappe.cache().set_value(
+            cache_key,
+            json.dumps(challenge),
+            expires_in_sec=_CONFIRM_TTL_SECONDS,
+        )
+        return {
+            "status": "CONFIRMATION_REQUIRED",
+            "code": "CONFIRMATION_REQUIRED",
+            "requires_confirmation": True,
+            "executed": False,
+            "confirmation_token": raw_token,
+            "doctype": payload.get("doctype"),
+            "summary": summary,
+            "message": (
+                "Draf BELUM dibuat. Tampilkan satu Ringkasan Pemesanan lengkap (termasuk Harga Dasar, "
+                "PPN 11%, Total, data pemesan, tanggal pengiriman, dan ketentuan pembayaran Cash) "
+                "kepada pelanggan lalu tunggu konfirmasi eksplisit ('Setuju' atau 'Ya') pada pesan berikutnya."
+            ),
+        }
+
+    if not confirmed_flag:
+        return _issue()
+
+    challenge = _load_challenge(cache_key)
+    if not challenge:
+        return _issue()
+
+    stored_hash = str(challenge.get("snapshot_hash") or "")
+    if not stored_hash or not hmac.compare_digest(stored_hash, snapshot_hash):
+        frappe.cache().delete_value(cache_key)
+        return _issue()
+
+    if tok:
+        supplied_hash = hashlib.sha256(tok.encode("utf-8")).hexdigest()
+        if not hmac.compare_digest(supplied_hash, str(challenge.get("token_hash") or "")):
+            return _issue()
+
+    in_same_conversation = bool(
+        conversation_id and challenge.get("conversation_id") == str(conversation_id)
+    )
+    if in_same_conversation:
+        issued_msg = challenge.get("issued_user_msg") or ""
+        if not issued_msg or not _is_newer_message(latest_msg_name, issued_msg):
+            return {
+                "status": "CONFIRMATION_PENDING_USER_REPLY",
+                "code": "CONFIRMATION_PENDING_USER_REPLY",
+                "requires_confirmation": True,
+                "executed": False,
+                "doctype": payload.get("doctype"),
+                "summary": summary,
+                "message": (
+                    "Tampilkan ringkasan pemesanan lengkap ini ke pelanggan dan tunggu balasan "
+                    "konfirmasi eksplisit ('Setuju' atau 'Ya') pada pesan berikutnya sebelum membuat draf."
+                ),
+            }
+        confirmed_ok, verdict = _is_explicit_user_confirmation(latest_msg_content, "create")
+        if not confirmed_ok:
+            if verdict == "DECLINED":
+                frappe.cache().delete_value(cache_key)
+                return {
+                    "status": "CONFIRMATION_DECLINED",
+                    "code": "CONFIRMATION_DECLINED",
+                    "requires_confirmation": False,
+                    "executed": False,
+                    "doctype": payload.get("doctype"),
+                    "summary": summary,
+                    "message": "Pembuatan draf dibatalkan atau ditunda sesuai balasan pelanggan.",
+                }
+            return {
+                "status": "CONFIRMATION_REQUIRED",
+                "code": "CONFIRMATION_REPLY_NOT_EXPLICIT",
+                "requires_confirmation": True,
+                "executed": False,
+                "doctype": payload.get("doctype"),
+                "summary": summary,
+                "message": (
+                    "Balasan pelanggan belum memuat konfirmasi eksplisit. Minta pelanggan mengonfirmasi "
+                    "ulang secara eksplisit dengan menjawab 'Setuju' atau 'Ya' sebelum membuat draf."
+                ),
+            }
+    elif not tok:
+        return _issue()
+
+    # Hapus tantangan sekali-pakai sebelum membuat draf agar tidak bisa di-replay.
+    frappe.cache().delete_value(cache_key)
+    return None
 
 
 def _resolve_authorized_draft_caller(action: str = "", draft_id: str = "") -> tuple[str | None, dict | None]:

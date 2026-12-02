@@ -89,6 +89,10 @@ _GUEST_DOC_SCHEMA_DESCRIPTION = (
 )
 _GUEST_DRAFT_CREATE_DESCRIPTION = (
     "Membuat Pending Action Draft pesanan pembelian (Sales Order) atau penawaran (Quotation) untuk pelanggan baru atau lama. "
+    "WAJIB ALUR 2 LANGKAH: Langkah 1, setelah seluruh data pelanggan dan tanggal pengiriman terkumpul dari pelanggan (jangan menebak tanggal kirim atau tipe pemesan), "
+    "panggil dengan confirmed=false terlebih dahulu untuk mengambil ringkasan resmi pra-draf dan meminta konfirmasi pelanggan. "
+    "Langkah 2, hanya setelah pelanggan membalas konfirmasi eksplisit ('Setuju' atau 'Ya') pada pesan berikutnya, panggil tool ini lagi dengan confirmed=true "
+    "(sertakan confirmation_token dari langkah 1 bila masih tersedia, atau panggil tanpa token di percakapan yang sama; jangan mengulang confirmed=false setelah pelanggan setuju). "
     "Tamu hanya dapat membuat draf baru; draf lama tidak bisa diedit atau diperbarui secara langsung. "
     "Jika pelanggan mengonfirmasi bahwa pesanan baru ini menggantikan pesanan sebelumnya yang masih menunggu persetujuan, "
     "aktifkan opsi penggantian pesanan sebelumnya; jika pelanggan secara eksplisit meminta pesanan baru terpisah, aktifkan opsi pesanan terpisah. "

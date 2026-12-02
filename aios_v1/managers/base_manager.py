@@ -4,7 +4,9 @@ import json
 import re
 
 import frappe
+from frappe.utils import add_days, nowdate
 
+from aios_v1.lib.ai_manager_tools import WINDOW_OPEN_ALLOWLIST
 from aios_v1.lib.context_manager import (
     build_conversation_context,
     calculate_conversation_context_stats,
@@ -14,7 +16,6 @@ from aios_v1.lib.context_manager import (
     unwrap_untrusted_tool_result,
     wrap_untrusted_tool_result,
 )
-from aios_v1.lib.ai_manager_tools import WINDOW_OPEN_ALLOWLIST
 from aios_v1.lib.desktop_domains import get_domain_definition
 from aios_v1.lib.desktop_modules import get_module_definition
 from aios_v1.lib.document_intelligence import summarize_attachment_for_handoff
@@ -694,9 +695,12 @@ class BaseManager:
             default_company = (setting.get("default_company") or "").strip()
             if not default_company and frappe.db.exists("DocType", "Global Defaults"):
                 default_company = (frappe.db.get_single_value("Global Defaults", "default_company") or "").strip()
+            today_iso = nowdate()
             return GUEST_CS_PERSONA.format(
                 default_company=default_company,
                 company_context_persona=persona_context,
+                today_iso=today_iso,
+                tomorrow_iso=add_days(today_iso, 1),
             )
 
         if worker_def:

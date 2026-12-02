@@ -174,28 +174,33 @@ class TestTemuan21To26Fixes(IntegrationTestCase):
             "channel": "telegram",
             "conversation": conv_id,
         }
+        args = {
+            "action_type": "CREATE",
+            "doctype": "Sales Order",
+            "data": {
+                "customer": "Tenten",
+                "delivery_date": self.delivery_date,
+                "items": [{"item_code": self.item_code, "qty": qty}],
+            },
+            "customer_info": {
+                "customer_type": "Individual",
+                "customer_name": "Tenten",
+                "mobile_no": "08987654321",
+                "address": "Jl. Sukaduku No 25, Solo",
+                "payment_method": "Cash",
+            },
+            "replace_pending_order": replace_pending_order,
+            "is_separate_order": is_separate_order,
+        }
+        ctx = {"user_id": "Guest", "branch": "sales", "worker_key": worker_key, "is_guest": True}
         with patch("aios_v1.lib.connector.notify._send_telegram_to_linked_employees"):
+            step1 = self._exec("erpnext_action_draft_create", args, context=ctx)
+            if step1.get("status") != "CONFIRMATION_REQUIRED":
+                return step1
             return self._exec(
                 "erpnext_action_draft_create",
-                {
-                    "action_type": "CREATE",
-                    "doctype": "Sales Order",
-                    "data": {
-                        "customer": "Tenten",
-                        "delivery_date": self.delivery_date,
-                        "items": [{"item_code": self.item_code, "qty": qty}],
-                    },
-                    "customer_info": {
-                        "customer_type": "Individual",
-                        "customer_name": "Tenten",
-                        "mobile_no": "08987654321",
-                        "address": "Jl. Sukaduku No 25, Solo",
-                        "payment_method": "Cash",
-                    },
-                    "replace_pending_order": replace_pending_order,
-                    "is_separate_order": is_separate_order,
-                },
-                context={"user_id": "Guest", "branch": "sales", "worker_key": worker_key, "is_guest": True},
+                {**args, "confirmed": True, "confirmation_token": step1["confirmation_token"]},
+                context=ctx,
             )
 
     # --- TEMUAN 21: IDEMPOTENCY & PESANAN TERPISAH ---

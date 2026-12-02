@@ -346,11 +346,20 @@ class TestConnectorLinking(IntegrationTestCase):
 
             with patch("aios_v1.lib.erpnext_action_drafts.create_draft") as mock_draft:
                 mock_draft.return_value = frappe._dict(name="DRAFT-001")
+                step1_res = erpnext_action_draft_create(
+                    action_type="CREATE",
+                    doctype="Sales Order",
+                    data={"items": [{"item_code": catalog_item, "qty": 2}], "delivery_date": "2026-11-15"},
+                    reason="Order dari web chat",
+                )
+                self.assertEqual(step1_res["status"], "CONFIRMATION_REQUIRED")
                 draft_res = erpnext_action_draft_create(
                     action_type="CREATE",
                     doctype="Sales Order",
                     data={"items": [{"item_code": catalog_item, "qty": 2}], "delivery_date": "2026-11-15"},
                     reason="Order dari web chat",
+                    confirmed=True,
+                    confirmation_token=step1_res["confirmation_token"],
                 )
                 self.assertEqual(draft_res["status"], "PENDING_APPROVAL")
                 # Pemilik draf untuk tamu diarahkan ke penerima kanal aktif

@@ -193,19 +193,30 @@ class TestSecurityRonde5P0(IntegrationTestCase):
         frappe.set_user("Guest")
         try:
             with patch("aios_v1.lib.connector.notify.get_channel_recipients", return_value=[self.staff]):
+                cinfo = {
+                    "customer_type": "Individual",
+                    "customer_name": cust_name,
+                    "mobile_no": mobile,
+                    "address": "Jalan Merdeka No. 1, Bandung",
+                    "payment_method": "Cash",
+                }
                 res = erpnext_action_draft_create(
                     action_type="CREATE",
                     doctype="Sales Order",
                     data=data,
                     reason="Uji keamanan P0",
-                    customer_info={
-                        "customer_type": "Individual",
-                        "customer_name": cust_name,
-                        "mobile_no": mobile,
-                        "address": "Jalan Merdeka No. 1, Bandung",
-                        "payment_method": "Cash",
-                    },
+                    customer_info=cinfo,
                 )
+                if res.get("status") == "CONFIRMATION_REQUIRED":
+                    res = erpnext_action_draft_create(
+                        action_type="CREATE",
+                        doctype="Sales Order",
+                        data=data,
+                        reason="Uji keamanan P0",
+                        customer_info=cinfo,
+                        confirmed=True,
+                        confirmation_token=res["confirmation_token"],
+                    )
         finally:
             frappe.set_user("Administrator")
         if res.get("draft_id"):

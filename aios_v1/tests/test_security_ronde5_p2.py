@@ -234,19 +234,30 @@ class TestSecurityRonde5P2(IntegrationTestCase):
             with patch("aios_v1.lib.connector.notify.get_channel_recipients", return_value=[self.staff]), patch(
                 "aios_v1.lib.connector.telegram_client.send_message", return_value=True
             ):
+                cinfo = {
+                    "customer_type": "Individual",
+                    "customer_name": cust_name,
+                    "mobile_no": "08127770099",
+                    "address": "Jalan Sudirman No. 10, Jakarta",
+                    "payment_method": payment_method,
+                }
                 res = erpnext_action_draft_create(
                     action_type="CREATE",
                     doctype="Sales Order",
                     data=data,
                     reason="Pesanan pelanggan uji P2",
-                    customer_info={
-                        "customer_type": "Individual",
-                        "customer_name": cust_name,
-                        "mobile_no": "08127770099",
-                        "address": "Jalan Sudirman No. 10, Jakarta",
-                        "payment_method": payment_method,
-                    },
+                    customer_info=cinfo,
                 )
+                if res.get("status") == "CONFIRMATION_REQUIRED":
+                    res = erpnext_action_draft_create(
+                        action_type="CREATE",
+                        doctype="Sales Order",
+                        data=data,
+                        reason="Pesanan pelanggan uji P2",
+                        customer_info=cinfo,
+                        confirmed=True,
+                        confirmation_token=res["confirmation_token"],
+                    )
         finally:
             frappe.set_user("Administrator")
             if prev_channel is None:

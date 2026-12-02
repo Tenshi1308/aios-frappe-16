@@ -158,27 +158,32 @@ class TestManualP0Fixes(IntegrationTestCase):
     ) -> dict:
         frappe.set_user("Guest")
         frappe.local.aios_channel_thread = {"external_thread_id": chat_id, "channel": "telegram"}
+        args = {
+            "action_type": "CREATE",
+            "doctype": "Sales Order",
+            "data": {
+                "customer": customer_name,
+                "delivery_date": self.delivery_date,
+                "items": [{"item_code": self.item_code, "qty": qty}],
+            },
+            "customer_info": {
+                "customer_type": "Individual",
+                "customer_name": customer_name,
+                "mobile_no": mobile_no,
+                "address": address,
+                "payment_method": "Cash",
+            },
+            "replace_pending_order": replace_pending_order,
+        }
+        ctx = {"user_id": "Guest", "branch": "sales", "worker_key": "manager", "is_guest": True}
         with patch("aios_v1.lib.connector.notify._send_telegram_to_linked_employees"):
+            step1 = self._exec("erpnext_action_draft_create", args, context=ctx)
+            if step1.get("status") != "CONFIRMATION_REQUIRED":
+                return step1
             return self._exec(
                 "erpnext_action_draft_create",
-                {
-                    "action_type": "CREATE",
-                    "doctype": "Sales Order",
-                    "data": {
-                        "customer": customer_name,
-                        "delivery_date": self.delivery_date,
-                        "items": [{"item_code": self.item_code, "qty": qty}],
-                    },
-                    "customer_info": {
-                        "customer_type": "Individual",
-                        "customer_name": customer_name,
-                        "mobile_no": mobile_no,
-                        "address": address,
-                        "payment_method": "Cash",
-                    },
-                    "replace_pending_order": replace_pending_order,
-                },
-                context={"user_id": "Guest", "branch": "sales", "worker_key": "manager", "is_guest": True},
+                {**args, "confirmed": True, "confirmation_token": step1["confirmation_token"]},
+                context=ctx,
             )
 
     def _create_conversation(self, user: str) -> str:

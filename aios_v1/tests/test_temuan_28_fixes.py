@@ -99,26 +99,27 @@ class TestTemuan28Fixes(IntegrationTestCase):
         }
         if doctype == "Sales Order":
             data["delivery_date"] = self.delivery_date
+        args = {
+            "action_type": "CREATE",
+            "doctype": doctype,
+            "data": data,
+            "customer_info": {
+                "customer_type": "Individual",
+                "customer_name": customer_name,
+                "mobile_no": mobile_no,
+                "address": "Jl. Sukaduku No 25, Solo",
+                "payment_method": "Cash",
+            },
+            "replace_pending_order": replace_pending_order,
+        }
+        ctx = {"user_id": "Guest", "branch": "sales", "worker_key": "customer-service", "is_guest": True}
         with patch("aios_v1.lib.connector.notify._send_telegram_to_linked_employees"):
-            raw = execute_tool(
-                "erpnext_action_draft_create",
-                json.dumps(
-                    {
-                        "action_type": "CREATE",
-                        "doctype": doctype,
-                        "data": data,
-                        "customer_info": {
-                            "customer_type": "Individual",
-                            "customer_name": customer_name,
-                            "mobile_no": mobile_no,
-                            "address": "Jl. Sukaduku No 25, Solo",
-                            "payment_method": "Cash",
-                        },
-                        "replace_pending_order": replace_pending_order,
-                    }
-                ),
-                context={"user_id": "Guest", "branch": "sales", "worker_key": "customer-service", "is_guest": True},
-            )
+            step1 = json.loads(execute_tool("erpnext_action_draft_create", json.dumps(args), context=ctx))
+            if step1.get("status") != "CONFIRMATION_REQUIRED":
+                return step1
+            args["confirmed"] = True
+            args["confirmation_token"] = step1["confirmation_token"]
+            raw = execute_tool("erpnext_action_draft_create", json.dumps(args), context=ctx)
         return json.loads(raw)
 
     def _insert_channel_notification(self, draft_name: str) -> str | None:

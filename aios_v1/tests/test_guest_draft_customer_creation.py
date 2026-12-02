@@ -840,25 +840,37 @@ class TestGuestDraftCustomerCreation(IntegrationTestCase):
             self.assertIn("error", res_qris)
             self.assertEqual(res_qris.get("code"), "UNSUPPORTED_PAYMENT_METHOD")
 
-            # 3. Metode bayar Cash -> berhasil disimpan
+            # 3. Metode bayar Cash -> berhasil disimpan (2-langkah)
+            cash_data = {
+                "customer": "_Test Payment Method",
+                "company": self.company,
+                "items": [{"item_code": self.item_code, "qty": 1}],
+                "delivery_date": nowdate(),
+            }
+            cash_cinfo = {
+                "customer_type": "Individual",
+                "customer_name": "_Test Payment Method",
+                "mobile_no": "081299990013",
+                "address": "Jalan Setiabudi No. 10, Bandung",
+                "payment_method": "Cash",
+            }
             with unittest.mock.patch("aios_v1.lib.connector.notify.get_channel_recipients", return_value=[self.USER_EMAIL]):
+                step1_cash = erpnext_action_draft_create(
+                    action_type="CREATE",
+                    doctype="Sales Order",
+                    data=cash_data,
+                    reason="Tes metode bayar Cash",
+                    customer_info=cash_cinfo,
+                )
+                self.assertEqual(step1_cash.get("status"), "CONFIRMATION_REQUIRED")
                 res_cash = erpnext_action_draft_create(
                     action_type="CREATE",
                     doctype="Sales Order",
-                    data={
-                        "customer": "_Test Payment Method",
-                        "company": self.company,
-                        "items": [{"item_code": self.item_code, "qty": 1}],
-                        "delivery_date": nowdate(),
-                    },
+                    data=cash_data,
                     reason="Tes metode bayar Cash",
-                    customer_info={
-                        "customer_type": "Individual",
-                        "customer_name": "_Test Payment Method",
-                        "mobile_no": "081299990013",
-                        "address": "Jalan Setiabudi No. 10, Bandung",
-                        "payment_method": "Cash",
-                    },
+                    customer_info=cash_cinfo,
+                    confirmed=True,
+                    confirmation_token=step1_cash["confirmation_token"],
                 )
             self.assertEqual(res_cash.get("status"), "PENDING_APPROVAL")
             saved_payload = json.loads(frappe.db.get_value("Pending Action Draft", res_cash["draft_id"], "payload") or "{}")
@@ -1011,24 +1023,36 @@ class TestGuestDraftCustomerCreation(IntegrationTestCase):
 
         frappe.set_user("Guest")
         try:
+            so_data = {
+                "customer": cust_name,
+                "selling_price_list": "Standard Selling",
+                "delivery_date": nowdate(),
+                "items": [item_payload],
+            }
+            so_cinfo = {
+                "customer_type": "Individual",
+                "customer_name": cust_name,
+                "mobile_no": "081299990021",
+                "address": "Jalan Merdeka No. 10, Bandung",
+                "payment_method": "Cash",
+            }
             with unittest.mock.patch("aios_v1.lib.connector.notify.get_channel_recipients", return_value=[self.USER_EMAIL]):
+                step1_res = erpnext_action_draft_create(
+                    action_type="CREATE",
+                    doctype="Sales Order",
+                    data=so_data,
+                    reason="Uji PPN 11% Sales Order tamu",
+                    customer_info=so_cinfo,
+                )
+                self.assertEqual(step1_res.get("status"), "CONFIRMATION_REQUIRED")
                 draft_res = erpnext_action_draft_create(
                     action_type="CREATE",
                     doctype="Sales Order",
-                    data={
-                        "customer": cust_name,
-                        "selling_price_list": "Standard Selling",
-                        "delivery_date": nowdate(),
-                        "items": [item_payload],
-                    },
+                    data=so_data,
                     reason="Uji PPN 11% Sales Order tamu",
-                    customer_info={
-                        "customer_type": "Individual",
-                        "customer_name": cust_name,
-                        "mobile_no": "081299990021",
-                        "address": "Jalan Merdeka No. 10, Bandung",
-                        "payment_method": "Cash",
-                    },
+                    customer_info=so_cinfo,
+                    confirmed=True,
+                    confirmation_token=step1_res["confirmation_token"],
                 )
         finally:
             frappe.set_user(self.USER_EMAIL)
@@ -1071,23 +1095,35 @@ class TestGuestDraftCustomerCreation(IntegrationTestCase):
 
         frappe.set_user("Guest")
         try:
+            q_data = {
+                "customer": cust_name,
+                "selling_price_list": "Standard Selling",
+                "items": [item_payload],
+            }
+            q_cinfo = {
+                "customer_type": "Company",
+                "customer_name": cust_name,
+                "contact_person": "Andi Saputra",
+                "mobile_no": "081299990022",
+                "address": "Jalan Gatot Subroto No. 22, Jakarta",
+            }
             with unittest.mock.patch("aios_v1.lib.connector.notify.get_channel_recipients", return_value=[self.USER_EMAIL]):
+                step1_res = erpnext_action_draft_create(
+                    action_type="CREATE",
+                    doctype="Quotation",
+                    data=q_data,
+                    reason="Permintaan penawaran harga tamu dengan PPN 11%",
+                    customer_info=q_cinfo,
+                )
+                self.assertEqual(step1_res.get("status"), "CONFIRMATION_REQUIRED")
                 draft_res = erpnext_action_draft_create(
                     action_type="CREATE",
                     doctype="Quotation",
-                    data={
-                        "customer": cust_name,
-                        "selling_price_list": "Standard Selling",
-                        "items": [item_payload],
-                    },
+                    data=q_data,
                     reason="Permintaan penawaran harga tamu dengan PPN 11%",
-                    customer_info={
-                        "customer_type": "Company",
-                        "customer_name": cust_name,
-                        "contact_person": "Andi Saputra",
-                        "mobile_no": "081299990022",
-                        "address": "Jalan Gatot Subroto No. 22, Jakarta",
-                    },
+                    customer_info=q_cinfo,
+                    confirmed=True,
+                    confirmation_token=step1_res["confirmation_token"],
                 )
         finally:
             frappe.set_user(self.USER_EMAIL)
@@ -1207,8 +1243,45 @@ class TestGuestDraftCustomerCreation(IntegrationTestCase):
                     ]
                 )
 
-            # Turn 2: guest sends complete details -> single Ringkasan Pemesanan + 1x confirmation (no draft tool yet)
+            # Turn 2: guest sends complete details -> Step 1 confirmed=False + Ringkasan Pemesanan (no draft created yet)
             if turn_idx["n"] == 1:
+                if tool_round["n"] == 0:
+                    tool_round["n"] += 1
+                    item_arg = {"item_code": self.item_code, "qty": 1, "rate": 850000, "delivery_date": nowdate()}
+                    if self.warehouse:
+                        item_arg["warehouse"] = self.warehouse
+                    tool_calls.append(
+                        {
+                            "id": "call_draft_step1",
+                            "type": "function",
+                            "function": {
+                                "name": "erpnext_action_draft_create",
+                                "arguments": json.dumps(
+                                    {
+                                        "action_type": "CREATE",
+                                        "doctype": "Sales Order",
+                                        "data": {
+                                            "customer": cust_name,
+                                            "selling_price_list": "Standard Selling",
+                                            "delivery_date": nowdate(),
+                                            "items": [item_arg],
+                                        },
+                                        "reason": "Pesanan uji alur 3 baris PPN",
+                                        "customer_info": {
+                                            "customer_type": "Individual",
+                                            "customer_name": cust_name,
+                                            "mobile_no": "081299990055",
+                                            "address": "Jalan Merdeka No. 50, Bandung",
+                                            "payment_method": "Cash",
+                                        },
+                                        "confirmed": False,
+                                    }
+                                ),
+                            },
+                        }
+                    )
+                    return iter(["Baik, saya siapkan ringkasan pemesanan Anda."])
+
                 row = observed_tool_results[0]["data"][0]
                 item_label = row.get("item_name") or self.item_code
                 return iter(
@@ -1226,7 +1299,7 @@ class TestGuestDraftCustomerCreation(IntegrationTestCase):
                     ]
                 )
 
-            # Turn 3: guest confirms once -> immediately call erpnext_action_draft_create
+            # Turn 3: guest confirms once -> Step 2 confirmed=True creates draft
             if tool_round["n"] == 0:
                 tool_round["n"] += 1
                 item_arg = {"item_code": self.item_code, "qty": 1, "rate": 850000, "delivery_date": nowdate()}
@@ -1256,6 +1329,7 @@ class TestGuestDraftCustomerCreation(IntegrationTestCase):
                                         "address": "Jalan Merdeka No. 50, Bandung",
                                         "payment_method": "Cash",
                                     },
+                                    "confirmed": True,
                                 }
                             ),
                         },
@@ -1365,6 +1439,7 @@ class TestGuestDraftCustomerCreation(IntegrationTestCase):
     def test_proactive_notification_sent_on_quotation_approve_success(self):
         """Notifikasi proaktif dikirim ke Telegram saat draf CREATE Quotation berhasil di-approve (EXECUTED)."""
         import re
+
         from frappe.utils import add_days
 
         emoji_pattern = re.compile(r"[\U00010000-\U0010ffff\u2600-\u26ff\u2700-\u27bf]")
