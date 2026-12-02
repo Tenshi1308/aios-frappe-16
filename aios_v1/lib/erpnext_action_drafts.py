@@ -1009,7 +1009,6 @@ def _verify_or_issue_guest_create_confirmation(
     confirmed_flag = _parse_bool_flag(confirmed)
     tok = str(confirmation_token or "").strip()
     official_items_text = _format_official_items_inline(summary)
-    items_hint = f" Kode produk resmi (salin persis di Langkah 2): {official_items_text}." if official_items_text else ""
     status_prefix = (
         "STATUS: BELUM TERCATAT (BELUM ADA NOMOR DRAF — DRAF BELUM DIBUAT). "
         "Nomor draf resmi (DRF-...) hanya ada sesudah Langkah 2 berhasil."
@@ -1040,8 +1039,8 @@ def _verify_or_issue_guest_create_confirmation(
             "official_items": official_items_text,
             "summary": summary,
             "message": (
-                f"{status_prefix}{items_hint} "
-                "Tampilkan satu Ringkasan Pemesanan lengkap (kode produk resmi, Harga Dasar, "
+                f"{status_prefix} "
+                "Tampilkan satu Ringkasan Pemesanan lengkap (nama produk, Harga Dasar, "
                 "PPN 11%, Total, data pemesan, tanggal pengiriman, dan ketentuan pembayaran Cash) "
                 "kepada pelanggan lalu tunggu konfirmasi eksplisit ('Setuju' atau 'Ya') pada pesan berikutnya. "
                 "DILARANG menyatakan pesanan sudah tercatat sebelum nomor DRF-... terbit."
@@ -1084,7 +1083,7 @@ def _verify_or_issue_guest_create_confirmation(
                 "official_items": official_items_text,
                 "summary": summary,
                 "message": (
-                    f"{status_prefix}{items_hint} "
+                    f"{status_prefix} "
                     "Tampilkan ringkasan pemesanan lengkap ini ke pelanggan dan tunggu balasan "
                     "konfirmasi eksplisit ('Setuju' atau 'Ya') pada pesan berikutnya sebelum membuat draf. "
                     "DILARANG menyatakan pesanan sudah tercatat sebelum nomor DRF-... terbit."
@@ -1115,7 +1114,7 @@ def _verify_or_issue_guest_create_confirmation(
                 "official_items": official_items_text,
                 "summary": summary,
                 "message": (
-                    f"{status_prefix}{items_hint} "
+                    f"{status_prefix} "
                     "Balasan pelanggan belum memuat konfirmasi eksplisit. Minta pelanggan mengonfirmasi "
                     "ulang secara eksplisit dengan menjawab 'Setuju' atau 'Ya' sebelum membuat draf. "
                     "DILARANG menyatakan pesanan sudah tercatat sebelum nomor DRF-... terbit."

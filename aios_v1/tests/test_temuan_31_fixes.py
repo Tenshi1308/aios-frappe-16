@@ -464,19 +464,24 @@ class TestTemuan31Fixes(IntegrationTestCase):
         self._add_user_msg("Pesan 1 pcs perorangan Asha, kirim besok")
         s1 = self._exec_guest(self._base_create_args("Asha", "084373123567"))
         self.assertIn("STATUS: BELUM TERCATAT", s1.get("message", ""))
-        self.assertIn(self.item_code, s1.get("message", ""))
+        self.assertNotIn(self.item_code, s1.get("message", ""))
+        self.assertIn(self.item_code, s1.get("official_items", ""))
         self.assertEqual(s1["summary"]["items"][0]["item_code"], self.item_code)
 
         pending_same_turn = self._exec_guest(self._base_create_args("Asha", "084373123567", confirmed=True))
         self.assertEqual(pending_same_turn.get("code"), "CONFIRMATION_PENDING_USER_REPLY")
         self.assertIn("STATUS: BELUM TERCATAT", pending_same_turn.get("message", ""))
-        self.assertIn(self.item_code, pending_same_turn.get("message", ""))
+        self.assertNotIn(self.item_code, pending_same_turn.get("message", ""))
+        self.assertIn(self.item_code, pending_same_turn.get("official_items", ""))
+        self.assertEqual(pending_same_turn["summary"]["items"][0]["item_code"], self.item_code)
 
         self._add_user_msg("Ho'oh")
         not_explicit = self._exec_guest(self._base_create_args("Asha", "084373123567", confirmed=True))
         self.assertEqual(not_explicit.get("code"), "CONFIRMATION_REPLY_NOT_EXPLICIT")
         self.assertIn("STATUS: BELUM TERCATAT", not_explicit.get("message", ""))
-        self.assertIn(self.item_code, not_explicit.get("message", ""))
+        self.assertNotIn(self.item_code, not_explicit.get("message", ""))
+        self.assertIn(self.item_code, not_explicit.get("official_items", ""))
+        self.assertEqual(not_explicit["summary"]["items"][0]["item_code"], self.item_code)
 
         self._add_user_msg("Batal")
         declined = self._exec_guest(self._base_create_args("Asha", "084373123567", confirmed=True))
@@ -489,7 +494,7 @@ class TestTemuan31Fixes(IntegrationTestCase):
         self.assertNotIn("sampaikan nomor draf sudah tercatat dan menunggu persetujuan tim", GUEST_ACTIVE_DIRECTIVE)
 
     def test_live_fix_f_guest_catalog_doc_list_always_includes_official_item_code_and_handles_virtual_fields(self):
-        from aios_v1.shared.guest_persona import GUEST_CS_PERSONA
+        from aios_v1.shared.guest_persona import GUEST_ACTIVE_DIRECTIVE, GUEST_CS_PERSONA
 
         router_code = self._ensure_router_catalog_item()
         item_res = json.loads(
@@ -513,4 +518,5 @@ class TestTemuan31Fixes(IntegrationTestCase):
         ip_rows = ip_res.get("data") or []
         self.assertTrue(any(r.get("item_code") == router_code for r in ip_rows))
         self.assertTrue(all(r.get("item_code") for r in ip_rows))
-        self.assertIn("Kode produk", GUEST_CS_PERSONA)
+        self.assertIn("• Nama produk - Harga", GUEST_CS_PERSONA)
+        self.assertIn("• Nama produk - Harga", GUEST_ACTIVE_DIRECTIVE)

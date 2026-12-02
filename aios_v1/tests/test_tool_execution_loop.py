@@ -312,7 +312,7 @@ class TestToolExecutionLoop(IntegrationTestCase):
         self.assertIn("Perusahaan: _Test Company", prompt)
         self.assertIn("Bidang usaha: _Test Bidang Usaha", prompt)
         self.assertIn(
-            "5. Tulis katalog sebagai daftar poin, satu produk satu poin yang wajib memuat kode produk resmi, nama produk, dan harga dengan format: • Kode produk - Nama produk - Harga.",
+            "5. Tulis katalog sebagai daftar poin, satu produk satu poin dengan format: • Nama produk - Harga.",
             prompt,
         )
         self.assertIn(
