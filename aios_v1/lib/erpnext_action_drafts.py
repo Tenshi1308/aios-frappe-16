@@ -417,7 +417,14 @@ def erpnext_action_draft_create(
     superseded_drafts: list[str] = []
     if is_guest:
         if bool(replace_pending_order) and guest_chat_id:
-            superseded_drafts = _supersede_guest_pending_drafts(guest_chat_id, draft.name, doctype)
+            superseded_drafts = _supersede_guest_pending_drafts(
+                guest_chat_id,
+                draft.name,
+                doctype,
+                new_customer_identity=_extract_guest_customer_identity(
+                    payload.get("data"), payload.get("customer_info")
+                ),
+            )
             if superseded_drafts:
                 from aios_v1.lib.connector.notify import clear_order_notify_coalesce
 
@@ -752,6 +759,17 @@ def _normalize_guest_mobile(value) -> str:
     return digits
 
 
+def _extract_guest_customer_identity(data: dict | None, customer_info: dict | None) -> tuple[str, str]:
+    """Ekstrak (customer_name ternormalisasi, mobile_no ternormalisasi) untuk pencocokan pelanggan tamu."""
+    safe_data = data if isinstance(data, dict) else {}
+    safe_info = customer_info if isinstance(customer_info, dict) else {}
+    customer_name = str(
+        safe_info.get("customer_name") or safe_data.get("customer") or safe_data.get("party_name") or ""
+    ).strip().lower()
+    mobile = _normalize_guest_mobile(safe_info.get("mobile_no") or safe_data.get("contact_mobile") or "")
+    return customer_name, mobile
+
+
 def _build_guest_order_fingerprint(doctype: str, data: dict | None, customer_info: dict | None) -> tuple:
     safe_data = data if isinstance(data, dict) else {}
     safe_info = customer_info if isinstance(customer_info, dict) else {}
@@ -769,10 +787,7 @@ def _build_guest_order_fingerprint(doctype: str, data: dict | None, customer_inf
     normalized_items.sort()
 
     delivery_date = str(safe_data.get("delivery_date") or "").strip()
-    customer_name = str(
-        safe_info.get("customer_name") or safe_data.get("customer") or safe_data.get("party_name") or ""
-    ).strip().lower()
-    mobile = _normalize_guest_mobile(safe_info.get("mobile_no") or safe_data.get("contact_mobile") or "")
+    customer_name, mobile = _extract_guest_customer_identity(safe_data, safe_info)
     return (str(doctype or "").strip(), tuple(normalized_items), delivery_date, customer_name, mobile)
 
 
@@ -851,10 +866,16 @@ def _has_separate_order_intent_in_recent_messages(
     return any(_SEPARATE_ORDER_INTENT_RE.search(str(r.get("content") or "")) for r in target_rows)
 
 
-def _supersede_guest_pending_drafts(guest_chat_id: str, new_draft_name: str, target_doctype: str) -> list[str]:
-    """Tandai draf PENDING_APPROVAL milik chat tamu yang sama sebagai digantikan (REJECTED) secara atomik."""
+def _supersede_guest_pending_drafts(
+    guest_chat_id: str,
+    new_draft_name: str,
+    target_doctype: str,
+    new_customer_identity: tuple[str, str] | None = None,
+) -> list[str]:
+    """Tandai draf PENDING_APPROVAL milik pelanggan & chat tamu yang sama sebagai digantikan (REJECTED) secara atomik."""
     chat_str = str(guest_chat_id or "").strip()
-    if not chat_str:
+    new_name, new_mobile = new_customer_identity or ("", "")
+    if not chat_str or not new_name or not new_mobile:
         return []
 
     candidates = frappe.get_all(
@@ -885,6 +906,13 @@ def _supersede_guest_pending_drafts(guest_chat_id: str, new_draft_name: str, tar
         if str(parsed.get("source_telegram_chat_id") or "").strip() != chat_str:
             continue
         if target_doctype and parsed.get("doctype") != target_doctype:
+            continue
+        cand_name, cand_mobile = _extract_guest_customer_identity(
+            parsed.get("data"), parsed.get("customer_info")
+        )
+        if not cand_name or not cand_mobile:
+            continue
+        if (cand_name, cand_mobile) != (new_name, new_mobile):
             continue
 
         reason_text = f"Digantikan otomatis oleh draf baru {new_draft_name} atas revisi pelanggan"
