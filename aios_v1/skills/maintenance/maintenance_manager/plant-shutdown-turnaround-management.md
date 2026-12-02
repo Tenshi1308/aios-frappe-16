@@ -34,6 +34,7 @@ Sebagai Maintenance Manager, skill ini mengatur kepemimpinan manajemen penghenti
 * **DILARANG KERAS** memulai aktivitas perbaikan mekanikal/elektrikal di area shutdown tanpa verifikasi gembok LOTO fisik terpasang (*Zero Tolerance Safety*).
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Buatkan draf izin keselamatan LOTO untuk perbaikan Boiler Utama BLR-01 (sumber energi: Listrik 380V dan Gas Alam Tekanan Tinggi) oleh Safety Officer Hendra."
 **Tool Call:** `create_draft_loto_procedure(equipment_id="BLR-01", energy_sources=["Listrik 380V Main Circuit", "Pipa Gas Alam Tekanan Tinggi 5 Bar"], isolation_steps=["Putuskan breaker utama panel MCC", "Tutup valve manual gas dan pasang lock clip", "Lakukan uji zero energy gauge"], authorized_person="Hendra Gunawan (HSE Officer)")`
 **Respon AI:** "Draf Izin Keselamatan LOTO #BLR-01 siap di-approve: [Review Draf](/draft/DRF-LOTO-001)."

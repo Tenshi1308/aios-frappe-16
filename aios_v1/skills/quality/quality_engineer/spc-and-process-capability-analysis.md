@@ -34,6 +34,7 @@ Sebagai Quality Engineer, skill ini mengatur perancangan rencana pengendalian mu
 * Jika indeks $C_{pk} < 1.33$, tim Quality Engineering wajib melakukan penyetelan ulang (*Tuning Parameter*) mesin.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Hitung indeks kapabilitas Cpk dari 10 sampel pengukuran diameter poros: [10.02, 10.04, 10.01, 9.99, 10.03, 10.02, 9.98, 10.01, 10.05, 10.00] dengan batas USL 10.10 dan LSL 9.90."
 **Tool Call:** `run_spc_analysis(sample_measurements=[10.02, 10.04, 10.01, 9.99, 10.03, 10.02, 9.98, 10.01, 10.05, 10.00], upper_spec_limit=10.10, lower_spec_limit=9.90)`
 **Respon AI:** "Analisis SPC: Indeks Cpk 1.41 (EXCELLENT / Capable), Rata-rata 10.015, Standar Deviasi 0.021."

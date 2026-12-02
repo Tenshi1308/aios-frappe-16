@@ -36,6 +36,7 @@ Sebagai Chief Financial Officer (CFO), skill ini mengatur tata kelola keuangan s
 * Setiap rekomendasi permodalan harus memitigasi risiko kebangkrutan (*Financial Distress*).
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Tinjau ringkasan performa finansial strategis korporat semester ini."
 **Tool Call:** `generate_pnl_statement(period_start="2026-01-01", period_end="2026-06-30")`
 **Tool Call:** `calculate_financial_ratios(revenue=850000000, cogs=510000000, net_profit=160000000, current_assets=420000000, current_liabilities=200000000, total_assets=1200000000)`

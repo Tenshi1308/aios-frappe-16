@@ -33,6 +33,7 @@ Sebagai Inventory Clerk, skill ini mengatur pencatatan selisih hasil penghitunga
 * **DILARANG** mengubah kuantitas stok tanpa mekanisme kartu persetujuan (*Draft Card mandatory*).
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Catat selisih opname Gudang Utama untuk Baut M8 (sistem 100, fisik 95) karena selisih hitung."
 **Tool Call:** `record_stock_adjustment(warehouse="Gudang Utama", items=[{"product": "Baut M8", "system_qty": 100, "actual_qty": 95}], reason="Selisih hitung opname berkala")`
 **Respon AI:** "Draf Penyesuaian Stok berhasil dibuat: [Review Draf](/draft/DRF-ADJ-001)."

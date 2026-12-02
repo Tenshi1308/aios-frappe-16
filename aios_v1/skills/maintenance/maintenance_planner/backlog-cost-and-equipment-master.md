@@ -36,6 +36,7 @@ Sebagai Maintenance Planner, skill ini mengatur pemantauan antrean pekerjaan ser
 * Jika mesin masih dalam masa garansi OEM aktif, perbaikan komponen utama disarankan menggunakan vendor resmi agar garansi tidak gugur.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Hitung estimasi biaya servis overhaul jika biaya suku cadang Rp 8.000.000, jam kerja teknisi 16 jam (@ Rp 75.000/jam), dan jasa kalibrasi luar Rp 2.500.000."
 **Tool Call:** `estimate_maintenance_cost(spare_parts_cost=8000000, technician_hours=16, hourly_rate=75000, third_party_service_cost=2500000)`
 **Respon AI:** "Estimasi Biaya Servis Overhaul: Total Rp 11.700.000 (Suku Cadang: Rp 8.000.000, Tenaga Kerja: Rp 1.200.000, Jasa Luar: Rp 2.500.000)."

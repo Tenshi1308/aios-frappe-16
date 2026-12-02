@@ -37,6 +37,7 @@ Sebagai Production Planner di divisi Manufacturing, skill ini mengatur alur pere
 * **DILARANG** merilis jadwal kerja produksi ke lantai pabrik jika status ketersediaan bahan baku masih mengalami kekurangan (*Shortage detected*).
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Uraikan kebutuhan bahan dan cek ketersediaan stok untuk rencana produksi 50 unit Mesin Bubut Presisi."
 **Tool Call:** `explode_bill_of_materials(product_id="Mesin Bubut Presisi", quantity=50)`
 **Tool Call:** `check_material_requirements(product_id="Mesin Bubut Presisi", planned_quantity=50)`

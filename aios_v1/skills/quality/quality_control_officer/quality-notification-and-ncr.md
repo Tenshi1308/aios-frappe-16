@@ -33,6 +33,7 @@ Sebagai Quality Control Officer, skill ini mengatur pencatatan resmi insiden ket
 * Barang yang berstatus NCR **DILARANG** dipindahkan ke gudang barang siap jual sebelum proses perbaikan selesai diverifikasi ulang.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Buatkan laporan NCR untuk 25 unit Poros Motor cacat retak pada Lot LOT-044 dengan disposisi Rework."
 **Tool Call:** `create_quality_notification(issue_title="Cacat Retak Poros Motor", defect_type="Keretakan Fisik", severity="Major", affected_lot_id="LOT-044")`
 **Tool Call:** `manage_non_conformance(ncr_title="NCR Keretakan Poros Motor", item_id="Poros Motor 3HP", rejected_qty=25, disposition="Rework")`

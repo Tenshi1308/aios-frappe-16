@@ -35,6 +35,7 @@ Sebagai Inventory Clerk di divisi Material Management, skill ini mengatur alur p
 * Stok yang berstatus *Reserved* tidak boleh dihitung sebagai barang siap pakai.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Cek ketersediaan stok Plat Besi 2mm di Gudang Utama."
 **Tool Call:** `check_stock_availability(product_id="Plat Besi 2mm", warehouse="Gudang Utama")`
 **Respon AI:** "Stok Plat Besi 2mm di Gudang Utama: 120 Pcs tersedia (150 fisik - 30 reserved). Status stok: SUFFICIENT."

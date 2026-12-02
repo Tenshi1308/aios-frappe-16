@@ -36,6 +36,7 @@ Sebagai Production Scheduler, skill ini mengatur penerbitan Draf Perintah Kerja 
 * Perintah produksi resmi wajib memiliki kartu otorisasi draf sebelum mesin mulai dijalankan (*Draft Card mandatory*).
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Buatkan draf Perintah Produksi untuk 100 unit Gearbox Reducer mulai 5 September 2026 selesai 12 September 2026."
 **Tool Call:** `create_draft_production_order(product_id="Gearbox Reducer", quantity=100, start_date="2026-09-05", target_completion_date="2026-09-12")`
 **Respon AI:** "Draf Perintah Produksi 'Gearbox Reducer' (100 unit) berhasil dibuat: [Review Draf](/draft/DRF-MO-001)."

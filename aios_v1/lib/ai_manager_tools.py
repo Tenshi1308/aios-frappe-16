@@ -439,3 +439,28 @@ def broadcast_policy_update(branch: str, policy_title: str, policy_instruction: 
 def summarize_branch_status(branch: str, period: str = "today") -> Dict[str, Any]:
     return {"error": "Tool belum diimplementasikan.", "code": "TOOL_NOT_IMPLEMENTED"}
 
+
+@ai_tool(
+    name="get_sop_detail",
+    description="Membaca isi lengkap SOP aktif berdasarkan slug (hanya SOP yang diizinkan untuk cabang/peran saat ini).",
+    branch="ai_manager",
+    roles=["ai_manager", "orchestrator"],
+    parameters={
+        "slug": {
+            "type": "string",
+            "description": "Slug SOP dari indeks STANDARD OPERATING PROCEDURES & WORKFLOW SKILLS",
+        }
+    },
+)
+def get_sop_detail(slug: str) -> Dict[str, Any]:
+    """Muat isi lengkap SOP aktif secara on-demand sesuai RBAC branch+worker."""
+    from aios_v1.lib.skills_loader import get_skill_detail_for_worker
+
+    ctx = get_tool_context()
+    branch = str(ctx.get("branch") or "").strip()
+    worker_key = str(ctx.get("worker_key") or "manager").strip()
+    detail = get_skill_detail_for_worker(branch, worker_key, slug)
+    if not detail:
+        return safe_error("SOP tidak ditemukan atau tidak tersedia untuk peran ini.", "SOP_NOT_FOUND")
+    return {"ok": True, **detail}
+

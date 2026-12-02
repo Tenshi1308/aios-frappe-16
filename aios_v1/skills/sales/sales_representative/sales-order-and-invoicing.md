@@ -34,6 +34,7 @@ Sebagai Sales Representative, skill ini mengatur konversi penawaran yang telah d
 * **Pemantauan Proaktif (Delivered-but-Unbilled Detector):** Pantau `Delivery Note` (`docstatus=1`, `is_return=0`, status `To Bill`/`Partially Billed`, `per_billed < 100`) yang berumur `>= 3` hari dari `posting_date` menggunakan `erpnext_doc_list` dan `erpnext_doc_get`. Urutkan dari `base_grand_total` terbesar lalu `posting_date` terlama. **Hanya beri tahu staf**; dilarang membuat draf faktur tanpa perintah eksplisit karyawan.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Terbitkan Draf Sales Order untuk PT Mandiri Perkasa dengan 20 unit Genset Portable @Rp 4.000.000."
 **Tool Call:** `create_draft_sales_order(customer_id="PT Mandiri Perkasa", items=[{"product": "Genset Portable", "qty": 20, "unit_price": 4000000}], payment_terms="Net 30")`
 **Respon AI:** "Draf Sales Order berhasil diterbitkan: [Review & Setujui SO](/draft/DRF-SO-001)."

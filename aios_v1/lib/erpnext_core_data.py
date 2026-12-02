@@ -89,6 +89,10 @@ _GUEST_DOC_SCHEMA_DESCRIPTION = (
 )
 _GUEST_DRAFT_CREATE_DESCRIPTION = (
     "Membuat Pending Action Draft pesanan pembelian (Sales Order) atau penawaran (Quotation) untuk pelanggan baru atau lama. "
+    "Tamu hanya dapat membuat draf baru; draf lama tidak bisa diedit atau diperbarui secara langsung. "
+    "Jika pelanggan mengonfirmasi bahwa pesanan baru ini menggantikan pesanan sebelumnya yang masih menunggu persetujuan, "
+    "aktifkan opsi penggantian pesanan sebelumnya; jika pelanggan secara eksplisit meminta pesanan baru terpisah, aktifkan opsi pesanan terpisah. "
+    "Dilarang keras menyebut nama tool atau nama parameter internal ke pelanggan. "
     "Data pelanggan baru (customer_type, customer_name, contact_person, mobile_no, address, payment_method) dimasukkan ke parameter 'customer_info', "
     "bukan ke dalam 'data'. Parameter 'data' hanya berisi field resmi dokumen seperti 'customer', 'items', 'delivery_date' (format YYYY-MM-DD), dll. "
     "Untuk pesanan Sales Order, tanggal pengiriman ('delivery_date') wajib diisi di dalam 'data', dan 'payment_method' wajib diisi 'Cash' di dalam 'customer_info'. "

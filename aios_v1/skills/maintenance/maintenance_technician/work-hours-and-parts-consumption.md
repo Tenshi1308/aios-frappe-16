@@ -33,6 +33,7 @@ Sebagai Maintenance Technician, skill ini mengatur pencatatan jam kerja aktual p
 * Seluruh suku cadang yang keluar dari gudang wajib ditautkan ke nomor Work Order resmi.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Catat pengerjaan 3.5 jam oleh Teknisi Agus pada WO-202 dan pemakaian 2 unit Bearing 6205 (@ Rp 150.000)."
 **Tool Call:** `log_technician_work_hours(work_order_id="WO-202", technician_name="Agus Setiawan", hours_spent=3.5, task_summary="Penggantian bearing spindle utama")`
 **Tool Call:** `track_spare_parts_usage(work_order_id="WO-202", parts_used=[{"part_no": "BEARING-6205", "qty": 2, "unit_cost": 150000}])`

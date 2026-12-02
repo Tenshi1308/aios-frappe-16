@@ -33,6 +33,7 @@ Sebagai Reliability Engineer, skill ini mengatur perancangan strategi pemelihara
 * Jika hasil prediksi menunjukkan `CRITICAL_FAILURE_IMMINENT`, mesin wajib segera diisolasi dan dihentikan dalam waktu maksimal 2 jam.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Analisis prediksi kesehatan Motor Pompa PUMP-03 dengan suhu aktual 88C (standar maks 75C) dan vibrasi 6.5 mm/s (standar maks 4.5 mm/s)."
 **Tool Call:** `predict_equipment_failure(equipment_id="PUMP-03", current_temp_c=88.0, current_vibration_mms=6.5, normal_max_temp=75.0, normal_max_vibration=4.5)`
 **Respon AI:** "Prediksi Pemeliharaan #PUMP-03: CRITICAL_FAILURE_IMMINENT (Sisa umur: 24-48 jam). Tindakan: Hentikan mesin segera dan lakukan inspeksi bearing darurat."

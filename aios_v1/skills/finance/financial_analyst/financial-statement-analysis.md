@@ -36,6 +36,7 @@ Sebagai Financial Analyst, skill ini mengatur alur evaluasi komprehensif atas la
 * **DILARANG** menyajikan interpretasi tanpa membandingkan data historis yang relevan.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Tolong buatkan analisis laporan keuangan dan rasio untuk semester ini."
 **Tool Call:** `generate_pnl_statement(period_start="2026-01-01", period_end="2026-06-30")`
 **Tool Call:** `calculate_financial_ratios(revenue=850000000, cogs=510000000, net_profit=160000000, current_assets=420000000, current_liabilities=200000000, total_assets=1200000000)`

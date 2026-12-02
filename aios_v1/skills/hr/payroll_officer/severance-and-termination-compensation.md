@@ -31,6 +31,7 @@ Sebagai Payroll Officer, skill ini mengatur simulasi dan penghitungan hak pesang
 * Perhitungan hak terminasi wajib mematuhi formula batas kelipatan minimum perundang-undangan.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Hitung simulasi pesangon pensiun untuk karyawan dengan masa kerja 8 tahun dan upah bulanan terakhir Rp 12.000.000."
 **Tool Call:** `calculate_severance_pay(years_of_service=8, monthly_salary=12000000, termination_reason="Pensiun")`
 **Respon AI:** "Simulasi Pesangon (Pensiun 8 thn): Total paket kompensasi Rp 156.000.000 (Pesangon 9x + UPMK 4x)."

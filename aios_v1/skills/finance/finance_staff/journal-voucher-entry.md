@@ -34,6 +34,7 @@ Sebagai Finance Staff, skill ini mengatur pencatatan entri voucher jurnal umum s
 * **DILARANG** memposting jurnal langsung tanpa draf persetujuan (*Pending Action Draft mandatory*).
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Buatkan jurnal pembayaran beban listrik operasional kantor Rp 4.500.000 dari Bank Mandiri."
 **Tool Call:** `create_draft_journal_voucher(voucher_type="Payment Entry", account_debit="6102 - Beban Listrik", account_credit="1112 - Bank Mandiri Operasional", amount=4500000, description="Beban listrik kantor operasional Sep 2026")`
 **Respon AI:** "Draf Journal Voucher berhasil dibuat: [Review Draf](/draft/DRF-JV-001)."

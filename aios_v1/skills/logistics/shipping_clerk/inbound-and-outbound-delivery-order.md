@@ -36,6 +36,7 @@ Sebagai Shipping & Receiving Clerk di divisi Logistik, skill ini mengatur penerb
 * Barang **DILARANG** dikirim keluar pabrik tanpa nomor Surat Jalan resmi yang telah disetujui.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Buatkan Surat Jalan pengiriman untuk SO #SO-2026-099 ke PT Sentosa Abadi, Jl. Industri No. 12 Karawang, isi 50 dus oli pelumas, rencana kirim 5 September 2026."
 **Tool Call:** `create_outbound_delivery(sales_order_id="SO-2026-099", customer_address="PT Sentosa Abadi, Jl. Industri No. 12 Karawang", items=[{"item": "Oli Pelumas Industri", "qty": 50}], planned_ship_date="2026-09-05")`
 **Respon AI:** "Draf Surat Jalan Pengiriman SO #SO-2026-099 berhasil dibuat: [Review Draf](/draft/DRF-OUT-001)."

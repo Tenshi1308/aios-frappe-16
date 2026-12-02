@@ -34,6 +34,7 @@ Sebagai Quality Auditor, skill ini mengatur penjadwalan audit mutu internal korp
 * Seluruh temuan Major NC wajib ditindaklanjuti sebelum penutupan siklus audit (*Audit Closeout*).
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Jadwalkan audit mutu internal untuk Divisi Gudang & Pengadaan pada 28 September 2026 oleh Lead Auditor Hendra Gunawan."
 **Tool Call:** `schedule_quality_audit(audit_scope="Gudang & Pengadaan Bahan Baku", lead_auditor="Hendra Gunawan", planned_date="2026-09-28")`
 **Respon AI:** "Draf Jadwal Audit Mutu ISO 9001 (Gudang & Pengadaan) berhasil dibuat: [Review Draf](/draft/DRF-AUDIT-001)."

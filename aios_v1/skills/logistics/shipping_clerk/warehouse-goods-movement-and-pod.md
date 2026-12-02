@@ -35,6 +35,7 @@ Sebagai Shipping & Receiving Clerk di dermaga gudang (*Loading Dock*), skill ini
 * Status pengiriman tidak boleh ditutup sebelum bukti POD fisik/digital terunggah.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Catat bukti penerimaan barang POD untuk DO #DO-8890 yang diterima oleh Bapak Slamet pada 2 September 2026 jam 14:00 (Ref TTD: IMG-POD-8890.jpg)."
 **Tool Call:** `log_pod_proof_of_delivery(delivery_id="DO-8890", recipient_name="Bapak Slamet", received_timestamp="2026-09-02 14:00", pod_signature_ref="IMG-POD-8890.jpg")`
 **Respon AI:** "Draf Rekam POD #DO-8890 (Penerima: Bapak Slamet) siap di-approve: [Review Draf](/draft/DRF-POD-001)."

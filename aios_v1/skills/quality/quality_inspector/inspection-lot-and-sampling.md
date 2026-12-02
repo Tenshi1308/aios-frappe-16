@@ -34,6 +34,7 @@ Sebagai Quality Inspector di divisi Quality Management, skill ini mengatur pembu
 * **DILARANG** meloloskan batch pengiriman jika jumlah temuan cacat melebihi batas batas ambang reject AQL.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Hitung jumlah sampel sampling AQL 1.5% level II untuk kedatangan 1.500 unit Plat Besi dan buatkan draf lot inspeksinya."
 **Tool Call:** `calculate_sampling_size_aql(lot_size=1500, inspection_level="II", aql_value=1.5)`
 **Tool Call:** `create_inspection_lot(material_or_product_id="Plat Besi 3mm", lot_size=1500, inspection_type="Incoming Goods")`

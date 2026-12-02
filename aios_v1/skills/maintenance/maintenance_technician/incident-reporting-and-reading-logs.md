@@ -34,6 +34,7 @@ Sebagai Maintenance Technician di lini pabrik, skill ini mengatur penerbitan dra
 * Kerusakan dengan potensi bahaya keselamatan kerja wajib diberi prioritas `Emergency`.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Catat reading Mesin CNC Milling CNC-01 (suhu 82C, vibrasi 5.2 mm/s, hour meter 4.200 jam) dan buatkan request perbaikan darurat."
 **Tool Call:** `log_equipment_reading(equipment_id="CNC-01", temperature_c=82.0, vibration_mms=5.2, operating_hours=4200)`
 **Tool Call:** `create_maintenance_request(equipment_id="CNC-01", issue_description="Overheating bearing spindle dan getaran abnormal tinggi", priority="Emergency", reporter_name="Teknisi Budi")`

@@ -36,6 +36,7 @@ Sebagai HR Manager, skill ini mengatur kepemimpinan tata kelola personalia korpo
 * Seluruh tindakan sanksi disiplin dan promosi wajib melalui kartu otorisasi draf persetujuan.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Buatkan draf penilaian kinerja tahunan untuk karyawan EMP-005 dengan skor KPI 88, nilai budaya 90, dan catatan 'Sangat berprestasi'."
 **Tool Call:** `conduct_performance_appraisal(employee_id="EMP-005", kpi_score=88.0, core_values_score=90.0, manager_notes="Sangat berprestasi dan konsisten melampaui target tim.")`
 **Respon AI:** "Draf Penilaian Kinerja #EMP-005 Grade A (Exceeds Expectations) berhasil dibuat: [Review Draf](/draft/DRF-APPRAISAL-001)."

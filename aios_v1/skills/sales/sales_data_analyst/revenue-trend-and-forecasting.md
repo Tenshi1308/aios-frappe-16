@@ -35,6 +35,7 @@ Sebagai Sales Data Analyst, skill ini mengatur analisis tren pertumbuhan omzet p
 * Proyeksi penjualan wajib mencantumkan asumsi persentase pertumbuhan yang realistis.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Tampilkan tren penjualan dan forecast pendapatan untuk 3 bulan ke depan."
 **Tool Call:** `analyze_sales_trends(period="monthly")`
 **Tool Call:** `generate_sales_forecast(horizon_months=3, growth_assumption_pct=5.0)`

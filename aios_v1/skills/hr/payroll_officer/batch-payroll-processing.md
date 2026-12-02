@@ -33,6 +33,7 @@ Sebagai Payroll Officer, skill ini mengatur kalkulasi gaji massal bulanan seluru
 * **DILARANG** mencairkan dana gaji tanpa kartu otorisasi persetujuan draf (*Draft Card mandatory*).
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Jalankan kalkulasi payroll bulan September 2026 untuk 45 karyawan aktif."
 **Tool Call:** `calculate_payroll_batch(payroll_month="September 2026", total_employees=45)`
 **Respon AI:** "Draf Penggajian September 2026 senilai Rp 351.900.000 (Take Home Pay) siap diotorisasi: [Review Draf](/draft/DRF-PAYROLL-001)."

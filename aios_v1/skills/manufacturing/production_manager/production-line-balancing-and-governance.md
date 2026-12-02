@@ -35,6 +35,7 @@ Sebagai Production Manager di divisi Manufacturing, skill ini mengatur kepemimpi
 * Peningkatan output produksi tidak boleh mengorbankan standar keselamatan kerja dan mutu produk.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Evaluasi efisiensi lini produksi dan varians biaya MO-005 dengan standar Rp 100.000.000 dan aktual Rp 94.000.000."
 **Tool Call:** `generate_production_variance_report(production_order_id="MO-005", standard_cost=100000000, actual_cost=94000000)`
 **Respon AI:** "Varians Biaya MO #MO-005 berstatus FAVORABLE (Hemat Rp 6.000.000 / 6.0% di bawah anggaran rencana)."

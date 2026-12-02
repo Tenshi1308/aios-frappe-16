@@ -37,6 +37,7 @@ Sebagai Fleet Manager di divisi Logistik, skill ini mengatur pemeliharaan data i
 * Armada dengan uji KIR kedaluwarsa **DILARANG** dijadwalkan untuk pengiriman jarak jauh.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Analisis efisiensi konsumsi BBM Truk B 9123 UCA yang menempuh 350 km dengan 45 liter solar (biaya Rp 306.000) dan hitung emisi karbonnya."
 **Tool Call:** `track_fuel_consumption(license_plate="B 9123 UCA", distance_km=350, fuel_liters=45, fuel_cost=306000)`
 **Tool Call:** `calculate_carbon_footprint_logistics(distance_km=350, fuel_liters=45)`

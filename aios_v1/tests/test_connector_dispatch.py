@@ -436,11 +436,12 @@ class TestConnectorDispatch(ConnectorTestBase):
         # AIOS Message yang tersimpan di DB (dipakai Ekasa Desk) tetap markdown asli
         saved_manager_msgs = frappe.get_all(
             "AIOS Message",
-            filters={"conversation": res["conversation"], "role": "manager"},
-            fields=["content"],
+            filters={"conversation": res["conversation"], "role": ("in", ["manager", "worker"])},
+            fields=["content", "worker_key"],
             order_by="creation asc",
         )
         self.assertEqual(len(saved_manager_msgs), 1)
+        self.assertEqual(saved_manager_msgs[0]["worker_key"], "customer-service")
         stored_content = saved_manager_msgs[0]["content"]
         self.assertEqual(stored_content, DRF_00080_MARKDOWN_REPLY)
         self.assertIn("## ✅ Draf Pesanan Berhasil Dibuat", stored_content)

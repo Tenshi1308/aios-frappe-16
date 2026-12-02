@@ -33,6 +33,7 @@ Sebagai Logistics Coordinator, skill ini mengatur perbandingan tarif serta pemil
 * Operasi Cross-Docking wajib diselesaikan dalam waktu maksimal $1 \times 4$ jam di area staging.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Cari opsi kurir kargo terbaik dari kode pos 17530 ke 40115 untuk muatan 150 kg dan siapkan draf cross docking di Bay-02."
 **Tool Call:** `manage_courier_integrations(origin_postal="17530", dest_postal="40115", weight_kg=150)`
 **Tool Call:** `create_draft_cross_docking(inbound_delivery_id="INB-100", outbound_delivery_id="OUT-200", transfer_items=[{"item": "Sparepart", "qty": 150}], staging_bay="Bay-02")`

@@ -33,6 +33,7 @@ Sebagai Warehouse Supervisor, skill ini mengatur identifikasi barang persediaan 
 * Seluruh item *Dead Stock* wajib dilaporkan berkala ke Finance Manager untuk pencadangan penurunan nilai persediaan.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Tampilkan daftar item barang slow-moving yang tidak bergerak lebih dari 90 hari."
 **Tool Call:** `generate_stock_aging_report(days_threshold=90)`
 **Respon AI:** "Ditemukan 1 SKU slow-moving (Plat Besi 3mm Lembaran) dengan nilai modal tertahan Rp 24.000.000 (Dormant 120 hari)."

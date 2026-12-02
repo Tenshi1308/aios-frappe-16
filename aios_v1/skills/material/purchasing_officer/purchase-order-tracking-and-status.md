@@ -32,6 +32,7 @@ Sebagai Purchasing Officer, skill ini mengatur pemantauan status pesanan pembeli
 * Jika vendor mengalami keterlambatan kirim di luar batas toleransi SLA, segera eskalasi ke Sourcing Specialist.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Bagaimana status pengiriman barang untuk PO #PO-2026-044?"
 **Tool Call:** `track_purchase_order_status(po_number="PO-2026-044")`
 **Respon AI:** "PO #PO-2026-044 berstatus IN_TRANSIT dari PT Sumber Makmur dengan estimasi tiba 5 September 2026."

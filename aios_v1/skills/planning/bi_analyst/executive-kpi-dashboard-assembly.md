@@ -33,6 +33,7 @@ Sebagai Business Intelligence (BI) Analyst di divisi Strategic & Operational Pla
 * Informasi kinerja finansial bersifat rahasia dan hanya disajikan untuk pihak berwenang.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Tampilkan ringkasan KPI Dashboard Eksekutif dan analisis korelasi antara Sales dan Inventory per kuartal."
 **Tool Call:** `generate_kpi_dashboard()`
 **Tool Call:** `run_cross_department_report(primary_domain="Sales", correlated_domain="Inventory", aggregation_period="quarterly")`

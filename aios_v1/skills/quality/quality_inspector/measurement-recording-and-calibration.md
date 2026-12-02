@@ -34,6 +34,7 @@ Sebagai Quality Inspector, skill ini mengatur verifikasi keabsahan sertifikat ka
 * Data ukur tidak boleh dimanipulasi atau dibulatkan di luar batas toleransi instrumen.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Cek status kalibrasi Micrometer Mitutoyo #MIC-01 dan catat hasil uji ketebalan 30 sampel pada Lot LOT-089 (seluruh sampel 3.01mm memenuhi spek)."
 **Tool Call:** `verify_calibration_status(equipment_id="MIC-01", equipment_name="Digital Micrometer Mitutoyo")`
 **Tool Call:** `record_inspection_results(lot_id="LOT-089", measured_values=[{"param": "Ketebalan", "value": 3.01, "spec": "3.0 +/- 0.05"}], sample_size=30, is_within_spec=True)`

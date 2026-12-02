@@ -36,6 +36,7 @@ Sebagai Maintenance Manager di divisi Plant Maintenance, skill ini mengatur kepe
 * Jika rasio *Unplanned Corrective Maintenance* $> 30\%$, manajer wajib mengadakan rapat audit keandalan pabrik.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Tampilkan ringkasan KPI Maintenance bulan ini dan hitung ketersediaan mesin jika dari 720 jam kalender, terdapat 24 jam downtime tak terencana dan 16 jam perawatan terencana."
 **Tool Call:** `report_maintenance_kpi_summary(period_month="Current Month")`
 **Tool Call:** `calculate_overall_equipment_availability(total_calendar_hours=720, unplanned_downtime_hours=24, planned_maintenance_hours=16)`

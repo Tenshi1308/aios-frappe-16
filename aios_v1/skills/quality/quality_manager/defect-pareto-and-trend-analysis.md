@@ -33,6 +33,7 @@ Sebagai Quality Manager di divisi Quality Management, skill ini mengatur analisi
 * Komplain mutu pelanggan wajib direspons dan dilakukan investigasi teknis dalam waktu maksimal $1 \times 24$ jam.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Analisis tren cacat produk dalam 6 bulan terakhir dan catat komplain mutu dari PT Mitra Teknik atas cacat dimensi plat baja."
 **Tool Call:** `analyze_defect_trends(period_months=6)`
 **Tool Call:** `log_customer_quality_complaint(customer_name="PT Mitra Teknik", product_id="Plat Baja High Tensile", complaint_details="Ketebalan melebihi toleransi atas (+0.12mm) sehingga tidak muat di cetakan press.")`

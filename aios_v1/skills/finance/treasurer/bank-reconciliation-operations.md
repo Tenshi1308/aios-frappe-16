@@ -32,6 +32,7 @@ Sebagai Treasurer, skill ini mengatur pencocokan berkala antara saldo buku besar
 * Selisih yang tidak terjelaskan wajib dilaporkan sebagai suspensi dan diaudit.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Jalankan rekonsiliasi Bank BCA Utama dengan saldo koran Rp 250.000.000."
 **Tool Call:** `run_bank_reconciliation(bank_account="BCA Utama - 12345", closing_balance=250000000)`
 **Respon AI:** "Rekonsiliasi Bank BCA Utama berhasil dicocokkan 100% (Status: Balanced)."

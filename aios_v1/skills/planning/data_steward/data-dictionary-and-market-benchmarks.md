@@ -34,6 +34,7 @@ Sebagai Data Steward, skill ini mengatur standardisasi dan pembaruan draf Kamus 
 * Definisi istilah bisnis dilarang diubah tanpa persetujuan lintas fungsi terkait.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Hitung pangsa pasar perusahaan di industri Manufaktur Presisi dengan omzet Rp 25 Miliar dari total pasar Rp 150 Miliar, dan catat definisi istilah 'EBITDA Margin'."
 **Tool Call:** `analyze_market_share_benchmarks(industry_sector="Manufaktur Presisi", company_revenue=25000000000, total_market_size=150000000000)`
 **Tool Call:** `manage_data_dictionary(term_name="EBITDA Margin", business_definition="(Laba Sebelum Bunga Pajak Depresiasi / Pendapatan) * 100%", source_doctype="GL Entry")`

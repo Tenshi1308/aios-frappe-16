@@ -258,6 +258,41 @@ const serverSummary = computed<Record<string, unknown> | null>(() => {
   return null;
 });
 
+function formatSourceChannelLabel(rawChannel: unknown): string {
+  const ch = cleanText(rawChannel).toLowerCase();
+  if (ch === 'telegram') return 'Telegram';
+  if (ch === 'ekasa_desk') return 'Ekasa Desk';
+  return cleanText(rawChannel);
+}
+
+const creatorOriginLabel = computed<string>(() => {
+  const s = serverSummary.value;
+  const draftRecord = draft.value as unknown as Record<string, unknown> | null;
+  const creator =
+    cleanText(s?.created_by_label) ||
+    cleanText(s?.created_by_user) ||
+    (payload.value?.created_by_guest === true || draftRecord?.owner === 'Guest'
+      ? 'Customer Telegram (Tamu)'
+      : cleanText(draftRecord?.owner || draftRecord?.user));
+  const rawChannel =
+    s?.source_channel ??
+    (payload.value?.source_telegram_chat_id ? 'telegram' : 'ekasa_desk');
+  const channel = formatSourceChannelLabel(rawChannel);
+  if (creator && channel) return `${creator} (${channel})`;
+  return creator || channel;
+});
+
+const creatorAgentLabel = computed<string>(() => {
+  const s = serverSummary.value;
+  const draftRecord = draft.value as unknown as Record<string, unknown> | null;
+  return (
+    cleanText(s?.created_by_agent_label) ||
+    cleanText(draftRecord?.created_by_agent_label) ||
+    cleanText(s?.created_by_agent) ||
+    cleanText(draft.value?.created_by_agent)
+  );
+});
+
 const customerRedirectNotice = computed<string>(() => {
   const s = serverSummary.value;
   if (!s || s.customer_redirected !== true) return '';
@@ -663,12 +698,16 @@ onUnmounted(() => {
           <span class="doc-field-label">Nomor Sales Order</span>
           <span class="doc-field-value">{{ executedDocumentName }}</span>
         </div>
-        <div v-if="draft.created_by_agent" class="doc-field">
-          <span class="doc-field-label">Dibuat oleh</span>
-          <span class="doc-field-value">{{ draft.created_by_agent }}</span>
+        <div v-if="creatorOriginLabel" class="doc-field">
+          <span class="doc-field-label">Asal / Pembuat</span>
+          <span class="doc-field-value">{{ creatorOriginLabel }}</span>
+        </div>
+        <div v-if="creatorAgentLabel" class="doc-field">
+          <span class="doc-field-label">Agen Penyusun</span>
+          <span class="doc-field-value">{{ creatorAgentLabel }}</span>
         </div>
         <div class="doc-field">
-          <span class="doc-field-label">Kedaluwarsa</span>
+          <span class="doc-field-label">Batas Persetujuan Draf</span>
           <span class="doc-field-value">
             {{ formatDateTime(draft.expires_at) }}
             <span v-if="isExpired" class="ac-expired-badge">Kedaluwarsa</span>

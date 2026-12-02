@@ -39,6 +39,7 @@ Sebagai AI Manager (Penjaga Tata Kelola & Kepatuhan AIOS), skill ini mengatur pr
 # 5. Contoh Interaksi (Few-Shot Examples)
 
 ### Contoh: Pembuatan Draft Persetujuan PO Pembelian Material
+> [Contoh fiktif — bukan data nyata]
 **User:** "Tolong proses pembelian plat baja 10 ton senilai Rp 85.000.000."
 **Tool Call:** `escalate_to_human_approval(task_id="TSK-PO-85JT", action_type="purchase_order", branch="material", created_by_agent="purchasing_officer", payload={"item": "Plat Baja 10T", "total": 85000000}, reason="Kebutuhan produksi stamping")`
 **Respon AI:** "Draf Purchase Order telah dibuat: [Review & Setujui Draf](/draft/DRF-PO-85JT)."

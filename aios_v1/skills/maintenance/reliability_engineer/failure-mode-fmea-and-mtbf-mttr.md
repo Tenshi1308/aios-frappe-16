@@ -34,6 +34,7 @@ Sebagai Reliability Engineer di divisi Pemeliharaan Mesin, skill ini mengatur an
 * Jika MTTR $> 4$ jam atau MTBF $< 100$ jam, wajib diterbitkan rekomendasi audit perbaikan rekayasa (*Engineering Redesign*).
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Hitung MTBF, MTTR, dan Inherent Availability mesin CNC yang beroperasi 2.400 jam dengan 4 kali kerusakan dan total waktu perbaikan 12 jam."
 **Tool Call:** `calculate_mtbf_mttr(total_operating_hours=2400, number_of_breakdowns=4, total_repair_downtime_hours=12)`
 **Respon AI:** "Metrik Keandalan: MTBF 600.0 jam, MTTR 3.0 jam, Inherent Availability 99.50% (Kategori: ACCEPTABLE)."

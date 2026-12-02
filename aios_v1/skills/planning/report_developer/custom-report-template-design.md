@@ -33,6 +33,7 @@ Sebagai Report Developer di divisi Strategic Planning, skill ini mengatur peranc
 * Seluruh formula perhitungan dalam laporan wajib merujuk ke Kamus Data resmi.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Buatkan draf template laporan 'Monthly Operations Scorecard' untuk Board of Directors dengan metrik OTIF, OEE, dan Scrap Rate berformat Executive Brief."
 **Tool Call:** `build_custom_report_template(template_name="Monthly Operations Scorecard", target_audience="Board of Directors", metrics_included=["OTIF %", "OEE %", "Scrap Rate %"], layout_format="Executive Brief")`
 **Respon AI:** "Draf Template Laporan 'Monthly Operations Scorecard' siap di-approve: [Review Draf](/draft/DRF-RPT-001)."

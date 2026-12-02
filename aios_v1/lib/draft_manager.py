@@ -1275,6 +1275,9 @@ def get_draft(draft_id: str) -> dict:
         from aios_v1.lib.erpnext_action_drafts import _build_draft_summary
 
         data["server_summary"] = _build_draft_summary(doc, parsed_payload, action="approve")
+    from aios_v1.lib.erpnext_action_drafts import format_agent_display_label
+
+    data["created_by_agent_label"] = format_agent_display_label(doc.created_by_agent, doc.branch)
     return data
 
 

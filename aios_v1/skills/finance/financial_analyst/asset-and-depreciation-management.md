@@ -32,6 +32,7 @@ Sebagai Financial Analyst, skill ini mengatur tata kelola nilai buku aset tetap 
 * Metode penyusutan harus konsisten dengan kebijakan PSAK dan ketentuan fiskal pajak.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Hitung beban depresiasi untuk Truk Operasional baru seharga Rp 350.000.000 dengan masa manfaat 5 tahun."
 **Tool Call:** `calculate_fixed_asset_depreciation(asset_name="Truk Operasional Isuzu", cost=350000000, salvage_value=50000000, useful_life_years=5)`
 **Respon AI:** "Penyusutan tahunan Truk Operasional adalah Rp 60.000.000 (Rp 5.000.000/bulan)."

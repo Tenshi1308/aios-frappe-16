@@ -33,6 +33,7 @@ Sebagai Material Manager, skill ini mengatur tata kelola strategis pengadaan mat
 * Seluruh kebijakan pengadaan wajib mencegah risiko kekosongan bahan baku lini produksi (*Production Downtime*).
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Tinjau status kesiapan rantai pasok material dan kapasitas gudang untuk rencana produksi bulan depan."
 **Tool Call:** `check_stock_availability(product_id="Baja Lembaran", warehouse="Gudang Utama")`
 **Tool Call:** `get_warehouse_capacity_utilization(warehouse_name="Gudang Utama")`

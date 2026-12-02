@@ -36,6 +36,7 @@ Sebagai Production Supervisor di lantai pabrik (*Shop Floor*), skill ini mengatu
 * Seluruh barang scrap wajib disertai alasan kerusakan teknis yang jelas.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Konfirmasi penyelesaian 40 unit barang jadi pada MO-001 oleh operator Budi Santoso."
 **Tool Call:** `confirm_production_output(production_order_id="MO-001", completed_quantity=40, operator_name="Budi Santoso")`
 **Respon AI:** "Draf Konfirmasi Output MO #MO-001 (40 unit) berhasil dibuat dan siap di-approve: [Review Draf](/draft/DRF-OUTPUT-001)."

@@ -34,6 +34,7 @@ Sebagai Quality Engineer, skill ini mengatur pemantauan efisiensi lolos uji pert
 * Seluruh rencana CAPA wajib memiliki PIC penanggung jawab dan tanggal target penyelesaian yang realistis.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Hitung FPY untuk 500 unit produksi di mana 20 unit di-rework dan 5 unit di-scrap, lalu buatkan CAPA jika FPY < 96%."
 **Tool Call:** `analyze_first_pass_yield(total_units_started=500, rework_units=20, scrap_units=5)`
 **Tool Call:** `track_corrective_action(capa_title="Optimasi Setting Tekanan Mesin Press", root_cause="Tekanan hidrolik berfluktuasi pada shift malam", corrective_action="Pasang sensor regulator tekanan otomatis", target_date="2026-09-30")`

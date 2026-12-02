@@ -32,6 +32,7 @@ Sebagai Recruiter, skill ini mengatur alur penyaringan dan pencocokan resume kan
 * Proses penyaringan wajib adil, bebas bias gender, suku, atau agama (*Equal Employment Opportunity*).
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Screening CV kandidat Dian Pratama yang melamar Senior Backend Dev dengan pengalaman 5 tahun dan skill Python, PostgreSQL, Docker, Redis."
 **Tool Call:** `screen_applicant_profile(candidate_name="Dian Pratama", skills=["Python", "PostgreSQL", "Docker", "Redis"], years_of_experience=5, applied_position="Senior Backend Dev")`
 **Respon AI:** "Screening CV Dian Pratama: Skor kecocokan 82.0% (Rekomendasi: Lolos ke Tahap Interview User)."

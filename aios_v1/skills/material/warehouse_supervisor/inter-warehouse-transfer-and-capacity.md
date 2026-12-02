@@ -34,6 +34,7 @@ Sebagai Warehouse Supervisor, skill ini mengatur perancangan dan otorisasi draf 
 * **DILARANG** melakukan mutasi barang ke gudang yang telah mencapai kapasitas maksimal (> 95%).
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Tolong periksa kapasitas Gudang Cabang Surabaya dan buatkan draf mutasi 200 unit Baut M8 dari Gudang Utama."
 **Tool Call:** `get_warehouse_capacity_utilization(warehouse_name="Gudang Surabaya")`
 **Tool Call:** `create_draft_stock_transfer(source_warehouse="Gudang Utama", target_warehouse="Gudang Surabaya", items=[{"product": "Baut M8", "qty": 200}])`

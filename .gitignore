@@ -61,3 +61,6 @@ aios_v1/public/admin/
 
 # Alat verifikasi UI lokal (port CDP + screenshot), bukan artefak produk
 artifacts/
+
+# Ruang kerja & catatan harian lokal (tracker + arsip laporan investigasi/implementasi)
+worklog/

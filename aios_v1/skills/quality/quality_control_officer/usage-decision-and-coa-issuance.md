@@ -33,6 +33,7 @@ Sebagai Quality Control Officer, skill ini mengatur penerbitan keputusan resmi p
 * **DILARANG** menerbitkan CoA untuk produk yang berstatus REJECT atau belum melalui uji mutu lengkap.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Buatkan keputusan pelepasan ACCEPT untuk Lot LOT-101 dan terbitkan CoA produk Baja Paduan ke Sales Order SO-2026-088."
 **Tool Call:** `make_usage_decision(lot_id="LOT-101", decision="ACCEPT", justification="Seluruh 50 sampel memenuhi uji tarik dan ketebalan.")`
 **Tool Call:** `issue_certificate_of_analysis(order_id="SO-2026-088", product_name="Plat Baja Paduan High Tensile", test_parameters=[{"test": "Tensile Strength", "result": "620 MPa", "standard": ">= 590 MPa"}])`

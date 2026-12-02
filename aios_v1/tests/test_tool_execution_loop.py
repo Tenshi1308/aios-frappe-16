@@ -390,7 +390,8 @@ class TestToolExecutionLoop(IntegrationTestCase):
 
         self.assertEqual(len(captured_messages), 1)
         sys_contents = [m["content"] for m in captured_messages[0] if m.get("role") == "system"]
-        self.assertIn(GUEST_ACTIVE_DIRECTIVE, sys_contents)
+        self.assertEqual(len(sys_contents), 1)
+        self.assertTrue(any(GUEST_ACTIVE_DIRECTIVE in c for c in sys_contents))
         for required_label in ("Harga Dasar", "PPN 11%", "Total = Harga Dasar + PPN 11%"):
             self.assertIn(required_label, GUEST_ACTIVE_DIRECTIVE)
         self.assertNotIn("(belum termasuk pajak/PPN)", GUEST_ACTIVE_DIRECTIVE)

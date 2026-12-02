@@ -34,6 +34,7 @@ Sebagai Sourcing Specialist, skill ini mengatur penilaian berkala performa pemas
 * Vendor dengan Grade C (*Under Review*) wajib mendapatkan peringatan perbaikan mutu atau dihentikan alokasi PO barunya.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Evaluasi kinerja PT Sumber Makmur dengan ketepatan waktu 95%, tingkat reject 1.2%, dan skor harga 88."
 **Tool Call:** `evaluate_vendor_performance(vendor_name="PT Sumber Makmur", on_time_delivery_pct=95.0, quality_defect_rate_pct=1.2, price_competitiveness_score=88.0)`
 **Respon AI:** "Evaluasi Vendor 'PT Sumber Makmur': Skor 90.8/100 (Grade: A Preferred)."

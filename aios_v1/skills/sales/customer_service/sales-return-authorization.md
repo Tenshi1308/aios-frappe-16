@@ -32,6 +32,7 @@ Sebagai Customer Service, skill ini mengatur penerbitan draf otorisasi pengembal
 * **DILARANG** menerbitkan retur barang tanpa kartu persetujuan (*Pending Action Draft mandatory*).
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Proses pengajuan retur 2 unit Genset cacat untuk SO #SO-2026-088."
 **Tool Call:** `approve_sales_return(order_id="SO-2026-088", items=[{"product": "Genset Portable", "qty": 2}], reason="Cacat dinamo pengisian")`
 **Respon AI:** "Draf Otorisasi Retur Penjualan berhasil dibuat: [Review Draf Retur](/draft/DRF-RMA-001)."

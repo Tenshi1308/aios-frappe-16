@@ -33,6 +33,7 @@ Sebagai Logistics Manager di divisi Logistik, skill ini mengatur pengawasan biay
 * Klaim kerusakan transit wajib dilampiri bukti berita acara kepolisian atau laporan surveyor asuransi resmi.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Hitung biaya denda demurrage untuk 3 kontainer yang tertahan 10 hari di Pelabuhan Tanjung Priok (batas gratis 5 hari, tarif Rp 750.000/hari/kontainer)."
 **Tool Call:** `calculate_freight_demurrage(free_days_allowed=5, actual_dwell_days=10, daily_demurrage_rate=750000, container_count=3)`
 **Respon AI:** "Total denda Demurrage (5 hari penalti, 3 kontainer) adalah Rp 11.250.000."

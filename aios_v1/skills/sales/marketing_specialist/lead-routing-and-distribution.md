@@ -32,6 +32,7 @@ Sebagai Marketing Specialist, skill ini mengatur alur penyaluran dan pencocokan 
 * Pembagian lead harus memperhatikan kapasitas beban kerja tenaga sales secara adil.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Ada prospek baru PT Multi Mineral sektor tambang dengan estimasi deal Rp 250.000.000."
 **Tool Call:** `match_lead_to_sales_rep(lead_name="PT Multi Mineral", lead_industry="Mining", estimated_value=250000000)`
 **Respon AI:** "Prospek PT Multi Mineral dialokasikan ke Budi Santoso (Senior Enterprise Rep)."

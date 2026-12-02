@@ -321,9 +321,43 @@ def validate_skill_dependencies(skill: Optional[Dict[str, Any]] = None) -> Dict[
     }
 
 
-def compose_worker_system_prompt(branch: str, worker_key: str, base_prompt: str = "") -> str:
+def _summarize_skill_content(content: str) -> str:
+    """Ambil ringkasan 1 baris pertama yang bermakna dari konten SOP."""
+    for raw in str(content or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith(">"):
+            continue
+        return line[:220] + ("..." if len(line) > 220 else "")
+    return ""
+
+
+def get_skill_detail_for_worker(branch: str, worker_key: str, slug: str) -> Optional[Dict[str, Any]]:
+    """Ambil isi lengkap SOP aktif secara on-demand hanya bila diizinkan untuk branch+worker_key."""
+    target = str(slug or "").strip().lower()
+    if not target:
+        return None
+    for s in get_skills_for_worker(branch, worker_key):
+        if str(s.get("slug") or "").strip().lower() == target:
+            return {
+                "slug": s.get("slug"),
+                "name": s.get("name"),
+                "version": s.get("version"),
+                "branch": s.get("branch"),
+                "tools_required": s.get("tools_required", []),
+                "content": s.get("content", "").strip(),
+            }
+    return None
+
+
+def compose_worker_system_prompt(
+    branch: str,
+    worker_key: str,
+    base_prompt: str = "",
+    include_full: bool = False,
+) -> str:
     """
-    Merakit System Prompt terpadu untuk AI Worker dengan menyuntikkan SOP Skills yang relevan.
+    Merakit System Prompt terpadu untuk AI Worker dengan indeks ringkas SOP aktif
+    (hemat token; detail lengkap dimuat on-demand lewat tool get_sop_detail atau include_full=True).
     """
     skills = get_skills_for_worker(branch, worker_key)
     if not skills:
@@ -331,13 +365,23 @@ def compose_worker_system_prompt(branch: str, worker_key: str, base_prompt: str 
 
     sections = [base_prompt.strip()] if base_prompt else []
     sections.append("\n[STANDARD OPERATING PROCEDURES & WORKFLOW SKILLS]")
-    sections.append("Berikut adalah SOP alur kerja terstruktur yang wajib Anda ikuti saat mengeksekusi tugas:\n")
-
-    for s in skills:
-        header = f"--- SOP: {s.get('name')} (v{s.get('version')}) ---"
-        sections.append(header)
-        sections.append(s.get("content", "").strip())
-        sections.append("-" * len(header) + "\n")
+    if include_full:
+        sections.append("Berikut adalah SOP alur kerja terstruktur yang wajib Anda ikuti saat mengeksekusi tugas:\n")
+        for s in skills:
+            header = f"--- SOP: {s.get('name')} (v{s.get('version')}) ---"
+            sections.append(header)
+            sections.append(s.get("content", "").strip())
+            sections.append("-" * len(header) + "\n")
+    else:
+        sections.append("Indeks SOP aktif (panggil tool `get_sop_detail` dengan `slug` jika butuh detail lengkap):\n")
+        for s in skills:
+            slug = s.get("slug", "")
+            tools_txt = ", ".join(s.get("tools_required") or [])
+            triggers_txt = ", ".join((s.get("triggers") or [])[:4])
+            summary_txt = _summarize_skill_content(s.get("content", ""))
+            sections.append(
+                f"- {s.get('name')} (slug: {slug} | tools: {tools_txt} | topik: {triggers_txt}): {summary_txt}"
+            )
 
     return "\n".join(sections)
 

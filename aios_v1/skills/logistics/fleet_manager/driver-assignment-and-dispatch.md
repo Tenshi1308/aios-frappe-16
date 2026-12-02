@@ -33,6 +33,7 @@ Sebagai Fleet Manager, skill ini mengatur penugasan pengemudi berlisensi aktif (
 * Pengemudi yang telah bertugas $\ge 8$ jam wajib dialokasikan waktu istirahat minimal 1 jam sebelum trip berikutnya.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Periksa kesiapan armada Truk Wingbox B 9901 UXZ (max 12 ton) untuk penugasan pengiriman Jakarta - Surabaya."
 **Tool Call:** `manage_fleet_vehicle(license_plate="B 9901 UXZ", vehicle_model="Hino Ranger 500", vehicle_type="Wingbox", max_payload_kg=12000, stnk_expiry="2027-08-10", kir_expiry="2027-02-15")`
 **Respon AI:** "Draf Master Armada B 9901 UXZ berhasil diverifikasi dan siap ditugaskan: [Review Draf](/draft/DRF-FLT-001)."

@@ -34,6 +34,7 @@ Sebagai Logistics Coordinator, skill ini mengatur perancangan rute pengiriman mu
 * Waktu tempuh perjalanan pengemudi wajib memperhitungkan batas jam istirahat keselamatan (*Driver Fatigue Rules*).
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Rencanakan rute pengiriman dari Gudang Cikarang ke 3 toko di Bekasi, Jakarta Timur, dan Jakarta Utara menggunakan armada Truk CDD 4 Ton."
 **Tool Call:** `plan_shipment_route(origin_warehouse="Gudang Utama Cikarang", destination_stops=[{"addr": "Toko A Bekasi"}, {"addr": "Toko B Jaktim"}, {"addr": "Toko C Jakut"}], vehicle_type="Truk CDD 4 Ton")`
 **Respon AI:** "Draf Rencana Rute (3 titik, 75 km, est. 2.1 jam) berhasil dibuat: [Review Draf](/draft/DRF-ROU-001)."

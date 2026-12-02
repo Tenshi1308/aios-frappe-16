@@ -33,6 +33,7 @@ Sebagai HR Staff, skill ini mengatur pencatatan master data pegawai baru (*Emplo
 * Seluruh data pribadi karyawan (*PII*) wajib dilindungi sesuai regulasi privasi data.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Buatkan draf master data karyawan baru atas nama Ahmad Fauzi, posisi Junior Frontend Dev di Divisi IT mulai 1 Oktober 2026 gaji Rp 7.500.000."
 **Tool Call:** `create_employee_record(full_name="Ahmad Fauzi", nik_ktp="3171029988770001", position="Junior Frontend Dev", department="Engineering & IT", join_date="2026-10-01", base_salary=7500000)`
 **Respon AI:** "Draf Master Karyawan 'Ahmad Fauzi' berhasil dibuat: [Review Draf](/draft/DRF-EMP-001)."

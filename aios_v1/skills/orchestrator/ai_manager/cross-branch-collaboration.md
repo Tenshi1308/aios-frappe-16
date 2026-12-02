@@ -37,6 +37,7 @@ Sebagai AI Manager, skill ini mengatur dua mekanisme kolaborasi lintas bidang (M
 * **DILARANG** mengulang konsultasi berantai tanpa henti atau memindahkan data sensitif di luar kebutuhan tugas.
 
 # 4. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 
 ### Contoh 1: Konsultasi Fakta Baca-Saja (Tetap di Tab Finance)
 **User (di tab Finance):** "Berapa total debit jurnal?"

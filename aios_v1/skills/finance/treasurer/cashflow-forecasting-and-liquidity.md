@@ -35,6 +35,7 @@ Sebagai Treasurer (Bendahara Perusahaan), skill ini mengatur penjagaan kecukupan
 * Jika proyeksi saldo kas harian mendekati ambang batas minimum, wajib memberikan peringatan tegas kepada CFO.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Bagaimana proyeksi kas kita 30 hari ke depan jika saldo awal Rp 150.000.000?"
 **Tool Call:** `forecast_30d_cashflow(current_cash_balance=150000000)`
 **Respon AI:** "Proyeksi arus kas 30 hari menunjukkan kondisi HEALTHY dengan estimasi saldo akhir Rp 230.000.000."

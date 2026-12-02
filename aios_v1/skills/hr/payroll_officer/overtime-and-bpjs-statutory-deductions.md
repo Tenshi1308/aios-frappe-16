@@ -33,6 +33,7 @@ Sebagai Payroll Officer, skill ini mengatur penghitungan upah lembur resmi sesua
 * Perhitungan lembur dan BPJS wajib mematuhi batas pagu regulasi ketenagakerjaan.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Hitung upah lembur karyawan EMP-012 dengan upah Rp 50.000/jam (3 jam kerja reguler dan 4 jam libur akhir pekan)."
 **Tool Call:** `calculate_overtime_hours(employee_id="EMP-012", hourly_rate=50000, workday_overtime_hours=3, weekend_overtime_hours=4)`
 **Respon AI:** "Perhitungan Lembur #EMP-012: Rp 675.000 (Total 7 jam lembur terverifikasi)."

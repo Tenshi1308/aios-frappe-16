@@ -33,6 +33,7 @@ Sebagai Report Developer, skill ini mengatur pembuatan rangkuman narasi ringkas 
 * Laporan dengan data sensitif direksi dilarang dijadwalkan ke milis publik umum.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Buatkan narasi eksekutif untuk Q3-2026 dan jadwalkan pengiriman laporan mingguan ke direksi@ekasa.co.id setiap Senin pagi."
 **Tool Call:** `generate_executive_summary(period_title="Q3-2026 Performance Review")`
 **Tool Call:** `schedule_automated_report(report_title="Weekly Executive Brief", frequency="Weekly (Monday 08:00 WIB)", recipient_emails=["direksi@ekasa.co.id"])`

@@ -33,6 +33,7 @@ Sebagai Sales Manager, skill ini mengatur kepemimpinan divisi penjualan, pengawa
 * Penghitungan komisi harus mematuhi formula resmi yang disetujui direksi.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Hitung komisi penjualan Budi Santoso yang mencapai omzet Rp 120.000.000 dari target Rp 100.000.000."
 **Tool Call:** `calculate_sales_commission(sales_rep="Budi Santoso", achieved_sales=120000000, target_sales=100000000, commission_rate_pct=2.5)`
 **Respon AI:** "Komisi Budi Santoso: Rp 4.000.000 (Target tercapai 120.0% dengan bonus akselerator)."

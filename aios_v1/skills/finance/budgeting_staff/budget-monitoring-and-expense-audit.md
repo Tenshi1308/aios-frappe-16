@@ -32,6 +32,7 @@ Sebagai Budgeting Staff, skill ini mengatur pengendalian anggaran belanja divisi
 * **DILARANG** menyetujui pengajuan belanja jika sisa pagu anggaran departemen bernilai negatif ($\le 0$).
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Berapa sisa anggaran Divisi Operasional untuk pengadaan alat baru?"
 **Tool Call:** `check_department_budget(department="Operations")`
 **Respon AI:** "Anggaran Divisi Operations terpantau aman dengan sisa pagu Rp 180.000.000 (Utilisasi 64%)."

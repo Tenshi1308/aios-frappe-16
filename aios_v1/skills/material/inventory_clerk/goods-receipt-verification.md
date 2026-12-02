@@ -33,6 +33,7 @@ Sebagai Inventory Clerk, skill ini mengatur alur penerimaan barang masuk dari pe
 * Barang yang rusak fisik atau tidak sesuai spesifikasi PO wajib ditolak atau dipindahkan ke karantina (*Quality Hold*).
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Verifikasi penerimaan 500 unit Baut M8 untuk PO #PO-2026-009 dengan Surat Jalan #SJ-7788."
 **Tool Call:** `verify_goods_receipt(po_number="PO-2026-009", received_items=[{"product": "Baut M8", "qty_received": 500}], delivery_note_number="SJ-7788")`
 **Respon AI:** "Penerimaan barang untuk PO #PO-2026-009 (SJ #SJ-7788) terverifikasi cocok 100% dan stok telah di-update."

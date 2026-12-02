@@ -34,6 +34,7 @@ Sebagai Sourcing Specialist, skill ini mengatur perancangan draf permintaan pena
 * Seluruh proses perbandingan penawaran wajib transparan dan mematuhi etika pengadaan independen.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Buatkan draf RFQ untuk pengadaan 1000 unit Bearing SKF ke 3 vendor kandidat dengan batas pengumpulan 10 September 2026."
 **Tool Call:** `create_draft_rfq(items=[{"item": "Bearing SKF 6204", "qty": 1000}], candidate_vendors=["PT Sumber Teknik", "CV Prima Mandiri", "PT Global Bearing"], submission_deadline="2026-09-10")`
 **Respon AI:** "Draf RFQ untuk 3 vendor berhasil dibuat: [Review Draf RFQ](/draft/DRF-RFQ-001)."

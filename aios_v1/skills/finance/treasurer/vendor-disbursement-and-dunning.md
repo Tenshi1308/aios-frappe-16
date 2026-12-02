@@ -34,6 +34,7 @@ Sebagai Treasurer, skill ini mengatur eksekusi batch pencairan dana pembayaran h
 * **DILARANG** mencairkan pembayaran pihak ketiga tanpa persetujuan otorisator bank (*Draft Card mandatory*).
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Buat surat dunning untuk CV Maju yang menunggak Rp 35.000.000 selama 45 hari."
 **Tool Call:** `generate_dunning_letter(customer_id="CUST-055", overdue_amount=35000000, days_overdue=45)`
 **Respon AI:** "Surat Penagihan Level 2 (Dunning Formal) berhasil diterbitkan dengan tenggat waktu pelunasan 7 hari."

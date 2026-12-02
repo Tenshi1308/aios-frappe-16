@@ -33,6 +33,7 @@ Sebagai HR Staff, skill ini mengatur alur pemrosesan draf persetujuan permohonan
 * Seluruh persetujuan cuti wajib terdata rapi dan sinkron dengan sistem payroll.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Proses pengajuan cuti tahunan 3 hari untuk karyawan EMP-088 alasan keperluan keluarga."
 **Tool Call:** `manage_leave_request(employee_id="EMP-088", leave_type="Tahunan", days_count=3, reason="Keperluan keluarga mendesak")`
 **Respon AI:** "Draf Pengajuan Cuti #EMP-088 (3 hari) berhasil dibuat: [Review Draf](/draft/DRF-LEAVE-001)."

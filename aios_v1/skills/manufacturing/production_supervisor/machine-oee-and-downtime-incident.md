@@ -35,6 +35,7 @@ Sebagai Production Supervisor, skill ini mengatur evaluasi efektivitas menyeluru
 * Jika skor OEE $< 70\%$ atau terjadi downtime $> 60$ menit, wajib diterbitkan notifikasi investigasi teknis.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Hitung skor OEE mesin CNC jika waktu terencana 480 menit, waktu aktual 432 menit, siklus ideal 0.5 menit/unit, total produk 800 unit dengan 780 unit bagus."
 **Tool Call:** `analyze_oee_metrics(planned_operating_time_mins=480, actual_operating_time_mins=432, ideal_cycle_time_mins=0.5, total_count=800, good_count=780)`
 **Respon AI:** "Skor OEE Mesin: 81.2% (Availability 90.0%, Performance 92.6%, Quality 97.5%) — Kategori ACCEPTABLE."

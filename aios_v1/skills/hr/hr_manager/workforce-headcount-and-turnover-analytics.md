@@ -33,6 +33,7 @@ Sebagai HR Manager, skill ini mengatur analisis strategis jumlah tenaga kerja (*
 * Jika turnover rate melebihi ambang batas risiko (> 12%), segera susun rencana aksi retensi.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Tampilkan laporan komposisi headcount karyawan dan analisis turnover tahun 2026."
 **Tool Call:** `run_headcount_report()`
 **Tool Call:** `track_employee_turnover_rate(period_year=2026)`

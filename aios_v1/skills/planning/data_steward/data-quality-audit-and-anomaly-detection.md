@@ -34,6 +34,7 @@ Sebagai Data Steward di divisi Planning & Tata Kelola Data, skill ini mengatur a
 * Data duplikat atau cacat wajib dilaporkan untuk proses pembersihan (*Data Cleansing*).
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Audit kualitas master data Customer dan periksa apakah ada anomali pada 8 nilai nominal transaksi ini: [1000, 1100, 950, 1050, 1020, 980, 5000, 1010]."
 **Tool Call:** `analyze_data_quality(entity_name="Customer")`
 **Tool Call:** `detect_data_anomalies(metric_name="Nominal Transaksi", data_points=[1000, 1100, 950, 1050, 1020, 980, 5000, 1010], threshold_zscore=2.0)`

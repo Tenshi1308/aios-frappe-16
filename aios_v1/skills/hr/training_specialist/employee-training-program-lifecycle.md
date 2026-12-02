@@ -33,6 +33,7 @@ Sebagai Training Specialist, skill ini mengatur perancangan siklus hidup program
 * Modul pelatihan wajib selaras dengan standar kompetensi operasional perusahaan.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Jadwalkan pelatihan ISO 9001:2015 dengan vendor TUV Rheinland untuk 15 peserta estimasi biaya Rp 22.500.000."
 **Tool Call:** `schedule_training_program(training_title="ISO 9001:2015 Lead Auditor", trainer_vendor="TUV Rheinland", estimated_cost=22500000, target_participants_count=15)`
 **Respon AI:** "Draf Pelatihan 'ISO 9001:2015 Lead Auditor' senilai Rp 22.500.000 berhasil dibuat: [Review Draf](/draft/DRF-TRN-001)."

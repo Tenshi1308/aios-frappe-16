@@ -389,16 +389,18 @@ def get_or_create_thread(chat_id, user_info: dict | None = None) -> dict:
     return doc.as_dict()
 
 
-def _collect_reply(manager, conversation: str, user: str, text: str) -> str:
+def _collect_reply(manager, conversation: str, user: str, text: str, worker_key: str | None = None) -> str:
     """Drain the manager stream and keep only the answer text.
 
     SSE framing is stripped: the connector is a text channel, so trace and
     artifact events are not forwarded. The manager persists both messages and
     records token usage itself, so nothing is written twice here.
     """
+    resolved_worker_key = worker_key if worker_key is not None else ("customer-service" if user == "Guest" else None)
     chunks: list[str] = []
     for raw in manager.handle_stream(
         user_message=text,
+        worker_key=resolved_worker_key,
         conversation_id=conversation,
         user=user,
     ):
@@ -426,7 +428,7 @@ def _last_user_message(conversation: str) -> dict | None:
     return rows[0] if rows else None
 
 
-def _ensure_inbound_recorded(conversation: str, text: str) -> str | None:
+def _ensure_inbound_recorded(conversation: str, text: str, worker_key: str = "manager") -> str | None:
     """Guarantee the inbound text exists in the transcript and return its name.
 
     `handle_stream` persists the user message itself, so normally this finds it
@@ -441,7 +443,7 @@ def _ensure_inbound_recorded(conversation: str, text: str) -> str | None:
     doc = frappe.new_doc(MESSAGE_DOCTYPE)
     doc.conversation = conversation
     doc.role = "user"
-    doc.worker_key = "manager"
+    doc.worker_key = worker_key or "manager"
     doc.content = text
     doc.insert(ignore_permissions=True)
     return doc.name
@@ -662,8 +664,16 @@ def process_message(update: dict) -> dict:
 
         telegram_client.send_chat_action(chat_id, "typing")
 
+        target_worker_key = "customer-service" if effective_user == "Guest" else None
+        recorded_worker_key = target_worker_key or "manager"
+
         try:
-            reply = _collect_reply(get_manager(BRANCH), conversation, effective_user, text)
+            reply = _collect_reply(
+                get_manager(BRANCH),
+                conversation,
+                effective_user,
+                text,
+            )
         except Exception as exc:
             log_exception("AIOS Connector Reply", exc=exc, context=f"thread={thread['name']}")
             reply = ""
@@ -673,7 +683,7 @@ def process_message(update: dict) -> dict:
             doc = frappe.new_doc(MESSAGE_DOCTYPE)
             doc.conversation = conversation
             doc.role = "manager"
-            doc.worker_key = "manager"
+            doc.worker_key = recorded_worker_key
             doc.content = reply
             doc.insert(ignore_permissions=True)
             frappe.db.commit()
@@ -682,7 +692,7 @@ def process_message(update: dict) -> dict:
         for bubble in split_telegram_bubbles(plain_reply):
             telegram_client.send_message(chat_id, bubble)
 
-        message_name = _ensure_inbound_recorded(conversation, text)
+        message_name = _ensure_inbound_recorded(conversation, text, worker_key=recorded_worker_key)
         flags = _raise_flags(thread, text, message_name, hits=pre_hits)
 
         frappe.db.set_value(

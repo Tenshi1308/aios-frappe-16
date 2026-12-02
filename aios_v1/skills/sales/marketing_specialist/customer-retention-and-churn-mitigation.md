@@ -31,6 +31,7 @@ Sebagai Marketing Specialist, skill ini mengatur perancangan kampanye retensi pe
 * Promo retensi harus tetap mempertahankan margin keuntungan minimum.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Periksa pelanggan CUST-012 yang sudah 95 hari belum beli lagi."
 **Tool Call:** `predict_customer_churn_risk(customer_id="CUST-012", days_since_last_order=95)`
 **Respon AI:** "Pelanggan CUST-012 terdeteksi HIGH CHURN RISK. Rekomendasi: Segera kirimkan voucher promo retensi khusus."

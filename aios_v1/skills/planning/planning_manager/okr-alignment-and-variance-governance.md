@@ -36,6 +36,7 @@ Sebagai Planning Manager di divisi Strategic & Operational Planning, skill ini m
 * Target inisiatif strategis wajib selaras dengan Rencana Kerja dan Anggaran Perusahaan (RKAP).
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Hitung Balanced Scorecard korporat jika skor Finansial 88, Pelanggan 82, Proses Internal 80, dan SDM 85."
 **Tool Call:** `calculate_enterprise_scorecard(financial_score=88, customer_score=82, internal_process_score=80, learning_growth_score=85)`
 **Respon AI:** "Balanced Scorecard Rating: 84.1/100 (Grade: B - Solid Execution)."

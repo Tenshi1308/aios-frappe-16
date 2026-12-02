@@ -34,6 +34,7 @@ Sebagai Planning Manager, skill ini mengatur simulasi skenario bisnis strategis 
 * Skenario dengan proyeksi penurunan laba drastis wajib disertai rekomendasi opsi efisiensi alternatif.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Simulasikan skenario 'Kenaikan Harga +10% dengan Inflasi Biaya +5% dan Penurunan Volume -2%' pada basis pendapatan Rp 10 Miliar dan biaya Rp 7 Miliar."
 **Tool Call:** `run_what_if_scenario(scenario_name="Kenaikan Harga +10% Inflasi +5% Volume -2%", base_revenue=10000000000, base_cost=7000000000, price_change_pct=10.0, cost_change_pct=5.0, volume_change_pct=-2.0)`
 **Respon AI:** "Simulasi Skenario: Proyeksi Pendapatan Rp 10.78M, Proyeksi Biaya Rp 7.20M, Proyeksi Laba Rp 3.58M. Dampak Laba Bersih: +Rp 581.000.000 (Rekomendasi: GO_FORWARD)."

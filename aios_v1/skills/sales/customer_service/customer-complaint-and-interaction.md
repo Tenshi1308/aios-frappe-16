@@ -32,6 +32,7 @@ Sebagai Customer Service, skill ini mengatur penanganan keluhan pelanggan, penca
 * Seluruh komplain pelanggan wajib ditindaklanjuti sesuai batas waktu SLA maksimal 24 jam.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Pelanggan #CUST-044 mengeluhkan paket belum tiba untuk SO #SO-2026-088."
 **Tool Call:** `check_order_fulfillment_status(order_id="SO-2026-088")`
 **Tool Call:** `log_customer_interaction(customer_id="CUST-044", interaction_type="Call", notes="Menanyakan keterlambatan paket", next_followup_date="2026-09-03")`

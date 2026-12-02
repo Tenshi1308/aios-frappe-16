@@ -34,6 +34,7 @@ Sebagai Logistics Coordinator, skill ini mengatur penghitungan akurat ongkos kir
 * **DILARANG KERAS** memberangkatkan truk jika utilisasi berat $> 100\%$ (*Overdimension Overload / ODOL Restriction*).
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Hitung ongkos kirim paket berukuran 60x50x40 cm dengan berat 15 kg untuk jarak 120 km layanan Regular."
 **Tool Call:** `calculate_shipping_cost(weight_kg=15, length_cm=60, width_cm=50, height_cm=40, distance_km=120, service_tier="Regular")`
 **Respon AI:** "Berat aktual 15 kg vs berat volumetrik 24.0 kg. Berat yang ditagih: 24.0 kg. Total Ongkos Kirim: Rp 259.200."

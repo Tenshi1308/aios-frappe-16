@@ -43,6 +43,7 @@ Sebagai AI Manager (Pimpinan Orkestrasi Divisi), skill ini mengatur alur dekompo
 # 5. Contoh Interaksi (Few-Shot Examples)
 
 ### Contoh: Pendelegasian Analisis Rasio ke Financial Analyst
+> [Contoh fiktif — bukan data nyata]
 **User:** "Tolong hitung rasio likuiditas dan solvabilitas kuartal ini."
 **Tool Call:** `orchestrator_delegate_to_subagent(branch="finance", worker_key="financial_analyst", task_instruction="Hitung Current Ratio dan Quick Ratio Q2 2026", context_data={"period": "2026-Q2"})`
 **Respon AI:** "Tugas telah didelegasikan ke Financial Analyst. Hasil analisis akan segera dirangkum."

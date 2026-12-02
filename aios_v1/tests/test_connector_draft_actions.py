@@ -1056,28 +1056,25 @@ class TestConnectorDraftActions(IntegrationTestCase):
         sales_subagent = sales_mgr.branch["workers"][0]
 
         protocol_elements = [
-            "approve_draft",
-            "reject_draft",
-            "confirm_cash_payment",
-            "list_pending_drafts",
-            "confirmed=true",
-            "WAJIB panggil tool terlebih dahulu",
+            "PROTOKOL AKSI DRAF (KARYAWAN BERWENANG):",
+            "menyetujui draf, menolak draf, atau mengonfirmasi pembayaran tunai",
+            "mode tinjauan",
+            "mode konfirmasi eksekusi",
             "Sales Order",
             "Payment Entry",
-            "memanggil tool yang sama LAGI dengan `confirmed=true`",
-            "TANPA `confirmation_token`",
-            "JANGAN mengarang token atau memanggil ulang tanpa `confirmed=true`",
+            "memanggil tool aksi draf yang sama LAGI dalam mode konfirmasi eksekusi",
+            "Sertakan token tantangan",
             "kalimat bebas",
-            "1. Untuk menyetujui draf (`approve_draft`)",
+            "1. Untuk menyetujui draf, menolak draf, atau mengonfirmasi pembayaran tunai (Cash)",
             "2. Tampilkan ringkasan persis sesuai data tool",
             "3. Jika pada pesan berikutnya karyawan menjawab ya/setuju/konfirmasi",
             "4. Jika karyawan menjawab tidak/batal",
             "5. Setelah eksekusi berhasil, sampaikan nomor dokumen resmi",
             "6. Jika karyawan menanyakan draf apa yang sedang pending",
-            "WAJIB panggil tool `list_pending_drafts` terlebih dahulu",
+            "WAJIB panggil tool daftar draf pending terlebih dahulu",
             "JANGAN menyimpulkan atau menebak dari data `Sales Order`",
-            "JANGAN pernah menjawab belum ada draf baru tanpa memanggil `list_pending_drafts`",
-            "expired=true",
+            "JANGAN pernah menjawab belum ada draf baru tanpa memanggil tool daftar draf pending",
+            "sudah kedaluwarsa",
         ]
         old_header_token = " ".join(["PROTOKOL", "AKSI", "DRAF", "TELEGRAM"])
 
@@ -1196,7 +1193,7 @@ class TestConnectorDraftActions(IntegrationTestCase):
         self.assertIn("open_module", tool_names)
         self.assertIn("PROTOKOL AKSI DRAF (KARYAWAN BERWENANG):", system_prompt)
         for step in (
-            "1. Untuk menyetujui draf (`approve_draft`)",
+            "1. Untuk menyetujui draf, menolak draf, atau mengonfirmasi pembayaran tunai (Cash)",
             "2. Tampilkan ringkasan persis sesuai data tool",
             "3. Jika pada pesan berikutnya karyawan menjawab ya/setuju/konfirmasi",
             "4. Jika karyawan menjawab tidak/batal",
@@ -1204,9 +1201,9 @@ class TestConnectorDraftActions(IntegrationTestCase):
             "6. Jika karyawan menanyakan draf apa yang sedang pending",
         ):
             self.assertIn(step, system_prompt)
-        self.assertIn("`list_pending_drafts`", system_prompt)
+        self.assertIn("tool daftar draf pending", system_prompt)
         self.assertIn("JANGAN menyimpulkan atau menebak dari data `Sales Order`", system_prompt)
-        self.assertIn("expired=true", system_prompt)
+        self.assertIn("sudah kedaluwarsa", system_prompt)
 
     def _make_tool_turn_llm(
         self,

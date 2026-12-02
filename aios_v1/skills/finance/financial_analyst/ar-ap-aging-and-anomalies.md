@@ -34,6 +34,7 @@ Sebagai Financial Analyst, skill ini mengatur analisis umur piutang usaha (*AR A
 * Transaksi yang terdeteksi anomali wajib dilaporkan ke auditor internal untuk verifikasi fisik faktur.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Cek apakah ada transaksi pengeluaran janggal di atas Rp 25.000.000 bulan ini."
 **Tool Call:** `flag_anomalous_expenses(threshold_amount=25000000, department="All")`
 **Respon AI:** "Ditemukan 2 transaksi anomali yang melebihi batas rata-rata historis departemen."

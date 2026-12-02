@@ -32,6 +32,7 @@ Sebagai HR Staff, skill ini mengatur alur verifikasi bukti kuitansi dan penerbit
 * **DILARANG** menyetujui klaim tanpa kuitansi asli/sah (*Anti-fraud compliance*).
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Proses klaim reimbursement kacamata untuk karyawan EMP-025 sebesar Rp 1.500.000."
 **Tool Call:** `manage_employee_benefits(employee_id="EMP-025", benefit_type="Kacamata", claim_amount=1500000)`
 **Respon AI:** "Draf Klaim Tunjangan #EMP-025 senilai Rp 1.500.000 siap di-approve: [Review Draf](/draft/DRF-BNF-001)."

@@ -36,6 +36,7 @@ Sebagai Purchasing Officer, skill ini mengatur alur pengadaan material produksi 
 * Seluruh PO bernilai material wajib melalui proses otorisasi persetujuan draf.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Hitung kuantitas pesanan optimal dan buatkan draf PO Plat Besi ke PT Sumber Makmur senilai 500 unit @Rp 150.000."
 **Tool Call:** `calculate_economic_order_qty(annual_demand=6000, order_cost=250000, annual_holding_cost_per_unit=15000)`
 **Tool Call:** `create_draft_purchase_order(vendor_name="PT Sumber Makmur", items=[{"product": "Plat Besi", "qty": 500, "unit_price": 150000}], delivery_date="2026-09-15")`

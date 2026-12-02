@@ -82,6 +82,7 @@ class TestAIManagerTools(IntegrationTestCase):
             "resolve_agent_conflict",
             "broadcast_policy_update",
             "summarize_branch_status",
+            "get_sop_detail",
         ]
         ai_manager_tools = [
             name for name, meta in _TOOL_REGISTRY.items() if meta.get("branch") == "ai_manager"

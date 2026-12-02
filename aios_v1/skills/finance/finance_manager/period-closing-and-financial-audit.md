@@ -36,6 +36,7 @@ Sebagai Finance Manager, skill ini mengatur orkestrasi proses tutup buku bulanan
 * Periode pembukuan tidak boleh ditutup jika terdapat selisih rekonsiliasi bank yang belum diselesaikan.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Jalankan checklist tutup buku akhir bulan Agustus 2026."
 **Tool Call:** `run_bank_reconciliation(bank_account="BCA Operasional", closing_balance=250000000)`
 **Tool Call:** `generate_pnl_statement(period_start="2026-08-01", period_end="2026-08-31")`

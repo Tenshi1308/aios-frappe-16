@@ -8,6 +8,8 @@ Mulai dari `docs/00-poc-target.md` — target, scope, acceptance PoC, dan **Flow
 
 Bug/error: mulai dari file, symbol, test, trace, atau output yang disebut; perluas lewat hubungan konkret (caller, import, route/hook, contract, DocType, config, test), bukan membaca seluruh repo.
 
+Kontinuitas harian lokal: jika `worklog/status.md` ada (di-ignore Git, bukan dokumen resmi `docs/`), baca di awal sesi baru untuk melihat posisi kerja, keputusan user yang sudah dikunci, dan daftar temuan aktif. Perbarui ringkas setelah setiap fase kerja selesai atau ada keputusan baru dari user — tetap diperbarui meski tidak diminta secara eksplisit maupun saat tugas melarang sinkronisasi `docs/` (tanpa menulis laporan baru di root repo; arsip laporan lokal masuk ke `worklog/laporan/`).
+
 ## 2. Grounding & Evidence
 
 Klaim selalu bertanda: `KNOWN` (terlihat langsung; sebut `file::symbol`, test, atau output), `INFERRED` (kesimpulan dari evidence), `UNKNOWN` (belum terbukti). `KNOWN` tanpa pointer dihitung `INFERRED`.

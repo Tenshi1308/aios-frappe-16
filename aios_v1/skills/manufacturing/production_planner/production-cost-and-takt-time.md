@@ -37,6 +37,7 @@ Sebagai Production Planner, skill ini mengatur penghitungan Harga Pokok Produksi
 * Varians biaya overbudget > 10% wajib dilaporkan dan mendapatkan analisis mitigasi.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Hitung HPP produksi 200 unit produk dengan biaya bahan Rp 40.000.000, 120 jam kerja operator @Rp 35.000, dan overhead pabrik Rp 8.000.000."
 **Tool Call:** `calculate_production_cost(raw_materials_cost=40000000, direct_labor_hours=120, hourly_labor_rate=35000, overhead_cost=8000000, batch_quantity=200)`
 **Respon AI:** "Total HPP Produksi adalah Rp 52.200.000 dengan Biaya Pokok per Unit sebesar Rp 261.000."

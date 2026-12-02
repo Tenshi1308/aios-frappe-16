@@ -32,6 +32,7 @@ Sebagai Recruiter di divisi Human Resource Management, skill ini mengatur alur p
 * **DILARANG** mempublikasikan lowongan ke publik tanpa persetujuan draf dari HR Manager (*Draft Card mandatory*).
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Buatkan draf lowongan kerja untuk posisi Senior Backend Engineer di Divisi IT."
 **Tool Call:** `post_job_vacancy(position_title="Senior Backend Engineer", department="Engineering & IT", requirements=["Minimal 4 tahun pengalaman Python/Node.js", "Paham Microservices & SQL", "Terbiasa CI/CD"], employment_type="Full-time")`
 **Respon AI:** "Draf Lowongan Kerja 'Senior Backend Engineer' berhasil dibuat: [Review Draf](/draft/DRF-JOB-001)."

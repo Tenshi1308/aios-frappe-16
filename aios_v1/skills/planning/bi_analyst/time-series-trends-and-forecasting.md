@@ -36,6 +36,7 @@ Sebagai BI Analyst, skill ini mengatur evaluasi pola pertumbuhan deret waktu (*T
 * Proyeksi linier bersifat estimasi statistik dan wajib dikalibrasi dengan dinamika pasar aktual.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Analisis tren penjualan 5 bulan terakhir [500, 520, 560, 590, 640] juta dan buatkan proyeksi 3 bulan ke depan."
 **Tool Call:** `run_trend_analysis(metric_name="Monthly Revenue (Juta)", historical_values=[500, 520, 560, 590, 640], window_size=3)`
 **Tool Call:** `forecast_business_metric(metric_name="Monthly Revenue (Juta)", historical_series=[500, 520, 560, 590, 640], horizon_steps=3)`

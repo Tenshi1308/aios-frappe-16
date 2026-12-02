@@ -32,6 +32,7 @@ Sebagai Sales Data Analyst, skill ini mengatur identifikasi 20% pelanggan VIP ya
 * Pelanggan VIP yang terdeteksi berisiko churn tinggi wajib segera dilaporkan ke Sales Manager.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Analisis pelanggan Pareto 20% teratas dan periksa risiko churn pelanggan #CUST-089."
 **Tool Call:** `get_top_pareto_customers(top_percent=20.0)`
 **Tool Call:** `predict_customer_churn_risk(customer_id="CUST-089", days_since_last_order=64)`

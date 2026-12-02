@@ -494,6 +494,15 @@ def get_tools_schema_for_worker(
             ):
                 continue
             parameters, required = _public_parameters(t_data["parameters"])
+            if is_guest and t_name == "erpnext_action_draft_create":
+                if "action_type" in parameters:
+                    action_type_schema = dict(parameters["action_type"])
+                    action_type_schema["enum"] = ["CREATE"]
+                    action_type_schema["description"] = "Tamu hanya diizinkan membuat draf baru (CREATE)."
+                    parameters["action_type"] = action_type_schema
+                parameters.pop("name", None)
+                if "name" in required:
+                    required = [item for item in required if item != "name"]
             if t_name in {"cross_branch_consultation", "handoff_to_branch"} and "to_branch" in parameters:
                 to_branch_schema = dict(parameters["to_branch"])
                 if other_active_branches:

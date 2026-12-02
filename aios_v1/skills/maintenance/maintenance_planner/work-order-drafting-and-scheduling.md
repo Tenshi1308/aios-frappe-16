@@ -34,6 +34,7 @@ Sebagai Maintenance Planner di divisi Pemeliharaan Mesin, skill ini mengatur pen
 * Perintah kerja servis berisiko tinggi wajib dilengkapi dengan izin keselamatan LOTO sebelum dimulai.
 
 # 5. Contoh Interaksi (Few-Shot Examples)
+> [Contoh fiktif — bukan data nyata]
 **User:** "Susun jadwal Preventive Maintenance bulanan untuk Mesin Bubut Mazak #LATHE-01 pada 20 September 2026 dengan checklist pelumasan dan kalibrasi sensor."
 **Tool Call:** `schedule_preventive_maintenance(equipment_id="LATHE-01", interval_type="Monthly", maintenance_checklist=["Pelumasan Gearbox", "Pembersihan Slideway", "Kalibrasi Sensor Presisi"], planned_date="2026-09-20")`
 **Respon AI:** "Draf Jadwal Preventive Maintenance 'LATHE-01' (Monthly) siap di-approve: [Review Draf](/draft/DRF-PM-001)."
