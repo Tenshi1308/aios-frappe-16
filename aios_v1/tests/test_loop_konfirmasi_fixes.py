@@ -351,3 +351,58 @@ class TestLoopKonfirmasiFixes(IntegrationTestCase):
         prompt = mgr.build_system_prompt(None, user="Guest")
         total_tokens = estimate_tokens(f"{prompt}\n\n{GUEST_ACTIVE_DIRECTIVE}")
         self.assertLess(total_tokens, 15000)
+
+    def test_s6_live_conv_5050_repeat_confirmed_false_then_true_on_first_setuju(self):
+        # 1) Langkah 1 pada pesan awal -> challenge diterbitkan
+        self._add_msg("user", "Pesan 1 unit perorangan Asha, HP 082512641622, Jl madyo no 22 Jogja, kirim besok")
+        step1 = self._exec_guest(self._base_args(qty=1, confirmed=False))
+        self.assertEqual(step1.get("status"), "CONFIRMATION_REQUIRED")
+        tok1 = step1["confirmation_token"]
+
+        # Pagar 2-turn pada turn yang sama (belum ada balasan user baru): confirmed=False lagi lalu confirmed=True
+        same_turn_repeat = self._exec_guest(self._base_args(qty=1, confirmed=False))
+        self.assertEqual(same_turn_repeat.get("status"), "CONFIRMATION_REQUIRED")
+        same_turn_bypass = self._exec_guest(
+            self._base_args(qty=1, confirmed=True, confirmation_token=same_turn_repeat["confirmation_token"])
+        )
+        self.assertEqual(same_turn_bypass.get("code"), "CONFIRMATION_PENDING_USER_REPLY")
+        self.assertEqual(_current_guest_draft_count(CHAT_ID), 0)
+
+        # 2) Turn "Setuju" pertama (urutan live percakapan 5050):
+        # Model mengulang confirmed=False dulu, lalu langsung memanggil confirmed=True + token baru di turn yang sama
+        self._add_msg("user", "Setuju")
+        repeat_false = self._exec_guest(self._base_args(qty=1, confirmed=False))
+        self.assertEqual(repeat_false.get("status"), "CONFIRMATION_REQUIRED")
+        tok2 = repeat_false["confirmation_token"]
+        self.assertNotEqual(tok1, tok2)
+
+        step2 = self._exec_guest(self._base_args(qty=1, confirmed=True, confirmation_token=tok2))
+        self.assertEqual(step2.get("status"), "PENDING_APPROVAL")
+        self.assertTrue(step2.get("draft_id", "").startswith("DRF-"))
+        self.assertEqual(_current_guest_draft_count(CHAT_ID), 1)
+        # Challenge dihapus sekali-pakai pada CONFIRMED_OK
+        self.assertIsNone(
+            frappe.cache().get_value(_guest_create_confirm_cache_key(CHAT_ID, self.conversation_id))
+        )
+
+        # 3) Snapshot berbeda saat confirmed=False berulang -> wajib terbit ulang dengan issued_user_msg baru
+        self._add_msg("user", "Pesan lagi 2 unit perorangan Asha, kirim besok")
+        s_old = self._exec_guest(self._base_args(qty=2, confirmed=False))
+        self.assertEqual(s_old.get("status"), "CONFIRMATION_REQUIRED")
+        self._add_msg("user", "Setuju")
+        s_changed = self._exec_guest(self._base_args(qty=3, confirmed=False))
+        self.assertEqual(s_changed.get("status"), "CONFIRMATION_REQUIRED")
+        blocked_changed = self._exec_guest(
+            self._base_args(qty=3, confirmed=True, confirmation_token=s_changed["confirmation_token"])
+        )
+        self.assertEqual(blocked_changed.get("code"), "CONFIRMATION_PENDING_USER_REPLY")
+        self.assertEqual(_current_guest_draft_count(CHAT_ID), 1)
+
+        trace = get_guest_confirm_gate_trace(self.conversation_id)
+        outcomes = [row["outcome_code"] for row in trace]
+        self.assertIn("CONFIRMATION_REUSED_EXISTING_CHALLENGE", outcomes)
+        self.assertIn("CONFIRMED_OK", outcomes)
+        self.assertIn("CONFIRMATION_PENDING_USER_REPLY", outcomes)
+        serialized = json.dumps(trace)
+        self.assertNotIn(tok1, serialized)
+        self.assertNotIn(tok2, serialized)

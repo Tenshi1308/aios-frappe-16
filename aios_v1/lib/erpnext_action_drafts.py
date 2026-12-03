@@ -1229,15 +1229,18 @@ def _verify_or_issue_guest_create_confirmation(
             recovered_from_summary=recovered,
         )
 
-    def _issue() -> dict:
+    def _issue(preserved_issued_user_msg: str | None = None) -> dict:
         raw_token = frappe.generate_hash(length=12)
         token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        issued_msg_to_store = (
+            preserved_issued_user_msg if preserved_issued_user_msg else (latest_msg_name or "")
+        )
         challenge = {
             "token_hash": token_hash,
             "snapshot_hash": snapshot_hash,
             "guest_chat_id": str(guest_chat_id or ""),
             "conversation_id": str(conversation_id) if conversation_id else "",
-            "issued_user_msg": latest_msg_name or "",
+            "issued_user_msg": issued_msg_to_store,
         }
         frappe.cache().set_value(
             cache_key,
@@ -1263,7 +1266,21 @@ def _verify_or_issue_guest_create_confirmation(
         }
 
     if not confirmed_flag:
-        _trace("CONFIRMATION_ISSUED_STEP1", challenge_found=False)
+        existing = _load_challenge(cache_key)
+        same_conv = bool(
+            existing
+            and conversation_id
+            and existing.get("conversation_id") == str(conversation_id)
+            and existing.get("issued_user_msg")
+        )
+        same_snapshot = bool(
+            existing
+            and hmac.compare_digest(str(existing.get("snapshot_hash") or ""), snapshot_hash)
+        )
+        if same_conv and same_snapshot:
+            _trace("CONFIRMATION_REUSED_EXISTING_CHALLENGE", challenge_found=True)
+            return _issue(preserved_issued_user_msg=str(existing["issued_user_msg"]))
+        _trace("CONFIRMATION_ISSUED_STEP1", challenge_found=bool(existing))
         return _issue()
 
     challenge = _load_challenge(cache_key)
