@@ -119,7 +119,7 @@ def list_flags(status: str | None = None) -> dict:
 # POST /api/method/aios_v1.api.connector.close_flag
 # ---------------------------------------------------------------------------
 @frappe.whitelist(methods=["POST"])
-def close_flag(flag: str = "", note: str = "") -> dict:
+def close_flag(flag: str | int = "", note: str = "") -> dict:
     """Tandai flag sudah ditinjau (write, idempotent)."""
     user = _current_user()
     body = _body()

@@ -31,7 +31,7 @@ const orderTotal = ref(0);
 const orderTotalPages = ref(1);
 const loading = ref(false);
 const error = ref('');
-const closing = ref<string | null>(null);
+const closing = ref<string | number | null>(null);
 const reviewingOrder = ref<string | null>(null);
 let timer: number | undefined;
 

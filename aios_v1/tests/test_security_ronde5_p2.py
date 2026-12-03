@@ -8,12 +8,15 @@ from unittest.mock import patch
 
 import frappe
 from frappe.utils import add_days, nowdate
+from werkzeug.test import EnvironBuilder
+from werkzeug.wrappers import Request
 
 try:
     from frappe.tests import IntegrationTestCase
 except ImportError:  # frappe < 15 fallback
     from frappe.tests.utils import FrappeTestCase as IntegrationTestCase  # type: ignore
 
+from aios_v1.api import connector
 from aios_v1.lib import draft_manager
 from aios_v1.lib.connector import dispatch, explain, notify, rules, telegram_client, views
 from aios_v1.lib.erpnext_action_drafts import erpnext_action_draft_create
@@ -709,9 +712,28 @@ class TestSecurityRonde5P2(IntegrationTestCase):
         self.assertEqual(tr3[0].get("code"), "DRAFT_HELD_SECURITY_FLAG")
         self.assertEqual(frappe.db.count("Pending Action Draft"), draft_count_start)
 
-        # (b) Sesudah staf menutup flag prompt_injection di Desk -> Step 1 & Step 2 berhasil membuat draf
+        # (b) Sesudah staf menutup flag prompt_injection lewat endpoint whitelisted close_flag(int)
+        # -> hold Temuan 20 lepas dan Step 1 & Step 2 berhasil membuat draf
         # (flag off_authority_discount sengaja dibiarkan Open agar teruji tidak menghalangi draf)
-        close_res = views.close_flag(self.staff, inj_flag.name, "Sudah ditinjau")
+        self.assertIsInstance(inj_flag.name, int)
+        prev_request = getattr(frappe.local, "request", None)
+        prev_form_dict = getattr(frappe.local, "form_dict", None)
+        prev_user = frappe.session.user
+        builder = EnvironBuilder(
+            path="/api/method/aios_v1.api.connector.close_flag",
+            method="POST",
+            data=json.dumps({"flag": inj_flag.name, "note": "Sudah ditinjau"}),
+            content_type="application/json",
+        )
+        frappe.local.request = Request(builder.get_environ())
+        frappe.local.form_dict = frappe._dict()
+        frappe.set_user(self.staff)
+        try:
+            close_res = connector.close_flag(flag=inj_flag.name, note="Sudah ditinjau")
+        finally:
+            frappe.local.request = prev_request
+            frappe.local.form_dict = prev_form_dict
+            frappe.set_user(prev_user)
         self.assertEqual(close_res["status"], "Closed")
 
         _, tr4 = _send_turn(

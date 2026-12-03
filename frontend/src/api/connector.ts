@@ -6,7 +6,7 @@ const CONNECTOR_API = '/api/method/aios_v1.api.connector';
 /** Channel connector surface (docs/02 §2.4). Read-only threads + flag review. */
 
 export interface ChannelThread {
-  name: string;
+  name: string | number;
   channel: string;
   external_thread_id: string;
   conversation: string;
@@ -22,7 +22,7 @@ export interface ChannelThread {
 }
 
 export interface ChannelFlag {
-  name: string;
+  name: string | number;
   thread: string;
   conversation?: string;
   rule_key: string;
@@ -153,11 +153,12 @@ export async function reviewOrderNotification(
 }
 
 export async function closeFlag(
-  flag: string,
+  flag: string | number,
   note: string,
   csrfToken: string,
 ): Promise<{ status: string }> {
-  if (!flag) throw new ApiError('Flag wajib dipilih.');
+  const flagId = flag === undefined || flag === null ? '' : String(flag).trim();
+  if (!flagId) throw new ApiError('Flag wajib dipilih.');
   const data = unwrapMessage<{ status?: unknown }>(
     await apiFetch(`${CONNECTOR_API}.close_flag`, {
       method: 'POST',
@@ -165,7 +166,7 @@ export async function closeFlag(
         'Content-Type': 'application/json',
         'X-Frappe-CSRF-Token': csrfToken,
       },
-      body: JSON.stringify({ flag, note }),
+      body: JSON.stringify({ flag: flagId, note }),
     }),
   );
   const status = data?.status;

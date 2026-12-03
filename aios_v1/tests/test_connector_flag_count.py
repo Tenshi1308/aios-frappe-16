@@ -296,3 +296,34 @@ class TestConnectorFlagCount(IntegrationTestCase):
         self.assertEqual(res["flags_open"], 3)
         self.assertEqual(res["orders_unread"], 0)
         self.assertEqual(res["total"], 3)
+
+    def test_close_flag_accepts_raw_int_id_without_str_cast(self):
+        """Regression: whitelisted close_flag must accept raw int flag ID from autoincrement list_flags."""
+        self._seed_flags(1, "Open")
+        res = self._call_flags_api(self.owner, "status=Open")
+        self.assertEqual(len(res["flags"]), 1)
+        raw_id = res["flags"][0]["name"]
+        self.assertIsInstance(raw_id, int)
+
+        payload = json.dumps({"flag": raw_id, "note": "Ditinjau via Desk."})
+        builder = EnvironBuilder(
+            path="/api/method/aios_v1.api.connector.close_flag",
+            method="POST",
+            data=payload,
+            content_type="application/json",
+        )
+        frappe.local.request = Request(builder.get_environ())
+        frappe.local.form_dict = frappe._dict()
+        frappe.set_user(self.owner)
+        try:
+            close_res = connector.close_flag(flag=raw_id, note="Ditinjau via Desk.")
+        finally:
+            frappe.local.request = None
+            frappe.set_user("Administrator")
+
+        self.assertTrue(close_res.get("success"))
+        self.assertEqual(close_res.get("status"), "Closed")
+        self.assertEqual(
+            frappe.db.get_value("AIOS Conversation Flag", raw_id, "status"),
+            "Closed",
+        )
