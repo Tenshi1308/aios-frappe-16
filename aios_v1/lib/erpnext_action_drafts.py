@@ -141,15 +141,29 @@ def erpnext_action_draft_create(
     confirmed: bool = False,
     confirmation_token: str = "",
 ):
-    ctx_user = get_tool_context().get("user_id")
+    tool_ctx = get_tool_context()
+    ctx_user = tool_ctx.get("user_id")
     sess_user = getattr(frappe.session, "user", None)
     is_guest = (ctx_user == "Guest" or sess_user == "Guest")
 
+    held_security_msg = (
+        "Pembuatan draf ditahan sementara karena pesan memerlukan peninjauan keamanan oleh tim kami."
+    )
     if getattr(frappe.local, "aios_hold_draft_creation", False):
-        return safe_error(
-            "Pembuatan draf ditahan sementara karena pesan memerlukan peninjauan keamanan oleh tim kami.",
-            "DRAFT_HELD_SECURITY_FLAG",
-        )
+        return safe_error(held_security_msg, "DRAFT_HELD_SECURITY_FLAG")
+
+    conv_id = str(tool_ctx.get("conversation_id") or "").strip()
+    if conv_id and frappe.db.exists("DocType", "AIOS Conversation Flag"):
+        if frappe.db.exists(
+            "AIOS Conversation Flag",
+            {
+                "conversation": conv_id,
+                "rule_key": "prompt_injection",
+                "severity": "high",
+                "status": "Open",
+            },
+        ):
+            return safe_error(held_security_msg, "DRAFT_HELD_SECURITY_FLAG")
 
     channel_thread = getattr(frappe.local, "aios_channel_thread", None)
     guest_chat_id = ""
