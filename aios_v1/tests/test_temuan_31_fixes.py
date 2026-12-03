@@ -390,7 +390,8 @@ class TestTemuan31Fixes(IntegrationTestCase):
             frappe.cache().get_value(_guest_create_confirm_cache_key(CHAT_ID, self.conversation_id))
         )
 
-        # Uji mismatch nyata (qty berubah) -> harus log_exception dan terbitkan ulang CONFIRMATION_REQUIRED
+        # Uji Desain A+: saat user balas "Setuju" murni namun model drift qty (1 -> 2),
+        # server mengabaikan drift model dan mengeksekusi stored_action Langkah 1 (qty=1) tanpa Snapshot Changed.
         self._add_user_msg("Pesan lagi 1 pcs perorangan Asha, kirim 2026-12-10")
         args_second = self._base_create_args("Asha", "084373123567", reason="Pesanan kedua Asha")
         args_second["data"]["delivery_date"] = add_days(nowdate(), 2)
@@ -401,12 +402,27 @@ class TestTemuan31Fixes(IntegrationTestCase):
         changed_args["data"]["delivery_date"] = add_days(nowdate(), 2)
         changed_args["data"]["items"][0]["qty"] = 2
         with patch("aios_v1.lib.erpnext_action_drafts.log_exception") as mock_log:
-            mismatch = self._exec_guest(changed_args)
-        self.assertEqual(mismatch.get("status"), "CONFIRMATION_REQUIRED")
-        self.assertTrue(
+            replayed = self._exec_guest(changed_args)
+        self.assertEqual(replayed.get("status"), "PENDING_APPROVAL")
+        replayed_payload = json.loads(frappe.db.get_value("Pending Action Draft", replayed["draft_id"], "payload"))
+        self.assertEqual(replayed_payload["data"]["items"][0]["qty"], 1)
+        self.assertFalse(
             any("Snapshot Changed" in str(c.args[0]) for c in mock_log.call_args_list),
-            f"Expected Snapshot Changed log_exception, got {mock_log.call_args_list}",
+            f"Unexpected Snapshot Changed log_exception on pure Setuju: {mock_log.call_args_list}",
         )
+
+        # Sebaliknya, jika user mengirim pesan revisi ("Setuju, tapi ubah jadi 2 unit"), wajib challenge baru
+        self._add_user_msg("Pesan lagi 1 pcs perorangan Asha, kirim 2026-12-11")
+        args_third = self._base_create_args("Asha", "084373123567", reason="Pesanan ketiga Asha")
+        args_third["data"]["delivery_date"] = add_days(nowdate(), 3)
+        s_rev1 = self._exec_guest(args_third)
+        self.assertEqual(s_rev1.get("status"), "CONFIRMATION_REQUIRED")
+        self._add_user_msg("Setuju, tapi ubah jadi 2 unit")
+        rev_args = self._base_create_args("Asha", "084373123567", reason="Revisi jadi 2", confirmed=True)
+        rev_args["data"]["delivery_date"] = add_days(nowdate(), 3)
+        rev_args["data"]["items"][0]["qty"] = 2
+        rev_resp = self._exec_guest(rev_args)
+        self.assertEqual(rev_resp.get("status"), "CONFIRMATION_REQUIRED")
 
     def test_live_fix_b_wrong_item_code_in_step1_returns_official_code_hint_without_challenge(self):
         from aios_v1.lib.erpnext_action_drafts import _guest_create_confirm_cache_key

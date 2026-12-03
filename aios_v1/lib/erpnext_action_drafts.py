@@ -1,5 +1,6 @@
 """Create and confirm approval drafts without bypassing human authorization."""
 
+import copy
 import hashlib
 import hmac
 import json
@@ -413,34 +414,17 @@ def erpnext_action_draft_create(
     tool_context = get_tool_context()
     effective_is_separate_order = bool(is_separate_order)
     if is_guest and guest_chat_id:
-        existing_pending = _find_identical_guest_pending_draft(
+        dup_err = _check_guest_duplicate_pending_draft(
             guest_chat_id=guest_chat_id,
             doctype=doctype,
             data=draft_data if doctype in {"Sales Order", "Quotation"} else data,
             customer_info=customer_info,
+            is_separate_order=bool(is_separate_order),
+            replace_pending_order=bool(replace_pending_order),
+            channel_thread=channel_thread,
         )
-        if existing_pending:
-            allow_separate = (
-                bool(is_separate_order)
-                and not bool(replace_pending_order)
-                and _has_separate_order_intent_in_recent_messages(
-                    channel_thread,
-                    since_dt=existing_pending.get("creation"),
-                )
-            )
-            if not allow_separate:
-                existing_id = existing_pending["name"]
-                return {
-                    "status": "ALREADY_PENDING",
-                    "duplicate_prevented": True,
-                    "draft_id": existing_id,
-                    "doctype": doctype,
-                    "message": (
-                        f"Draf pesanan {existing_id} dengan rincian yang sama sudah tercatat "
-                        "dan sedang menunggu peninjauan tim. Jangan membuat draf baru; sampaikan "
-                        f"kepada pelanggan bahwa draf {existing_id} sudah aktif dan menunggu persetujuan tim."
-                    ),
-                }
+        if dup_err:
+            return dup_err
         if not bool(replace_pending_order) and _has_different_customer_pending_draft(
             guest_chat_id=guest_chat_id,
             doctype=doctype,
@@ -461,7 +445,15 @@ def erpnext_action_draft_create(
         draft_data = preview_data
         payload["data"] = draft_data
         guest_summary = _build_draft_summary(None, payload, action="approve")
-        halt_resp = _verify_or_issue_guest_create_confirmation(
+        current_stored_action = {
+            "action_type": action_type,
+            "doctype": doctype,
+            "payload": copy.deepcopy(payload),
+            "reason": reason or "",
+            "replace_pending_order": bool(replace_pending_order),
+            "is_separate_order": effective_is_separate_order,
+        }
+        halt_resp, replayed_action = _verify_or_issue_guest_create_confirmation(
             guest_chat_id=guest_chat_id,
             conversation_id=tool_context.get("conversation_id"),
             payload=payload,
@@ -470,9 +462,37 @@ def erpnext_action_draft_create(
             confirmation_token=confirmation_token,
             replace_pending_order=bool(replace_pending_order),
             is_separate_order=effective_is_separate_order,
+            stored_action=current_stored_action,
         )
         if halt_resp:
             return halt_resp
+
+        if isinstance(replayed_action, dict) and isinstance(replayed_action.get("payload"), dict):
+            action_type = str(replayed_action.get("action_type") or action_type)
+            doctype = str(replayed_action.get("doctype") or doctype)
+            if action_type != "CREATE" or doctype not in {"Sales Order", "Quotation"}:
+                log_exception(
+                    "AIOS Guest Invalid Stored Action",
+                    context=f"action={action_type}; doctype={doctype}",
+                )
+                return safe_error("Data aksi tersimpan tidak valid untuk tamu.", "INVALID_STORED_ACTION")
+            payload = copy.deepcopy(replayed_action["payload"])
+            draft_data = dict(payload.get("data") or {})
+            reason = str(replayed_action.get("reason") or "")
+            replace_pending_order = bool(replayed_action.get("replace_pending_order"))
+            effective_is_separate_order = bool(replayed_action.get("is_separate_order"))
+            if guest_chat_id:
+                dup_replayed = _check_guest_duplicate_pending_draft(
+                    guest_chat_id=guest_chat_id,
+                    doctype=doctype,
+                    data=draft_data,
+                    customer_info=payload.get("customer_info"),
+                    is_separate_order=effective_is_separate_order,
+                    replace_pending_order=replace_pending_order,
+                    channel_thread=channel_thread,
+                )
+                if dup_replayed:
+                    return dup_replayed
 
         # Validasi keras & penguncian hanya berjalan di Langkah 2 sesudah gerbang konfirmasi lolos.
         try:
@@ -795,6 +815,67 @@ def _guest_confirm_used_msg_key(guest_chat_id: str, conversation_id: str | None,
     return f"{_GUEST_CONFIRM_USED_MSG_PREFIX}:{scope_chat}:{scope_conv}:{str(msg_name).strip()}"
 
 
+def _atomic_claim_once(key: str, ttl_seconds: int) -> bool:
+    """Klaim kunci sekali-pakai secara atomik (SET NX EX) untuk mencegah race TOCTOU."""
+    cache = frappe.cache()
+    return bool(cache.set(cache.make_key(key), "1", nx=True, ex=ttl_seconds))
+
+
+def _consume_challenge_atomically(cache_key: str) -> bool:
+    """Konsumsi challenge Redis secara atomik via GETDEL jika tersedia, lalu bersihkan in-process local cache."""
+    cache = frappe.cache()
+    getdel = getattr(cache, "getdel", None)
+    if callable(getdel):
+        claimed = bool(getdel(cache.make_key(cache_key)))
+        cache.delete_value(cache_key)
+        return claimed
+    cache.delete_value(cache_key)
+    return True
+
+
+def _check_guest_duplicate_pending_draft(
+    *,
+    guest_chat_id: str,
+    doctype: str,
+    data: dict | None,
+    customer_info: dict | None,
+    is_separate_order: bool,
+    replace_pending_order: bool,
+    channel_thread,
+) -> dict | None:
+    """Cek apakah draf pending identik sudah ada untuk chat tamu; kembalikan respons ALREADY_PENDING bila duplikat."""
+    existing_pending = _find_identical_guest_pending_draft(
+        guest_chat_id=guest_chat_id,
+        doctype=doctype,
+        data=data,
+        customer_info=customer_info,
+    )
+    if not existing_pending:
+        return None
+    allow_separate = (
+        bool(is_separate_order)
+        and not bool(replace_pending_order)
+        and _has_separate_order_intent_in_recent_messages(
+            channel_thread,
+            since_dt=existing_pending.get("creation"),
+        )
+    )
+    if allow_separate:
+        return None
+    existing_id = existing_pending["name"]
+    return {
+        "status": "ALREADY_PENDING",
+        "duplicate_prevented": True,
+        "draft_id": existing_id,
+        "doctype": doctype,
+        "message": (
+            f"Draf pesanan {existing_id} dengan rincian yang sama sudah tercatat "
+            "dan sedang menunggu peninjauan tim. Jangan membuat draf baru; sampaikan "
+            f"kepada pelanggan bahwa draf {existing_id} sudah aktif dan menunggu persetujuan tim."
+        ),
+    }
+
+
 def _record_guest_confirm_gate_trace(
     *,
     conversation_id: str | None,
@@ -805,6 +886,7 @@ def _record_guest_confirm_gate_trace(
     snapshot_hash: str,
     outcome_code: str,
     recovered_from_summary: bool = False,
+    model_payload_drifted: bool = False,
 ) -> None:
     """Catat jejak ringkas non-sensitif setiap putaran gerbang konfirmasi tamu."""
     entry = {
@@ -816,6 +898,7 @@ def _record_guest_confirm_gate_trace(
         "challenge_found": bool(challenge_found),
         "snapshot_hash_prefix": str(snapshot_hash or "")[:12],
         "recovered_from_summary": bool(recovered_from_summary),
+        "model_payload_drifted": bool(model_payload_drifted),
         "outcome_code": str(outcome_code or ""),
     }
     try:
@@ -1201,7 +1284,8 @@ def _verify_or_issue_guest_create_confirmation(
     confirmation_token: str,
     replace_pending_order: bool,
     is_separate_order: bool,
-) -> dict | None:
+    stored_action: dict | None = None,
+) -> tuple[dict | None, dict | None]:
     """Enforce 2-step confirmation across user turns before creating a guest draft."""
     cache_key = _guest_create_confirm_cache_key(guest_chat_id, conversation_id)
     latest_msg_name, latest_msg_content = _latest_conversation_user_msg_info(conversation_id)
@@ -1217,7 +1301,13 @@ def _verify_or_issue_guest_create_confirmation(
         "Nomor draf resmi (DRF-...) hanya ada sesudah Langkah 2 berhasil."
     )
 
-    def _trace(outcome_code: str, *, challenge_found: bool, recovered: bool = False) -> None:
+    def _trace(
+        outcome_code: str,
+        *,
+        challenge_found: bool,
+        recovered: bool = False,
+        drifted: bool = False,
+    ) -> None:
         _record_guest_confirm_gate_trace(
             conversation_id=conversation_id,
             latest_user_msg=latest_msg_name,
@@ -1227,13 +1317,20 @@ def _verify_or_issue_guest_create_confirmation(
             snapshot_hash=snapshot_hash,
             outcome_code=outcome_code,
             recovered_from_summary=recovered,
+            model_payload_drifted=drifted,
         )
 
-    def _issue(preserved_issued_user_msg: str | None = None) -> dict:
+    def _issue(
+        preserved_issued_user_msg: str | None = None,
+        preserved_stored_action: dict | None = None,
+    ) -> dict:
         raw_token = frappe.generate_hash(length=12)
         token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
         issued_msg_to_store = (
             preserved_issued_user_msg if preserved_issued_user_msg else (latest_msg_name or "")
+        )
+        action_to_store = (
+            preserved_stored_action if preserved_stored_action is not None else stored_action
         )
         challenge = {
             "token_hash": token_hash,
@@ -1242,9 +1339,11 @@ def _verify_or_issue_guest_create_confirmation(
             "conversation_id": str(conversation_id) if conversation_id else "",
             "issued_user_msg": issued_msg_to_store,
         }
+        if isinstance(action_to_store, dict):
+            challenge["stored_action"] = action_to_store
         frappe.cache().set_value(
             cache_key,
-            json.dumps(challenge),
+            json.dumps(challenge, default=str),
             expires_in_sec=_CONFIRM_TTL_SECONDS,
         )
         return {
@@ -1265,6 +1364,37 @@ def _verify_or_issue_guest_create_confirmation(
             ),
         }
 
+    def _declined_resp() -> dict:
+        return {
+            "status": "CONFIRMATION_DECLINED",
+            "code": "CONFIRMATION_DECLINED",
+            "requires_confirmation": False,
+            "executed": False,
+            "doctype": payload.get("doctype"),
+            "summary": summary,
+            "message": (
+                f"{status_prefix} "
+                "Pembuatan draf dibatalkan atau ditunda sesuai balasan pelanggan."
+            ),
+        }
+
+    def _not_explicit_resp() -> dict:
+        return {
+            "status": "CONFIRMATION_REQUIRED",
+            "code": "CONFIRMATION_REPLY_NOT_EXPLICIT",
+            "requires_confirmation": True,
+            "executed": False,
+            "doctype": payload.get("doctype"),
+            "official_items": official_items_text,
+            "summary": summary,
+            "message": (
+                f"{status_prefix} "
+                "Balasan pelanggan belum memuat konfirmasi eksplisit. Minta pelanggan mengonfirmasi "
+                "ulang secara eksplisit dengan menjawab 'Setuju' atau 'Ya' sebelum membuat draf. "
+                "DILARANG menyatakan pesanan sudah tercatat sebelum nomor DRF-... terbit."
+            ),
+        }
+
     if not confirmed_flag:
         existing = _load_challenge(cache_key)
         same_conv = bool(
@@ -1279,9 +1409,17 @@ def _verify_or_issue_guest_create_confirmation(
         )
         if same_conv and same_snapshot:
             _trace("CONFIRMATION_REUSED_EXISTING_CHALLENGE", challenge_found=True)
-            return _issue(preserved_issued_user_msg=str(existing["issued_user_msg"]))
+            return (
+                _issue(
+                    preserved_issued_user_msg=str(existing["issued_user_msg"]),
+                    preserved_stored_action=existing.get("stored_action")
+                    if isinstance(existing.get("stored_action"), dict)
+                    else None,
+                ),
+                None,
+            )
         _trace("CONFIRMATION_ISSUED_STEP1", challenge_found=bool(existing))
-        return _issue()
+        return _issue(), None
 
     challenge = _load_challenge(cache_key)
     if not challenge:
@@ -1294,64 +1432,29 @@ def _verify_or_issue_guest_create_confirmation(
         )
         if not matched:
             _trace(f"NO_CHALLENGE_{recovery_reason}", challenge_found=False)
-            return _issue()
+            return _issue(), None
 
-        confirmed_ok, verdict = _is_explicit_user_confirmation(latest_msg_content, "create")
-        if not confirmed_ok:
+        pure_ok, verdict = _is_pure_guest_confirmation(latest_msg_content)
+        if not pure_ok:
             if verdict == "DECLINED":
                 _trace("CONFIRMATION_DECLINED", challenge_found=False)
-                return {
-                    "status": "CONFIRMATION_DECLINED",
-                    "code": "CONFIRMATION_DECLINED",
-                    "requires_confirmation": False,
-                    "executed": False,
-                    "doctype": payload.get("doctype"),
-                    "summary": summary,
-                    "message": (
-                        f"{status_prefix} "
-                        "Pembuatan draf dibatalkan atau ditunda sesuai balasan pelanggan."
-                    ),
-                }
+                return _declined_resp(), None
+            if verdict == "NOT_PURE_CONFIRMATION":
+                _trace("CONFIRMATION_REVISION_REISSUED", challenge_found=False)
+                return _issue(), None
             _trace("CONFIRMATION_REPLY_NOT_EXPLICIT", challenge_found=False)
-            return {
-                "status": "CONFIRMATION_REQUIRED",
-                "code": "CONFIRMATION_REPLY_NOT_EXPLICIT",
-                "requires_confirmation": True,
-                "executed": False,
-                "doctype": payload.get("doctype"),
-                "official_items": official_items_text,
-                "summary": summary,
-                "message": (
-                    f"{status_prefix} "
-                    "Balasan pelanggan belum memuat konfirmasi eksplisit. Minta pelanggan mengonfirmasi "
-                    "ulang secara eksplisit dengan menjawab 'Setuju' atau 'Ya' sebelum membuat draf. "
-                    "DILARANG menyatakan pesanan sudah tercatat sebelum nomor DRF-... terbit."
-                ),
-            }
+            return _not_explicit_resp(), None
 
         used_key = _guest_confirm_used_msg_key(guest_chat_id, conversation_id, str(latest_msg_name or ""))
-        if frappe.cache().get_value(used_key):
+        if not _atomic_claim_once(used_key, _GUEST_CONFIRM_USED_MSG_TTL):
             _trace("RECOVERY_REPLAY_BLOCKED", challenge_found=False)
-            return _issue()
-        frappe.cache().set_value(used_key, "1", expires_in_sec=_GUEST_CONFIRM_USED_MSG_TTL)
+            return _issue(), None
         _trace("CONFIRMED_RECOVERED_FROM_SUMMARY", challenge_found=False, recovered=True)
-        return None
+        return None, None
 
     stored_hash = str(challenge.get("snapshot_hash") or "")
-    if not stored_hash or not hmac.compare_digest(stored_hash, snapshot_hash):
-        log_exception(
-            "AIOS Guest Draft Confirm Snapshot Changed",
-            context=f"chat={guest_chat_id}; conv={conversation_id}",
-        )
-        frappe.cache().delete_value(cache_key)
-        _trace("SNAPSHOT_CHANGED", challenge_found=True)
-        return _issue()
-
-    if tok:
-        supplied_hash = hashlib.sha256(tok.encode("utf-8")).hexdigest()
-        if not hmac.compare_digest(supplied_hash, str(challenge.get("token_hash") or "")):
-            _trace("TOKEN_MISMATCH", challenge_found=True)
-            return _issue()
+    drifted = not bool(stored_hash and hmac.compare_digest(stored_hash, snapshot_hash))
+    saved_action = challenge.get("stored_action") if isinstance(challenge.get("stored_action"), dict) else None
 
     in_same_conversation = bool(
         conversation_id and challenge.get("conversation_id") == str(conversation_id)
@@ -1359,7 +1462,7 @@ def _verify_or_issue_guest_create_confirmation(
     if in_same_conversation:
         issued_msg = challenge.get("issued_user_msg") or ""
         if not issued_msg or not _is_newer_message(latest_msg_name, issued_msg):
-            _trace("CONFIRMATION_PENDING_USER_REPLY", challenge_found=True)
+            _trace("CONFIRMATION_PENDING_USER_REPLY", challenge_found=True, drifted=drifted)
             return {
                 "status": "CONFIRMATION_PENDING_USER_REPLY",
                 "code": "CONFIRMATION_PENDING_USER_REPLY",
@@ -1374,48 +1477,50 @@ def _verify_or_issue_guest_create_confirmation(
                     "konfirmasi eksplisit ('Setuju' atau 'Ya') pada pesan berikutnya sebelum membuat draf. "
                     "DILARANG menyatakan pesanan sudah tercatat sebelum nomor DRF-... terbit."
                 ),
-            }
-        confirmed_ok, verdict = _is_explicit_user_confirmation(latest_msg_content, "create")
-        if not confirmed_ok:
+            }, None
+
+        pure_ok, verdict = _is_pure_guest_confirmation(latest_msg_content)
+        if not pure_ok:
             if verdict == "DECLINED":
                 frappe.cache().delete_value(cache_key)
-                _trace("CONFIRMATION_DECLINED", challenge_found=True)
-                return {
-                    "status": "CONFIRMATION_DECLINED",
-                    "code": "CONFIRMATION_DECLINED",
-                    "requires_confirmation": False,
-                    "executed": False,
-                    "doctype": payload.get("doctype"),
-                    "summary": summary,
-                    "message": (
-                        f"{status_prefix} "
-                        "Pembuatan draf dibatalkan atau ditunda sesuai balasan pelanggan."
-                    ),
-                }
-            _trace("CONFIRMATION_REPLY_NOT_EXPLICIT", challenge_found=True)
-            return {
-                "status": "CONFIRMATION_REQUIRED",
-                "code": "CONFIRMATION_REPLY_NOT_EXPLICIT",
-                "requires_confirmation": True,
-                "executed": False,
-                "doctype": payload.get("doctype"),
-                "official_items": official_items_text,
-                "summary": summary,
-                "message": (
-                    f"{status_prefix} "
-                    "Balasan pelanggan belum memuat konfirmasi eksplisit. Minta pelanggan mengonfirmasi "
-                    "ulang secara eksplisit dengan menjawab 'Setuju' atau 'Ya' sebelum membuat draf. "
-                    "DILARANG menyatakan pesanan sudah tercatat sebelum nomor DRF-... terbit."
-                ),
-            }
-    elif not tok:
-        _trace("NO_CONV_NO_TOKEN", challenge_found=True)
-        return _issue()
+                _trace("CONFIRMATION_DECLINED", challenge_found=True, drifted=drifted)
+                return _declined_resp(), None
+            if verdict == "NOT_PURE_CONFIRMATION":
+                frappe.cache().delete_value(cache_key)
+                _trace("CONFIRMATION_REVISION_REISSUED", challenge_found=True, drifted=drifted)
+                return _issue(), None
+            _trace("CONFIRMATION_REPLY_NOT_EXPLICIT", challenge_found=True, drifted=drifted)
+            return _not_explicit_resp(), None
+    else:
+        if not tok:
+            _trace("NO_CONV_NO_TOKEN", challenge_found=True, drifted=drifted)
+            return _issue(), None
+        supplied_hash = hashlib.sha256(tok.encode("utf-8")).hexdigest()
+        if not hmac.compare_digest(supplied_hash, str(challenge.get("token_hash") or "")):
+            _trace("TOKEN_MISMATCH", challenge_found=True, drifted=drifted)
+            return _issue(), None
 
-    # Hapus tantangan sekali-pakai sebelum membuat draf agar tidak bisa di-replay.
-    frappe.cache().delete_value(cache_key)
-    _trace("CONFIRMED_OK", challenge_found=True)
-    return None
+    if saved_action is None and drifted:
+        log_exception(
+            "AIOS Guest Draft Confirm Snapshot Changed",
+            context=f"chat={guest_chat_id}; conv={conversation_id}",
+        )
+        frappe.cache().delete_value(cache_key)
+        _trace("SNAPSHOT_CHANGED", challenge_found=True, drifted=True)
+        return _issue(), None
+
+    if in_same_conversation and latest_msg_name:
+        used_key = _guest_confirm_used_msg_key(guest_chat_id, conversation_id, str(latest_msg_name))
+        if not _atomic_claim_once(used_key, _GUEST_CONFIRM_USED_MSG_TTL):
+            _trace("CONCURRENT_CONSUME_BLOCKED", challenge_found=True, drifted=drifted)
+            return _issue(), None
+
+    if not _consume_challenge_atomically(cache_key):
+        _trace("CONCURRENT_CONSUME_BLOCKED", challenge_found=False, drifted=drifted)
+        return _issue(), None
+
+    _trace("CONFIRMED_OK", challenge_found=True, drifted=drifted)
+    return None, saved_action
 
 
 def _resolve_authorized_draft_caller(action: str = "", draft_id: str = "") -> tuple[str | None, dict | None]:
@@ -2297,6 +2402,41 @@ def _is_explicit_user_confirmation(text: str, action: str) -> tuple[bool, str]:
         return True, "CONFIRMED"
 
     return False, "NOT_EXPLICIT"
+
+
+_GUEST_CREATE_AFFIRM_PHRASES_RE = re.compile(r"\b(?:go ahead)\b")
+_PURE_CONFIRM_POLITE_PHRASES_RE = re.compile(r"\b(?:terima\s+kasih|thank\s+you)\b")
+_PURE_CONFIRM_POLITE_WORD_RE = re.compile(
+    r"^(?:kak|kakak|mas|mbak|mba|pak|bu|min|admin|bos|bro|sis|dong|deh|nih|"
+    r"yaa+|makasih|thanks|thx|tolong|mohon|please|pls|sudah|udah|pas)$"
+)
+_PURE_CONFIRM_PUNCT_RE = re.compile(r"[.,!;:\-/\"'()👍👌🙏✅😊😁🤝✨]+")
+
+
+def _is_pure_guest_confirmation(text: str) -> tuple[bool, str]:
+    """Pastikan pesan konfirmasi tamu hanya berisi afirmasi murni (+ kata sopan/emoji) tanpa konten revisi/tambahan."""
+    normalized_raw = " ".join(str(text or "").strip().lower().split())
+    if not normalized_raw:
+        return False, "EMPTY"
+    if "?" in normalized_raw or _QUESTION_PREFIX_RE.search(normalized_raw):
+        return False, "QUESTION"
+    if _DECLINE_WORDS_COMMON_RE.search(normalized_raw) or _DECLINE_WORDS_APPROVE_EXTRA_RE.search(normalized_raw):
+        return False, "DECLINED"
+    if not (_AFFIRM_WORDS_RE.search(normalized_raw) or _GUEST_CREATE_AFFIRM_PHRASES_RE.search(normalized_raw)):
+        return False, "NOT_EXPLICIT"
+
+    cleaned = " ".join(_PURE_CONFIRM_PUNCT_RE.sub(" ", normalized_raw).split())
+    if not cleaned:
+        return False, "EMPTY"
+
+    rem = _PURE_CONFIRM_POLITE_PHRASES_RE.sub(" ", _GUEST_CREATE_AFFIRM_PHRASES_RE.sub(" ", cleaned))
+    for tok in rem.split():
+        if any(c.isdigit() for c in tok):
+            return False, "NOT_PURE_CONFIRMATION"
+        if not (_AFFIRM_WORDS_RE.fullmatch(tok) or _PURE_CONFIRM_POLITE_WORD_RE.fullmatch(tok)):
+            return False, "NOT_PURE_CONFIRMATION"
+
+    return True, "PURE_CONFIRMED"
 
 
 def _compute_draft_snapshot_hash(doc, payload: dict, summary: dict, action: str) -> str:

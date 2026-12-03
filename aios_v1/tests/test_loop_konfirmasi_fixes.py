@@ -224,30 +224,35 @@ class TestLoopKonfirmasiFixes(IntegrationTestCase):
         self.assertNotEqual(s2_step1["confirmation_token"], s2_repeat["confirmation_token"])
         self.assertEqual(_current_guest_draft_count(CHAT_ID), 1)
 
-        # S3: Payload berubah (qty 2 -> 3) memicu Snapshot Changed
+        # S3 (Desain A+): Saat user balas "Setuju" murni namun model drift qty (2 -> 3),
+        # server mengeksekusi stored_action Langkah 1 (qty=2) tanpa Error Log Snapshot Changed,
+        # dan mencatat model_payload_drifted=True pada trace.
         self._add_msg("user", "Setuju")
         with patch("aios_v1.lib.erpnext_action_drafts.log_exception") as mock_log:
             s3 = self._exec_guest(
                 self._base_args(qty=3, confirmed=True, confirmation_token=s2_repeat["confirmation_token"])
             )
-        self.assertEqual(s3.get("status"), "CONFIRMATION_REQUIRED")
-        self.assertTrue(any("Snapshot Changed" in str(c.args[0]) for c in mock_log.call_args_list))
-        self.assertEqual(_current_guest_draft_count(CHAT_ID), 1)
+        self.assertEqual(s3.get("status"), "PENDING_APPROVAL")
+        s3_payload = json.loads(frappe.db.get_value("Pending Action Draft", s3["draft_id"], "payload"))
+        self.assertEqual(s3_payload["data"]["items"][0]["qty"], 2)
+        self.assertFalse(any("Snapshot Changed" in str(c.args[0]) for c in mock_log.call_args_list))
+        self.assertEqual(_current_guest_draft_count(CHAT_ID), 2)
 
         # S4: Tanpa challenge & tanpa ringkasan asisten -> Round 1 CONFIRMATION_REQUIRED, Round 2 PENDING
         frappe.cache().delete_value(_guest_create_confirm_cache_key(CHAT_ID, self.conversation_id))
+        self._add_msg("user", "Pesan 4 unit perorangan Asha, kirim besok")
         self._add_msg("user", "Setuju")
         s4_r1 = self._exec_guest(self._base_args(qty=4, confirmed=True))
         self.assertEqual(s4_r1.get("status"), "CONFIRMATION_REQUIRED")
         s4_r2 = self._exec_guest(self._base_args(qty=4, confirmed=True, confirmation_token=s4_r1["confirmation_token"]))
         self.assertEqual(s4_r2.get("code"), "CONFIRMATION_PENDING_USER_REPLY")
-        self.assertEqual(_current_guest_draft_count(CHAT_ID), 1)
+        self.assertEqual(_current_guest_draft_count(CHAT_ID), 2)
 
         trace = get_guest_confirm_gate_trace(self.conversation_id)
         outcomes = [row["outcome_code"] for row in trace]
         self.assertIn("CONFIRMATION_ISSUED_STEP1", outcomes)
         self.assertIn("CONFIRMED_OK", outcomes)
-        self.assertIn("SNAPSHOT_CHANGED", outcomes)
+        self.assertTrue(any(row["outcome_code"] == "CONFIRMED_OK" and row.get("model_payload_drifted") for row in trace))
         self.assertIn("CONFIRMATION_PENDING_USER_REPLY", outcomes)
         serialized = json.dumps(trace)
         self.assertNotIn("Asha", serialized)
@@ -406,3 +411,124 @@ class TestLoopKonfirmasiFixes(IntegrationTestCase):
         serialized = json.dumps(trace)
         self.assertNotIn(tok1, serialized)
         self.assertNotIn(tok2, serialized)
+
+    def test_pure_confirmation_allowlist(self):
+        from aios_v1.lib.erpnext_action_drafts import _is_pure_guest_confirmation
+
+        for ok_msg in ("Setuju", "Setuju kak", "Ya", "Oke, terima kasih!", "Sip lanjut dong", "Setuju 👍", "Ya kak 🙏"):
+            ok, verdict = _is_pure_guest_confirmation(ok_msg)
+            self.assertTrue(ok, f"Harusnya lolos sebagai konfirmasi murni: {ok_msg!r} ({verdict})")
+            self.assertEqual(verdict, "PURE_CONFIRMED")
+
+        for bad_msg, expected_verdict in (
+            ("Setuju, tapi ubah jadi 2 unit", "NOT_PURE_CONFIRMATION"),
+            ("Setuju, kirim besok ya", "NOT_PURE_CONFIRMATION"),
+            ("Setuju 2 unit", "NOT_PURE_CONFIRMATION"),
+            ("Sudah bayar", "NOT_EXPLICIT"),
+            ("Ho'oh", "NOT_EXPLICIT"),
+            ("Batal", "DECLINED"),
+            ("Setuju?", "QUESTION"),
+        ):
+            ok, verdict = _is_pure_guest_confirmation(bad_msg)
+            self.assertFalse(ok, f"Harusnya ditolak: {bad_msg!r}")
+            self.assertEqual(verdict, expected_verdict)
+
+    def test_s7_live_conv_5051_replay_stored_action_on_model_drift(self):
+        # Putar ulang live 5051: Step 1 is_separate_order=False -> "Setuju" #1 dengan drift is_separate_order=True + variasi alamat
+        self._add_msg("user", "Pesan 1 unit perorangan Asha, HP 082512641622, Jl madyo no 22 Jogja, kirim besok")
+        step1_args = self._base_args(qty=1, confirmed=False, is_separate_order=False, reason="Langkah 1 asli")
+        s1 = self._exec_guest(step1_args)
+        self.assertEqual(s1.get("status"), "CONFIRMATION_REQUIRED")
+
+        self._add_msg("user", "Setuju")
+        drifted_args = self._base_args(qty=1, confirmed=True, is_separate_order=True, reason="Drift model")
+        drifted_args["customer_info"]["address"] = "Jl. Madyo No. 22, Jogja"
+        with patch("aios_v1.lib.erpnext_action_drafts.log_exception") as mock_log:
+            s2 = self._exec_guest(drifted_args)
+        self.assertEqual(s2.get("status"), "PENDING_APPROVAL")
+        self.assertTrue(s2.get("draft_id", "").startswith("DRF-"))
+        self.assertFalse(any("Snapshot Changed" in str(c.args[0]) for c in mock_log.call_args_list))
+        self.assertEqual(_current_guest_draft_count(CHAT_ID), 1)
+
+        saved_payload = json.loads(frappe.db.get_value("Pending Action Draft", s2["draft_id"], "payload"))
+        self.assertEqual(saved_payload["customer_info"]["address"], "Jl madyo no 22 Jogja")
+        self.assertEqual(saved_payload["reason"], "Langkah 1 asli")
+        self.assertIsNone(
+            frappe.cache().get_value(_guest_create_confirm_cache_key(CHAT_ID, self.conversation_id))
+        )
+
+    def test_s8_combined_5050_and_5051_repeat_false_plus_drift(self):
+        # Gabungan 5050 + 5051: Step 1 -> "Setuju" #1 -> confirmed=False berulang + confirmed=True dengan drift payload
+        self._add_msg("user", "Pesan 2 unit perorangan Asha, HP 082512641622, Jl madyo no 22 Jogja, kirim besok")
+        s1 = self._exec_guest(self._base_args(qty=2, confirmed=False, is_separate_order=False))
+        self.assertEqual(s1.get("status"), "CONFIRMATION_REQUIRED")
+
+        self._add_msg("user", "Setuju")
+        repeat_false = self._exec_guest(self._base_args(qty=2, confirmed=False, is_separate_order=False))
+        self.assertEqual(repeat_false.get("status"), "CONFIRMATION_REQUIRED")
+        tok_reused = repeat_false["confirmation_token"]
+
+        drifted = self._base_args(qty=3, confirmed=True, confirmation_token=tok_reused, is_separate_order=True)
+        drifted["customer_info"]["address"] = "Jl. Madyo No. 22, Yogyakarta"
+        s2 = self._exec_guest(drifted)
+        self.assertEqual(s2.get("status"), "PENDING_APPROVAL")
+        saved_payload = json.loads(frappe.db.get_value("Pending Action Draft", s2["draft_id"], "payload"))
+        self.assertEqual(saved_payload["data"]["items"][0]["qty"], 2)
+        self.assertEqual(saved_payload["customer_info"]["address"], "Jl madyo no 22 Jogja")
+        self.assertIsNone(
+            frappe.cache().get_value(_guest_create_confirm_cache_key(CHAT_ID, self.conversation_id))
+        )
+
+    def test_s9_real_user_revision_never_executes_old_stored_action(self):
+        # Step 1 qty=1 -> user balas "Setuju, tapi ubah jadi 2 unit" -> wajib CONFIRMATION_REQUIRED challenge baru
+        self._add_msg("user", "Pesan 1 unit perorangan Asha, HP 082512641622, Jl madyo no 22 Jogja, kirim besok")
+        s1 = self._exec_guest(self._base_args(qty=1, confirmed=False))
+        self.assertEqual(s1.get("status"), "CONFIRMATION_REQUIRED")
+
+        self._add_msg("user", "Setuju, tapi ubah jadi 2 unit")
+        rev = self._exec_guest(self._base_args(qty=2, confirmed=True, confirmation_token=s1["confirmation_token"]))
+        self.assertEqual(rev.get("status"), "CONFIRMATION_REQUIRED")
+        self.assertEqual(_current_guest_draft_count(CHAT_ID), 0)
+
+        # Setelah user lihat ringkasan baru (qty=2) dan balas "Setuju" murni -> baru terbit draf qty=2
+        self._add_msg("user", "Setuju")
+        final_ok = self._exec_guest(self._base_args(qty=2, confirmed=True, confirmation_token=rev["confirmation_token"]))
+        self.assertEqual(final_ok.get("status"), "PENDING_APPROVAL")
+        saved_payload = json.loads(frappe.db.get_value("Pending Action Draft", final_ok["draft_id"], "payload"))
+        self.assertEqual(saved_payload["data"]["items"][0]["qty"], 2)
+
+        trace = get_guest_confirm_gate_trace(self.conversation_id)
+        self.assertIn("CONFIRMATION_REVISION_REISSUED", [r["outcome_code"] for r in trace])
+
+    def test_security_fixes_1_2_4_atomic_consume_hallucinated_token_and_stored_action_guard(self):
+        from aios_v1.lib.erpnext_action_drafts import _atomic_claim_once
+
+        # Temuan 2: Token karangan di percakapan sama TIDAK boleh menimpa challenge & memicu loop
+        self._add_msg("user", "Pesan 1 unit perorangan Asha, HP 082512641622, Jl madyo no 22 Jogja, kirim besok")
+        s1 = self._exec_guest(self._base_args(qty=1, confirmed=False))
+        self.assertEqual(s1.get("status"), "CONFIRMATION_REQUIRED")
+
+        setuju_id = self._add_msg("user", "Setuju 👍")
+        ok_bad_tok = self._exec_guest(
+            self._base_args(qty=1, confirmed=True, confirmation_token="token-ngarang-999")
+        )
+        self.assertEqual(ok_bad_tok.get("status"), "PENDING_APPROVAL")
+        self.assertEqual(_current_guest_draft_count(CHAT_ID), 1)
+
+        # Temuan 1: Klaim atomik sekali-pakai menolak panggilan paralel kedua pada pesan user yang sama
+        used_key = _guest_confirm_used_msg_key(CHAT_ID, self.conversation_id, setuju_id)
+        self.assertFalse(_atomic_claim_once(used_key, 60))
+
+        # Temuan 4: replayed_action dengan doctype di luar allowlist ditolak fail-closed
+        self._add_msg("user", "Pesan lagi 2 unit perorangan Asha, kirim besok")
+        s2 = self._exec_guest(self._base_args(qty=2, confirmed=False))
+        self.assertEqual(s2.get("status"), "CONFIRMATION_REQUIRED")
+        cache_key = _guest_create_confirm_cache_key(CHAT_ID, self.conversation_id)
+        raw_challenge = json.loads(frappe.cache().get_value(cache_key))
+        raw_challenge["stored_action"]["doctype"] = "Journal Entry"
+        frappe.cache().set_value(cache_key, json.dumps(raw_challenge), expires_in_sec=300)
+        self._add_msg("user", "Setuju")
+        with patch("aios_v1.lib.erpnext_action_drafts.log_exception"):
+            tampered = self._exec_guest(self._base_args(qty=2, confirmed=True))
+        self.assertEqual(tampered.get("code"), "INVALID_STORED_ACTION")
+        self.assertEqual(_current_guest_draft_count(CHAT_ID), 1)
