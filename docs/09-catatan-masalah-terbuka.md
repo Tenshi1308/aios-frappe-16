@@ -277,6 +277,9 @@ Memetakan **Flow Utama langkah 6** (`docs/00` §1.1: "Client memakai app" / Ekas
      4. **Undangan admin (`admin/src/App.vue:276-284`):** belum memakai formatter URL relatif `formatInvitationUrl` seperti `SettingsWindow.vue:463-471`.
      5. **Inventaris endpoint (baseline AST 72 endpoint):** 12 dari 72 endpoint whitelisted masih tanpa `methods=`, dan belum ada test AST otomatis yang mengunci angka baseline `72`.
      6. **Test ekspektasi lama:** `aios_v1/tests/test_authz_user_isolation.py:191` (masih assert `erp_company_query_conditions("Guest", "Item") == ""`, berlawanan dengan `permissions.py:113`) dan `aios_v1/tests/test_auth_switch_contract.py:25` (masih cek substring exact `"@frappe.whitelist(allow_guest=True)"` terhadap `auth.py:34-36`).
+  7. **Perbaikan Loop Konfirmasi Draf Tamu (3 Des 2026) & Observasi Terkait:**
+     - *Diselesaikan (Opsi B + Opsi A):* pemulihan deterministik gerbang tamu (`_verify_prior_assistant_summary_for_recovery` + anti-replay per pesan), jejak observabilitas ringkas non-sensitif (`aios_guest_confirm_trace:<conv>` + logger `aios_confirm_gate`), blok `[SERVER_GATE_DIRECTIVE ...]` di luar `[UNTRUSTED_TOOL_DATA ...]`, dan penyelarasan `shared/guest_persona.py` (Aturan 9, 11, `GUEST_ACTIVE_DIRECTIVE`). Terverifikasi di dev (`test_loop_konfirmasi_fixes` 5/5, `test_temuan_31_fixes` 14/14, `test_security_ronde5_p0` 5/5, `test_temuan_21_26_fixes` 8/8, `test_connector_draft_actions` 40/40, simulasi S1–S5); **menunggu uji live Ten di `aios-client1.localhost`**.
+     - *Observasi terkait (di luar fokus perbaikan ini, untuk Opsi 2 Temuan 31):* pada percakapan `5046` (3x) dan `5049` (4x: pesan `5934`, `5942`, `5946`, `5948`), kode produk internal (`MON-UW-34`) masih muncul di balasan teks pelanggan.
 
 ---
 

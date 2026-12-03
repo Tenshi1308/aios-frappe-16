@@ -581,6 +581,11 @@ def erpnext_action_draft_create(
 
 _CONFIRM_TTL_SECONDS = 300
 _CONFIRM_CACHE_PREFIX = "aios_tg_confirm"
+_GUEST_CONFIRM_TRACE_PREFIX = "aios_guest_confirm_trace"
+_GUEST_CONFIRM_TRACE_TTL = 7 * 86400
+_GUEST_CONFIRM_TRACE_MAX = 50
+_GUEST_CONFIRM_USED_MSG_PREFIX = "aios_tg_guest_create_used_msg"
+_GUEST_CONFIRM_USED_MSG_TTL = 86400
 _ACTION_LABELS = {
     "approve": "menyetujui draf menjadi Sales Order",
     "reject": "menolak/membatalkan draf",
@@ -777,6 +782,88 @@ def _guest_create_confirm_cache_key(guest_chat_id: str, conversation_id: str | N
     scope_chat = str(guest_chat_id or "web_guest").strip()
     scope_conv = str(conversation_id or "no_conv").strip()
     return f"aios_tg_guest_create_confirm:{scope_chat}:{scope_conv}"
+
+
+def _guest_confirm_trace_key(conversation_id: str | None) -> str:
+    scope_conv = str(conversation_id or "no_conv").strip()
+    return f"{_GUEST_CONFIRM_TRACE_PREFIX}:{scope_conv}"
+
+
+def _guest_confirm_used_msg_key(guest_chat_id: str, conversation_id: str | None, msg_name: str) -> str:
+    scope_chat = str(guest_chat_id or "web_guest").strip()
+    scope_conv = str(conversation_id or "no_conv").strip()
+    return f"{_GUEST_CONFIRM_USED_MSG_PREFIX}:{scope_chat}:{scope_conv}:{str(msg_name).strip()}"
+
+
+def _record_guest_confirm_gate_trace(
+    *,
+    conversation_id: str | None,
+    latest_user_msg: str | None,
+    confirmed_flag: bool,
+    has_token: bool,
+    challenge_found: bool,
+    snapshot_hash: str,
+    outcome_code: str,
+    recovered_from_summary: bool = False,
+) -> None:
+    """Catat jejak ringkas non-sensitif setiap putaran gerbang konfirmasi tamu."""
+    entry = {
+        "ts": now_datetime().isoformat(sep=" ", timespec="seconds"),
+        "conversation_id": str(conversation_id or ""),
+        "latest_user_msg": str(latest_user_msg or ""),
+        "confirmed_flag": bool(confirmed_flag),
+        "has_token": bool(has_token),
+        "challenge_found": bool(challenge_found),
+        "snapshot_hash_prefix": str(snapshot_hash or "")[:12],
+        "recovered_from_summary": bool(recovered_from_summary),
+        "outcome_code": str(outcome_code or ""),
+    }
+    try:
+        if conversation_id:
+            key = _guest_confirm_trace_key(conversation_id)
+            raw = frappe.cache().get_value(key)
+            items: list = []
+            if isinstance(raw, list):
+                items = raw
+            elif isinstance(raw, str) and raw.strip():
+                parsed = json.loads(raw)
+                if isinstance(parsed, list):
+                    items = parsed
+            items.append(entry)
+            if len(items) > _GUEST_CONFIRM_TRACE_MAX:
+                items = items[-_GUEST_CONFIRM_TRACE_MAX:]
+            frappe.cache().set_value(
+                key,
+                json.dumps(items, ensure_ascii=False),
+                expires_in_sec=_GUEST_CONFIRM_TRACE_TTL,
+            )
+        frappe.logger("aios_confirm_gate", allow_site=True).info(json.dumps(entry, ensure_ascii=False))
+    except Exception as exc:
+        log_exception("AIOS Guest Confirm Gate Trace", exc=exc)
+
+
+def get_guest_confirm_gate_trace(conversation_id: str | None) -> list[dict]:
+    """Ambil daftar jejak gerbang konfirmasi tamu per percakapan (read-only)."""
+    if not conversation_id:
+        return []
+    raw = frappe.cache().get_value(_guest_confirm_trace_key(conversation_id))
+    if not raw:
+        return []
+    if isinstance(raw, list):
+        return raw
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, list) else []
+    except (TypeError, ValueError) as exc:
+        log_exception("AIOS Guest Confirm Gate Trace Read", exc=exc)
+        return []
+
+
+def clear_guest_confirm_gate_trace(conversation_id: str | None) -> None:
+    """Hapus jejak gerbang konfirmasi tamu untuk percakapan uji."""
+    if not conversation_id:
+        return
+    frappe.cache().delete_value(_guest_confirm_trace_key(conversation_id))
 
 
 def _suggest_guest_catalog_items(
@@ -1003,6 +1090,107 @@ def _format_official_items_inline(summary: dict) -> str:
     return ", ".join(parts)
 
 
+_INT_AMOUNT_RE = re.compile(r"\b\d{1,3}(?:[.,]\d{3})+(?:[.,]00)?\b|\b\d+\b")
+
+
+def _extract_normalized_int_amounts(text: str) -> set[int]:
+    """Ekstrak angka bulat ternormalisasi dari teks ringkasan (mis. 'Rp 8.200.000' -> 8200000)."""
+    amounts: set[int] = set()
+    for token in _INT_AMOUNT_RE.findall(str(text or "")):
+        cleaned = re.sub(r"[.,]00$", "", token)
+        digits = re.sub(r"[.,]", "", cleaned)
+        if digits.isdigit():
+            try:
+                amounts.add(int(digits))
+            except ValueError:
+                continue
+    return amounts
+
+
+def _verify_prior_assistant_summary_for_recovery(
+    *,
+    guest_chat_id: str,
+    conversation_id: str | None,
+    latest_user_msg_name: str | None,
+    payload: dict,
+    summary: dict,
+) -> tuple[bool, str]:
+    """Verifikasi deterministik bahwa pesan asisten sebelum balasan user sudah memuat ringkasan resmi yang cocok dengan payload."""
+    if not conversation_id or not latest_user_msg_name or not frappe.db.exists("DocType", "AIOS Message"):
+        return False, "NO_CONVERSATION"
+
+    filters: dict = {"conversation": str(conversation_id), "role": ["in", ["worker", "manager"]]}
+    last_draft_dt = _latest_guest_draft_creation(guest_chat_id)
+    if last_draft_dt:
+        filters["creation"] = [">", last_draft_dt]
+
+    rows = frappe.get_all(
+        "AIOS Message",
+        filters=filters,
+        fields=["name", "content"],
+        order_by="name desc",
+        limit_page_length=10,
+    )
+    matched_content = ""
+    for row in rows or []:
+        row_name = str(row.get("name") or "")
+        content = str(row.get("content") or "").strip()
+        if content and _is_newer_message(latest_user_msg_name, row_name):
+            matched_content = content
+            break
+
+    if not matched_content:
+        return False, "NO_PRIOR_SUMMARY"
+
+    asst_lower = matched_content.lower()
+    amounts = _extract_normalized_int_amounts(matched_content)
+    for key in ("base_total", "tax_amount", "total"):
+        expected_val = round(float(summary.get(key) or 0))
+        if expected_val > 0 and expected_val not in amounts:
+            return False, "SUMMARY_AMOUNT_MISMATCH"
+
+    for itm in summary.get("items") or []:
+        if not isinstance(itm, dict):
+            continue
+        name_l = str(itm.get("item_name") or "").strip().lower()
+        code_l = str(itm.get("item_code") or "").strip().lower()
+        if (name_l and name_l in asst_lower) or (code_l and code_l in asst_lower):
+            continue
+        return False, "SUMMARY_ITEM_MISMATCH"
+
+    if str(payload.get("doctype") or "") == "Sales Order":
+        dd = str((payload.get("data") or {}).get("delivery_date") or summary.get("delivery_date") or "").strip()
+        dd_variants = {dd} if dd else set()
+        if dd and re.fullmatch(r"\d{4}-\d{2}-\d{2}", dd):
+            y, m, d = dd.split("-")
+            dd_variants.update({f"{d}/{m}/{y}", f"{d}-{m}-{y}"})
+        if dd_variants and not any(v in matched_content for v in dd_variants):
+            return False, "SUMMARY_DATE_OR_PAYMENT_MISMATCH"
+        if "cash" not in asst_lower and "tunai" not in asst_lower:
+            return False, "SUMMARY_DATE_OR_PAYMENT_MISMATCH"
+
+    cinfo = payload.get("customer_info") if isinstance(payload.get("customer_info"), dict) else {}
+    if cinfo:
+        c_name = str(cinfo.get("customer_name") or "").strip().lower()
+        if c_name and c_name not in asst_lower:
+            return False, "SUMMARY_CUSTOMER_MISMATCH"
+        c_mobile = _normalize_guest_mobile(cinfo.get("mobile_no") or "")
+        if c_mobile:
+            asst_digits = "".join(ch for ch in matched_content if ch.isdigit())
+            clean_mobile = c_mobile.lstrip("+")
+            mobile_variants = {clean_mobile}
+            if clean_mobile.startswith("0") and len(clean_mobile) > 3:
+                mobile_variants.add("62" + clean_mobile[1:])
+                mobile_variants.add(clean_mobile[1:])
+            elif clean_mobile.startswith("62") and len(clean_mobile) > 4:
+                mobile_variants.add("0" + clean_mobile[2:])
+                mobile_variants.add(clean_mobile[2:])
+            if not any(mv in asst_digits for mv in mobile_variants):
+                return False, "SUMMARY_CUSTOMER_MISMATCH"
+
+    return True, "MATCHED"
+
+
 def _verify_or_issue_guest_create_confirmation(
     *,
     guest_chat_id: str,
@@ -1022,11 +1210,24 @@ def _verify_or_issue_guest_create_confirmation(
     )
     confirmed_flag = _parse_bool_flag(confirmed)
     tok = str(confirmation_token or "").strip()
+    has_token = bool(tok)
     official_items_text = _format_official_items_inline(summary)
     status_prefix = (
         "STATUS: BELUM TERCATAT (BELUM ADA NOMOR DRAF — DRAF BELUM DIBUAT). "
         "Nomor draf resmi (DRF-...) hanya ada sesudah Langkah 2 berhasil."
     )
+
+    def _trace(outcome_code: str, *, challenge_found: bool, recovered: bool = False) -> None:
+        _record_guest_confirm_gate_trace(
+            conversation_id=conversation_id,
+            latest_user_msg=latest_msg_name,
+            confirmed_flag=confirmed_flag,
+            has_token=has_token,
+            challenge_found=challenge_found,
+            snapshot_hash=snapshot_hash,
+            outcome_code=outcome_code,
+            recovered_from_summary=recovered,
+        )
 
     def _issue() -> dict:
         raw_token = frappe.generate_hash(length=12)
@@ -1062,11 +1263,62 @@ def _verify_or_issue_guest_create_confirmation(
         }
 
     if not confirmed_flag:
+        _trace("CONFIRMATION_ISSUED_STEP1", challenge_found=False)
         return _issue()
 
     challenge = _load_challenge(cache_key)
     if not challenge:
-        return _issue()
+        matched, recovery_reason = _verify_prior_assistant_summary_for_recovery(
+            guest_chat_id=guest_chat_id,
+            conversation_id=conversation_id,
+            latest_user_msg_name=latest_msg_name,
+            payload=payload,
+            summary=summary,
+        )
+        if not matched:
+            _trace(f"NO_CHALLENGE_{recovery_reason}", challenge_found=False)
+            return _issue()
+
+        confirmed_ok, verdict = _is_explicit_user_confirmation(latest_msg_content, "create")
+        if not confirmed_ok:
+            if verdict == "DECLINED":
+                _trace("CONFIRMATION_DECLINED", challenge_found=False)
+                return {
+                    "status": "CONFIRMATION_DECLINED",
+                    "code": "CONFIRMATION_DECLINED",
+                    "requires_confirmation": False,
+                    "executed": False,
+                    "doctype": payload.get("doctype"),
+                    "summary": summary,
+                    "message": (
+                        f"{status_prefix} "
+                        "Pembuatan draf dibatalkan atau ditunda sesuai balasan pelanggan."
+                    ),
+                }
+            _trace("CONFIRMATION_REPLY_NOT_EXPLICIT", challenge_found=False)
+            return {
+                "status": "CONFIRMATION_REQUIRED",
+                "code": "CONFIRMATION_REPLY_NOT_EXPLICIT",
+                "requires_confirmation": True,
+                "executed": False,
+                "doctype": payload.get("doctype"),
+                "official_items": official_items_text,
+                "summary": summary,
+                "message": (
+                    f"{status_prefix} "
+                    "Balasan pelanggan belum memuat konfirmasi eksplisit. Minta pelanggan mengonfirmasi "
+                    "ulang secara eksplisit dengan menjawab 'Setuju' atau 'Ya' sebelum membuat draf. "
+                    "DILARANG menyatakan pesanan sudah tercatat sebelum nomor DRF-... terbit."
+                ),
+            }
+
+        used_key = _guest_confirm_used_msg_key(guest_chat_id, conversation_id, str(latest_msg_name or ""))
+        if frappe.cache().get_value(used_key):
+            _trace("RECOVERY_REPLAY_BLOCKED", challenge_found=False)
+            return _issue()
+        frappe.cache().set_value(used_key, "1", expires_in_sec=_GUEST_CONFIRM_USED_MSG_TTL)
+        _trace("CONFIRMED_RECOVERED_FROM_SUMMARY", challenge_found=False, recovered=True)
+        return None
 
     stored_hash = str(challenge.get("snapshot_hash") or "")
     if not stored_hash or not hmac.compare_digest(stored_hash, snapshot_hash):
@@ -1075,11 +1327,13 @@ def _verify_or_issue_guest_create_confirmation(
             context=f"chat={guest_chat_id}; conv={conversation_id}",
         )
         frappe.cache().delete_value(cache_key)
+        _trace("SNAPSHOT_CHANGED", challenge_found=True)
         return _issue()
 
     if tok:
         supplied_hash = hashlib.sha256(tok.encode("utf-8")).hexdigest()
         if not hmac.compare_digest(supplied_hash, str(challenge.get("token_hash") or "")):
+            _trace("TOKEN_MISMATCH", challenge_found=True)
             return _issue()
 
     in_same_conversation = bool(
@@ -1088,6 +1342,7 @@ def _verify_or_issue_guest_create_confirmation(
     if in_same_conversation:
         issued_msg = challenge.get("issued_user_msg") or ""
         if not issued_msg or not _is_newer_message(latest_msg_name, issued_msg):
+            _trace("CONFIRMATION_PENDING_USER_REPLY", challenge_found=True)
             return {
                 "status": "CONFIRMATION_PENDING_USER_REPLY",
                 "code": "CONFIRMATION_PENDING_USER_REPLY",
@@ -1107,6 +1362,7 @@ def _verify_or_issue_guest_create_confirmation(
         if not confirmed_ok:
             if verdict == "DECLINED":
                 frappe.cache().delete_value(cache_key)
+                _trace("CONFIRMATION_DECLINED", challenge_found=True)
                 return {
                     "status": "CONFIRMATION_DECLINED",
                     "code": "CONFIRMATION_DECLINED",
@@ -1119,6 +1375,7 @@ def _verify_or_issue_guest_create_confirmation(
                         "Pembuatan draf dibatalkan atau ditunda sesuai balasan pelanggan."
                     ),
                 }
+            _trace("CONFIRMATION_REPLY_NOT_EXPLICIT", challenge_found=True)
             return {
                 "status": "CONFIRMATION_REQUIRED",
                 "code": "CONFIRMATION_REPLY_NOT_EXPLICIT",
@@ -1135,10 +1392,12 @@ def _verify_or_issue_guest_create_confirmation(
                 ),
             }
     elif not tok:
+        _trace("NO_CONV_NO_TOKEN", challenge_found=True)
         return _issue()
 
     # Hapus tantangan sekali-pakai sebelum membuat draf agar tidak bisa di-replay.
     frappe.cache().delete_value(cache_key)
+    _trace("CONFIRMED_OK", challenge_found=True)
     return None
 
 
