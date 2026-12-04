@@ -34,6 +34,27 @@ from aios_v1.lib.error_utils import log_exception, safe_error
 from aios_v1.lib.tool_registry import ai_tool, get_tool_context
 
 
+def _assert_required_create_args(action_type, doctype, data) -> None:
+    """Tegakkan parameter inti wajib secara runtime untuk non-tamu dan non-replay."""
+    if action_type is None or (isinstance(action_type, str) and not action_type.strip()):
+        frappe.throw("Parameter wajib 'action_type' tidak boleh kosong.")
+    if doctype is None or (isinstance(doctype, str) and not doctype.strip()):
+        frappe.throw("Parameter wajib 'doctype' tidak boleh kosong.")
+    if data is None:
+        frappe.throw("Parameter wajib 'data' tidak boleh kosong.")
+
+
+def _has_incomplete_guest_step2_args(action_type, doctype, data, customer_info) -> bool:
+    """True bila panggilan confirmed=true tamu mengirim argumen minim/parsial."""
+    if not action_type or not doctype or not isinstance(data, dict) or not data:
+        return True
+    if not data.get("items"):
+        return True
+    if doctype == "Sales Order" and not data.get("delivery_date"):
+        return True
+    return customer_info is None
+
+
 @ai_tool(
     name="erpnext_action_draft_create",
     description=(
@@ -49,17 +70,20 @@ from aios_v1.lib.tool_registry import ai_tool, get_tool_context
             "type": "string",
             "enum": ["CREATE", "UPDATE_DRAFT", "CANCEL_AND_AMEND"],
             "description": "Jenis aksi yang memerlukan persetujuan manusia",
+            "required": False,
         },
         "doctype": {
             "type": "string",
             "enum": sorted(ALLOWED_DRAFT_DOCTYPES),
             "description": "DocType ERPNext yang diizinkan",
+            "required": False,
         },
         "name": {"type": "string", "description": "Nama dokumen target untuk UPDATE_DRAFT/CANCEL_AND_AMEND", "required": False},
         "data": {
             "type": "object",
             "description": "Nilai dokumen yang diusulkan",
             "additionalProperties": True,
+            "required": False,
             "properties": {
                 "items": {
                     "type": "array",
@@ -139,9 +163,9 @@ from aios_v1.lib.tool_registry import ai_tool, get_tool_context
     },
 )
 def erpnext_action_draft_create(
-    action_type,
-    doctype,
-    data,
+    action_type=None,
+    doctype=None,
+    data=None,
     reason="",
     name=None,
     customer_info=None,
@@ -184,10 +208,11 @@ def erpnext_action_draft_create(
         )
         guest_chat_id = str(raw_chat_id or "").strip()
 
+    replaying_from_minimal = False
     if is_guest:
-        if action_type != "CREATE":
+        if action_type is not None and str(action_type).strip() and action_type != "CREATE":
             return safe_error("Tamu hanya diizinkan membuat draf baru (CREATE).", "ACTION_FORBIDDEN_FOR_GUEST")
-        if doctype not in {"Sales Order", "Quotation"}:
+        if doctype is not None and str(doctype).strip() and doctype not in {"Sales Order", "Quotation"}:
             return safe_error("Tamu hanya diizinkan membuat draf pemesanan Sales Order atau Quotation.", "DOCTYPE_FORBIDDEN_FOR_GUEST")
         if guest_chat_id:
             from aios_v1.lib.connector.dispatch import (
@@ -202,6 +227,30 @@ def erpnext_action_draft_create(
                     "GUEST_DRAFT_LIMIT_EXCEEDED",
                 )
 
+        if _parse_bool_flag(confirmed) and _has_incomplete_guest_step2_args(action_type, doctype, data, customer_info):
+            cache_key = _guest_create_confirm_cache_key(guest_chat_id, conv_id or None)
+            challenge = _load_challenge(cache_key)
+            stored = challenge.get("stored_action") if isinstance(challenge, dict) else None
+            if (
+                isinstance(stored, dict)
+                and stored.get("action_type") == "CREATE"
+                and stored.get("doctype") in {"Sales Order", "Quotation"}
+                and isinstance(stored.get("payload"), dict)
+            ):
+                stored_payload = stored["payload"]
+                action_type = "CREATE"
+                doctype = str(stored["doctype"])
+                data = copy.deepcopy(stored_payload.get("data") or {})
+                reason = str(stored.get("reason") or "")
+                customer_info = copy.deepcopy(stored_payload.get("customer_info"))
+                replace_pending_order = bool(stored.get("replace_pending_order"))
+                replace_draft_id = str(stored.get("replace_draft_id") or "")
+                is_separate_order = bool(stored.get("is_separate_order"))
+                replaying_from_minimal = True
+
+        if not replaying_from_minimal:
+            _assert_required_create_args(action_type, doctype, data)
+
         lapis2_err = _validate_guest_stated_order_signals(
             doctype=doctype,
             customer_info=customer_info,
@@ -210,6 +259,8 @@ def erpnext_action_draft_create(
         )
         if lapis2_err:
             return lapis2_err
+    else:
+        _assert_required_create_args(action_type, doctype, data)
 
     if action_type not in {"CREATE", "UPDATE_DRAFT", "CANCEL_AND_AMEND"}:
         return safe_error("Jenis aksi draft tidak didukung.", "ACTION_TYPE_UNSUPPORTED")
@@ -515,6 +566,7 @@ def erpnext_action_draft_create(
             is_separate_order=effective_is_separate_order,
             stored_action=current_stored_action,
             replace_draft_id=clean_replace_draft_id,
+            allow_revision_reissue=not replaying_from_minimal,
         )
         if halt_resp:
             return halt_resp
@@ -534,6 +586,16 @@ def erpnext_action_draft_create(
             replace_pending_order = bool(replayed_action.get("replace_pending_order"))
             clean_replace_draft_id = str(replayed_action.get("replace_draft_id") or "").strip()
             effective_is_separate_order = bool(replayed_action.get("is_separate_order"))
+            if replace_pending_order and clean_replace_draft_id:
+                _, replace_replayed_err = _validate_guest_replace_draft_id(
+                    replace_draft_id=clean_replace_draft_id,
+                    replace_pending_order=replace_pending_order,
+                    guest_chat_id=guest_chat_id,
+                    conversation_id=conv_id or None,
+                    doctype=doctype,
+                )
+                if replace_replayed_err:
+                    return replace_replayed_err
             if guest_chat_id:
                 dup_replayed = _check_guest_duplicate_pending_draft(
                     guest_chat_id=guest_chat_id,
@@ -1845,6 +1907,10 @@ def _verify_prior_assistant_summary_for_recovery(
     if not matched_content:
         return False, "NO_PRIOR_SUMMARY"
 
+    items_list = summary.get("items") or []
+    if not items_list or round(float(summary.get("total") or 0)) <= 0:
+        return False, "SUMMARY_EMPTY_PAYLOAD"
+
     asst_lower = matched_content.lower()
     amounts = _extract_normalized_int_amounts(matched_content)
     for key in ("base_total", "tax_amount", "total"):
@@ -1852,7 +1918,7 @@ def _verify_prior_assistant_summary_for_recovery(
         if expected_val > 0 and expected_val not in amounts:
             return False, "SUMMARY_AMOUNT_MISMATCH"
 
-    for itm in summary.get("items") or []:
+    for itm in items_list:
         if not isinstance(itm, dict):
             continue
         name_l = str(itm.get("item_name") or "").strip().lower()
@@ -1863,16 +1929,20 @@ def _verify_prior_assistant_summary_for_recovery(
 
     if str(payload.get("doctype") or "") == "Sales Order":
         dd = str((payload.get("data") or {}).get("delivery_date") or summary.get("delivery_date") or "").strip()
-        dd_variants = {dd} if dd else set()
-        if dd and re.fullmatch(r"\d{4}-\d{2}-\d{2}", dd):
+        if not dd:
+            return False, "SUMMARY_DATE_OR_PAYMENT_MISMATCH"
+        dd_variants = {dd}
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", dd):
             y, m, d = dd.split("-")
             dd_variants.update({f"{d}/{m}/{y}", f"{d}-{m}-{y}"})
-        if dd_variants and not any(v in matched_content for v in dd_variants):
+        if not any(v in matched_content for v in dd_variants):
             return False, "SUMMARY_DATE_OR_PAYMENT_MISMATCH"
         if "cash" not in asst_lower and "tunai" not in asst_lower:
             return False, "SUMMARY_DATE_OR_PAYMENT_MISMATCH"
 
     cinfo = payload.get("customer_info") if isinstance(payload.get("customer_info"), dict) else {}
+    if bool(payload.get("created_by_guest")) and not cinfo:
+        return False, "SUMMARY_CUSTOMER_MISMATCH"
     if cinfo:
         c_name = str(cinfo.get("customer_name") or "").strip().lower()
         if c_name and c_name not in asst_lower:
@@ -1910,6 +1980,7 @@ def _verify_or_issue_guest_create_confirmation(
     is_separate_order: bool,
     stored_action: dict | None = None,
     replace_draft_id: str = "",
+    allow_revision_reissue: bool = True,
 ) -> tuple[dict | None, dict | None]:
     """Enforce 2-step confirmation across user turns before creating a guest draft."""
     cache_key = _guest_create_confirm_cache_key(guest_chat_id, conversation_id)
@@ -2127,6 +2198,22 @@ def _verify_or_issue_guest_create_confirmation(
             if verdict == "NOT_PURE_CONFIRMATION":
                 frappe.cache().delete_value(cache_key)
                 _trace("CONFIRMATION_REVISION_REISSUED", challenge_found=True, drifted=drifted)
+                if not allow_revision_reissue:
+                    return {
+                        "status": "CONFIRMATION_REQUIRED",
+                        "code": "CONFIRMATION_REVISION_REISSUED",
+                        "requires_confirmation": True,
+                        "executed": False,
+                        "doctype": payload.get("doctype"),
+                        "official_items": official_items_text,
+                        "summary": summary,
+                        "message": (
+                            f"{status_prefix} "
+                            "Pelanggan meminta perubahan atau tambahan pada rincian pesanan. "
+                            "Tantangan konfirmasi sebelumnya dibatalkan; panggil ulang Langkah 1 "
+                            "dengan rincian pesanan revisi yang lengkap sebelum meminta 'Setuju' atau 'Ya'."
+                        ),
+                    }, None
                 return _issue(), None
             _trace("CONFIRMATION_REPLY_NOT_EXPLICIT", challenge_found=True, drifted=drifted)
             return _not_explicit_resp(), None
