@@ -85,6 +85,12 @@ def _has_incomplete_guest_step2_args(action_type, doctype, data, customer_info) 
             "additionalProperties": True,
             "required": False,
             "properties": {
+                "delivery_date": {
+                    "type": "string",
+                    "description": (
+                        "Tanggal pengiriman utama (khusus Sales Order, format YYYY-MM-DD; jangan diisi untuk Quotation)"
+                    ),
+                },
                 "items": {
                     "type": "array",
                     "items": {
@@ -349,16 +355,61 @@ def erpnext_action_draft_create(
         draft_data.pop("company", None)
 
         if doctype == "Sales Order":
-            delivery_date = draft_data.get("delivery_date")
-            if not delivery_date:
-                if is_guest:
-                    return safe_error(
-                        "Tanggal pengiriman (delivery_date) wajib diisi untuk draf Sales Order.",
-                        "DELIVERY_DATE_REQUIRED",
-                    )
-                frappe.throw("Tanggal pengiriman (delivery_date) wajib diisi untuk draf Sales Order.")
-
             from frappe.utils import getdate
+
+            delivery_date = draft_data.get("delivery_date")
+            if isinstance(delivery_date, str):
+                delivery_date = delivery_date.strip()
+            if not delivery_date and isinstance(draft_data.get("items"), list) and draft_data["items"]:
+                parsed_item_dates: set[str] = set()
+                has_any_item_dd = False
+                has_missing_item_dd = False
+                for itm in draft_data["items"]:
+                    raw_item_dd = itm.get("delivery_date") if isinstance(itm, dict) else None
+                    if isinstance(raw_item_dd, str):
+                        raw_item_dd = raw_item_dd.strip()
+                    if raw_item_dd is not None and raw_item_dd != "":
+                        has_any_item_dd = True
+                        try:
+                            if isinstance(raw_item_dd, bool):
+                                raise ValueError("Invalid boolean delivery_date")
+                            parsed_item_dd = getdate(raw_item_dd)
+                            if not parsed_item_dd:
+                                raise ValueError()
+                            parsed_item_dates.add(str(parsed_item_dd))
+                        except Exception as exc:
+                            log_exception("AIOS Parse Item Delivery Date", exc=exc)
+                            if is_guest:
+                                return safe_error(
+                                    "Format tanggal pengiriman (delivery_date) pada item tidak valid. "
+                                    "Isi tanggal pengiriman valid (format YYYY-MM-DD) pada data.delivery_date.",
+                                    "INVALID_DELIVERY_DATE",
+                                )
+                            frappe.throw("Format tanggal pengiriman (delivery_date) tidak valid.")
+                    else:
+                        has_missing_item_dd = True
+                if has_any_item_dd:
+                    if not has_missing_item_dd and len(parsed_item_dates) == 1:
+                        delivery_date = next(iter(parsed_item_dates))
+                        draft_data["delivery_date"] = delivery_date
+                    else:
+                        ambiguous_msg = (
+                            "Tanggal pengiriman pada item berbeda-beda atau belum lengkap. "
+                            "Tetapkan satu tanggal pengiriman utama pada root data.delivery_date "
+                            "(format YYYY-MM-DD) untuk draf Sales Order."
+                        )
+                        if is_guest:
+                            return safe_error(ambiguous_msg, "AMBIGUOUS_DELIVERY_DATE")
+                        frappe.throw(ambiguous_msg)
+
+            if not delivery_date:
+                missing_dd_msg = (
+                    "Tanggal pengiriman (delivery_date) wajib diisi pada root data.delivery_date "
+                    "(format YYYY-MM-DD) untuk draf Sales Order."
+                )
+                if is_guest:
+                    return safe_error(missing_dd_msg, "DELIVERY_DATE_REQUIRED")
+                frappe.throw(missing_dd_msg)
 
             try:
                 parsed_delivery_date = getdate(delivery_date)
@@ -420,6 +471,14 @@ def erpnext_action_draft_create(
             and not draft_data.get("taxes_and_charges")
         ):
             draft_data["taxes_and_charges"] = _resolve_sales_tax_template(company)
+
+        if is_guest and not replaying_from_minimal and doctype == "Quotation" and _quotation_payload_has_delivery_date(draft_data):
+            return safe_error(
+                "STATUS: BELUM TERCATAT (BELUM ADA NOMOR DRAF). Permintaan penawaran (Quotation) tidak menerima "
+                "tanggal pengiriman (delivery_date). Gunakan doctype 'Sales Order' dengan tanggal pengiriman pada "
+                "root data.delivery_date untuk pesanan dengan pengiriman.",
+                "QUOTATION_CONFLICTS_WITH_ORDER_INTENT",
+            )
 
         validate_data_fields(target_meta, draft_data)
         if is_guest and doctype in {"Sales Order", "Quotation"} and validated_customer_info is None:
@@ -490,6 +549,16 @@ def erpnext_action_draft_create(
     clean_replace_draft_id = str(replace_draft_id or "").strip() if is_guest else ""
     replace_target_info: dict | None = None
     if is_guest and action_type == "CREATE" and doctype in {"Sales Order", "Quotation"}:
+        if not replaying_from_minimal:
+            quotation_guard_err = _validate_guest_quotation_intent(
+                doctype=doctype,
+                draft_data=draft_data,
+                conversation_id=conv_id or None,
+                guest_chat_id=guest_chat_id,
+            )
+            if quotation_guard_err:
+                return quotation_guard_err
+
         grounding_err = _validate_guest_customer_info_grounding(
             doctype=doctype,
             customer_info=validated_customer_info or {},
@@ -886,6 +955,70 @@ def _validate_guest_stated_order_signals(
             "Pelanggan belum menyebutkan tipe pemesan (Perorangan atau Perusahaan/Instansi). "
             "Dilarang menebak tipe pemesan; tanyakan terlebih dahulu kepada pelanggan sebelum menampilkan ringkasan.",
             "CUSTOMER_TYPE_NOT_STATED_BY_CUSTOMER",
+        )
+    return None
+
+
+_GUEST_ORDER_INTENT_SIGNAL_RE = re.compile(
+    r"\b(?:pesan|pesen|pesanan|memesan|pemesanan|order|beli|membeli|pembelian|checkout|"
+    r"kirim|dikirim|dikirimkan|mengirim|kirimkan|pengiriman)\b",
+    re.IGNORECASE,
+)
+_GUEST_QUOTATION_INTENT_SIGNAL_RE = re.compile(
+    r"\b(?:penawaran|tawaran|quotation|quote|sph|rab|"
+    r"estimasi\s+harga|minta\s+harga\s+resmi)\b",
+    re.IGNORECASE,
+)
+
+
+def _quotation_payload_has_delivery_date(draft_data: dict | None) -> bool:
+    """True bila payload Quotation menyelipkan delivery_date di root atau items[*]."""
+    if not isinstance(draft_data, dict):
+        return False
+    root_dd = draft_data.get("delivery_date")
+    if root_dd is not None and str(root_dd).strip():
+        return True
+    raw_items = draft_data.get("items")
+    if isinstance(raw_items, list):
+        for itm in raw_items:
+            if isinstance(itm, dict):
+                itm_dd = itm.get("delivery_date")
+                if itm_dd is not None and str(itm_dd).strip():
+                    return True
+    return False
+
+
+def _validate_guest_quotation_intent(
+    *,
+    doctype: str,
+    draft_data: dict | None,
+    conversation_id: str | None,
+    guest_chat_id: str = "",
+) -> dict | None:
+    """Tolak Quotation tamu bila payload membawa delivery_date atau percakapan jelas pesanan+pengiriman tanpa sinyal penawaran."""
+    if doctype != "Quotation":
+        return None
+    if _quotation_payload_has_delivery_date(draft_data):
+        return safe_error(
+            "STATUS: BELUM TERCATAT (BELUM ADA NOMOR DRAF). Permintaan penawaran (Quotation) tidak menerima "
+            "tanggal pengiriman (delivery_date). Gunakan doctype 'Sales Order' dengan tanggal pengiriman pada "
+            "root data.delivery_date untuk pesanan dengan pengiriman.",
+            "QUOTATION_CONFLICTS_WITH_ORDER_INTENT",
+        )
+    if not conversation_id:
+        return None
+    user_msgs = _conversation_user_messages_since_current_order(conversation_id, guest_chat_id)
+    if not user_msgs:
+        return None
+    combined_text = "\n".join(user_msgs)
+    if _GUEST_QUOTATION_INTENT_SIGNAL_RE.search(combined_text):
+        return None
+    if _GUEST_DELIVERY_DATE_SIGNAL_RE.search(combined_text) and _GUEST_ORDER_INTENT_SIGNAL_RE.search(combined_text):
+        return safe_error(
+            "STATUS: BELUM TERCATAT (BELUM ADA NOMOR DRAF). Percakapan pelanggan menunjukkan pesanan pembelian "
+            "dengan jadwal pengiriman (bukan permintaan penawaran harga). Gunakan doctype 'Sales Order' dengan "
+            "tanggal pengiriman pada root data.delivery_date dan payment_method 'Cash' pada customer_info.",
+            "QUOTATION_CONFLICTS_WITH_ORDER_INTENT",
         )
     return None
 
@@ -2065,12 +2198,23 @@ def _verify_or_issue_guest_create_confirmation(
             "official_items": official_items_text,
             "summary": summary,
             "message": (
-                f"{status_prefix} "
-                "Tampilkan satu Ringkasan Pemesanan lengkap (nama produk, Harga Dasar, "
-                "PPN 11%, Total, data pemesan, tanggal pengiriman, dan ketentuan pembayaran Cash) "
-                "kepada pelanggan lalu tunggu konfirmasi eksplisit ('Setuju' atau 'Ya') pada pesan berikutnya. "
-                "DILARANG menyatakan pesanan sudah tercatat sebelum nomor DRF-... terbit."
-                f"{replace_notice}"
+                (
+                    f"{status_prefix} "
+                    "Tampilkan satu Ringkasan Penawaran lengkap (nama produk, Harga Dasar, "
+                    "PPN 11%, Total, dan data pemesan) "
+                    "kepada pelanggan lalu tunggu konfirmasi eksplisit ('Setuju' atau 'Ya') pada pesan berikutnya. "
+                    "DILARANG menyatakan penawaran sudah tercatat sebelum nomor DRF-... terbit."
+                    f"{replace_notice}"
+                )
+                if payload.get("doctype") == "Quotation"
+                else (
+                    f"{status_prefix} "
+                    "Tampilkan satu Ringkasan Pemesanan lengkap (nama produk, Harga Dasar, "
+                    "PPN 11%, Total, data pemesan, tanggal pengiriman, dan ketentuan pembayaran Cash) "
+                    "kepada pelanggan lalu tunggu konfirmasi eksplisit ('Setuju' atau 'Ya') pada pesan berikutnya. "
+                    "DILARANG menyatakan pesanan sudah tercatat sebelum nomor DRF-... terbit."
+                    f"{replace_notice}"
+                )
             ),
         }
 

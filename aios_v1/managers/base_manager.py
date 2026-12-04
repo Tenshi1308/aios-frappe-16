@@ -59,6 +59,47 @@ from aios_v1.shared.trace_events import (
 )
 
 MAX_TOOL_ROUNDS = 10
+MAX_CONSECUTIVE_SAME_TOOL_ERROR_CODE = 3
+MAX_CONSECUTIVE_IDENTICAL_TOOL_ERROR_ARGS = 2
+
+
+def _canonical_tool_args_hash(raw_args) -> str:
+    """Hash kanonik argumen tool untuk deteksi pengulangan panggilan gagal yang identik."""
+    raw_text = str(raw_args if raw_args is not None else "{}").strip()
+    canonical = raw_text
+    if raw_text.startswith(("{", "[")):
+        try:
+            parsed = json.loads(raw_text)
+            canonical = json.dumps(parsed, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        except (TypeError, ValueError) as exc:
+            log_exception("AIOS Breaker Canonical Args Parse", exc=exc)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+
+
+def _extract_tool_failure_code(raw_result) -> str | None:
+    """Kembalikan kode error bila hasil tool adalah JSON kegagalan ber-key 'error' dan 'code'."""
+    if isinstance(raw_result, str):
+        stripped = raw_result.strip()
+        if not stripped.startswith("{"):
+            return None
+        try:
+            parsed = json.loads(stripped)
+        except (TypeError, ValueError) as exc:
+            log_exception("AIOS Breaker Tool Result Parse", exc=exc)
+            return None
+    else:
+        parsed = raw_result
+    if not isinstance(parsed, dict):
+        return None
+    if "error" not in parsed or "code" not in parsed:
+        return None
+    err_val = parsed.get("error")
+    code_val = str(parsed.get("code") or "").strip()
+    if err_val and code_val:
+        return code_val
+    return None
+
+
 TOOL_CONTEXT_ERROR_MESSAGE = "Konteks sesi untuk menjalankan tool tidak valid. Silakan mulai percakapan kembali."
 MAX_TOOL_ROUNDS_MESSAGE = "Batas langkah penggunaan tool tercapai. Silakan persempit permintaan dan coba lagi."
 TRUNCATION_NOTICE = "_[Jawaban terpotong karena batas output model.]_"
@@ -1267,7 +1308,7 @@ class BaseManager:
                 log_exception("AIOS Stream Stop Cache Read", exc=exc)
                 return False
 
-        def stream_llm_turn():
+        def stream_llm_turn(use_tools: bool = True):
             nonlocal full_reply, failed, stopped, last_finish_reason, last_reasoning_content
             turn_usage = {}
             turn_tool_calls = []
@@ -1278,7 +1319,8 @@ class BaseManager:
             leak_blocked = False
             is_guest_stream = (user == "Guest")
 
-            for delta in chat_stream(llm_messages, usage=turn_usage, tools=tool_schemas, tool_calls=turn_tool_calls):
+            active_tools = tool_schemas if use_tools else None
+            for delta in chat_stream(llm_messages, usage=turn_usage, tools=active_tools, tool_calls=turn_tool_calls):
                 if _is_stopped():
                     stopped = True
                     break
@@ -1326,6 +1368,11 @@ class BaseManager:
             return turn_tool_calls
 
         context_limit, _ = get_context_window_settings()
+        last_error_code_key: tuple[str, str] | None = None
+        consecutive_error_code_count = 0
+        last_error_args_key: tuple[str, str] | None = None
+        consecutive_error_args_count = 0
+        breaker_tripped_info: str | None = None
         try:
             for tool_round in range(MAX_TOOL_ROUNDS):
                 if _is_stopped():
@@ -1346,6 +1393,19 @@ class BaseManager:
                         break
                     call_id = call.get("id") or ""
                     function = call.get("function") or {}
+                    if breaker_tripped_info:
+                        skipped_name = function.get("name", "")
+                        skipped_res = json.dumps(
+                            safe_error("Pemanggilan tool dihentikan karena kegagalan berulang.", "TOOL_FAILURE_BREAKER")
+                        )
+                        llm_messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": call_id,
+                                "content": wrap_untrusted_tool_result(skipped_name, skipped_res),
+                            }
+                        )
+                        continue
                     try:
                         tool_name = function.get("name", "")
                         if tool_name == "orchestrator_delegate_to_subagent":
@@ -1501,7 +1561,44 @@ class BaseManager:
                             "content": wrap_untrusted_tool_result(tool_name, result),
                         }
                     )
+                    err_code = _extract_tool_failure_code(result)
+                    if err_code:
+                        err_code_key = (tool_name, err_code)
+                        if err_code_key == last_error_code_key:
+                            consecutive_error_code_count += 1
+                        else:
+                            last_error_code_key = err_code_key
+                            consecutive_error_code_count = 1
+                        args_hash = _canonical_tool_args_hash(function.get("arguments"))
+                        err_args_key = (tool_name, args_hash)
+                        if err_args_key == last_error_args_key:
+                            consecutive_error_args_count += 1
+                        else:
+                            last_error_args_key = err_args_key
+                            consecutive_error_args_count = 1
+                        if consecutive_error_args_count >= MAX_CONSECUTIVE_IDENTICAL_TOOL_ERROR_ARGS:
+                            breaker_tripped_info = (
+                                f"tool={tool_name}; code={err_code}; args_hash={args_hash}; "
+                                f"reason=identical_args_x{consecutive_error_args_count}"
+                            )
+                        elif consecutive_error_code_count >= MAX_CONSECUTIVE_SAME_TOOL_ERROR_CODE:
+                            breaker_tripped_info = (
+                                f"tool={tool_name}; code={err_code}; "
+                                f"reason=same_error_code_x{consecutive_error_code_count}"
+                            )
+                    else:
+                        last_error_code_key = None
+                        consecutive_error_code_count = 0
+                        last_error_args_key = None
+                        consecutive_error_args_count = 0
                 if stopped or failed:
+                    break
+                if breaker_tripped_info:
+                    log_exception(
+                        "AIOS Repeated Tool Failure Breaker",
+                        context=f"branch={self.branch.get('key')}; conv={conversation_id}; {breaker_tripped_info}",
+                    )
+                    yield from stream_llm_turn(use_tools=False)
                     break
                 if tool_round == MAX_TOOL_ROUNDS - 1:
                     log_exception("AIOS Tool Loop Limit", context=f"Batas {MAX_TOOL_ROUNDS} putaran tool tercapai.")

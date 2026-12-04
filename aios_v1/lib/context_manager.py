@@ -320,6 +320,13 @@ def _build_server_gate_directive(tool_name: str, raw_result: str) -> str:
 
     executed_str = "true" if bool(parsed.get("executed")) or code in {"PENDING_APPROVAL", "ALREADY_PENDING"} else "false"
     lines = [_GATE_DIRECTIVE_TEXTS[code]]
+    if code == "CONFIRMATION_REQUIRED" and str(parsed.get("doctype") or "").strip() == "Quotation":
+        lines = [
+            "DRAF BELUM DIBUAT (BELUM ADA NOMOR DRF-...). "
+            "Tampilkan satu Ringkasan Penawaran lengkap ke pelanggan (tanpa ketentuan pengiriman atau pembayaran tunai) "
+            "dan minta konfirmasi eksplisit ('Setuju' atau 'Ya') pada pesan berikutnya. "
+            "Pada pesan berikutnya setelah pelanggan membalas 'Setuju' atau 'Ya', WAJIB panggil lagi tool dengan confirmed=true."
+        ]
     if code == "CONFIRMATION_REQUIRED":
         tok = str(parsed.get("confirmation_token") or "").strip()
         if _SAFE_TOKEN_RE.fullmatch(tok):

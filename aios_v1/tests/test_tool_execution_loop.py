@@ -26,6 +26,7 @@ class TestToolExecutionLoop(IntegrationTestCase):
         self.manager = BaseManager({"key": "finance", "name": "Finance"})
         self.doc = MagicMock()
         self.llm_message_snapshots = []
+        self.llm_tool_snapshots = []
 
     def _restore_and_rollback(self):
         if getattr(self, "_cleaned_up", False):
@@ -42,9 +43,11 @@ class TestToolExecutionLoop(IntegrationTestCase):
     def _run_manager(self, chat_side_effect, tool_result=None, tool_error=None):
         tool_result = tool_result or '{"ok": true}'
         self.llm_message_snapshots = []
+        self.llm_tool_snapshots = []
 
         def chat(messages, usage=None, tools=None, tool_calls=None):
             self.llm_message_snapshots.append(deepcopy(messages))
+            self.llm_tool_snapshots.append(deepcopy(tools))
             return chat_side_effect(len(self.llm_message_snapshots), usage, tool_calls)
 
         with (
@@ -265,6 +268,97 @@ class TestToolExecutionLoop(IntegrationTestCase):
         self.assertEqual(execute.call_count, MAX_TOOL_ROUNDS)
         self.assertTrue(any("Batas langkah penggunaan tool tercapai" in event for event in events))
         log_exception.assert_called_once()
+
+    def test_repeated_same_tool_error_code_triggers_breaker_and_final_turn_without_tools(self):
+        def scripted(round_number, usage, calls):
+            usage.update(prompt_tokens=1, completion_tokens=1, total_tokens=2)
+            if round_number <= 3:
+                calls.append(
+                    {
+                        "id": f"call_err_{round_number}",
+                        "type": "function",
+                        "function": {
+                            "name": "erpnext_action_draft_create",
+                            "arguments": json.dumps({"attempt": round_number}),
+                        },
+                    }
+                )
+                return iter(())
+            return iter(["Maaf, tanggal pengiriman belum lengkap."])
+
+        err_payload = json.dumps({"success": False, "error": "Tanggal wajib diisi", "code": "DELIVERY_DATE_REQUIRED"})
+        events, _, execute, log_exception = self._run_manager(scripted, tool_result=err_payload)
+        self.assertEqual(execute.call_count, 3)
+        self.assertEqual(len(self.llm_message_snapshots), 4)
+        self.assertTrue(all(tools is not None for tools in self.llm_tool_snapshots[:3]))
+        self.assertIsNone(self.llm_tool_snapshots[3])
+        log_exception.assert_called_once()
+        self.assertEqual(log_exception.call_args.args[0], "AIOS Repeated Tool Failure Breaker")
+        self.assertIn("same_error_code_x3", log_exception.call_args.kwargs.get("context", ""))
+        delta_text = "".join(
+            json.loads(ev[6:])["text"]
+            for ev in events
+            if ev.startswith("data: {") and json.loads(ev[6:]).get("type") == "delta"
+        )
+        self.assertIn("Maaf, tanggal pengiriman belum lengkap.", delta_text)
+        self.assertNotIn("Batas langkah penggunaan tool tercapai", delta_text)
+
+    def test_repeated_identical_tool_error_args_triggers_breaker_and_final_turn_without_tools(self):
+        args_variants = [
+            '{"doctype":"Sales Order","data":{"qty":1,"item_code":"ITEM-A"}}',
+            '{"data": {"item_code": "ITEM-A", "qty": 1}, "doctype": "Sales Order"}',
+        ]
+
+        def scripted(round_number, usage, calls):
+            usage.update(prompt_tokens=1, completion_tokens=1, total_tokens=2)
+            if round_number <= 2:
+                calls.append(
+                    {
+                        "id": f"call_dup_{round_number}",
+                        "type": "function",
+                        "function": {
+                            "name": "erpnext_action_draft_create",
+                            "arguments": args_variants[round_number - 1],
+                        },
+                    }
+                )
+                return iter(())
+            return iter(["Kendala berulang dengan argumen sama sudah dihentikan."])
+
+        err_payload = json.dumps({"success": False, "error": "Data gagal divalidasi", "code": "VALIDATION_FAILED"})
+        events, _, execute, log_exception = self._run_manager(scripted, tool_result=err_payload)
+        self.assertEqual(execute.call_count, 2)
+        self.assertEqual(len(self.llm_message_snapshots), 3)
+        self.assertTrue(all(tools is not None for tools in self.llm_tool_snapshots[:2]))
+        self.assertIsNone(self.llm_tool_snapshots[2])
+        log_exception.assert_called_once()
+        self.assertEqual(log_exception.call_args.args[0], "AIOS Repeated Tool Failure Breaker")
+        self.assertIn("identical_args_x2", log_exception.call_args.kwargs.get("context", ""))
+        delta_text = "".join(
+            json.loads(ev[6:])["text"]
+            for ev in events
+            if ev.startswith("data: {") and json.loads(ev[6:]).get("type") == "delta"
+        )
+        self.assertIn("Kendala berulang dengan argumen sama sudah dihentikan.", delta_text)
+
+    def test_successful_tool_rounds_do_not_trigger_failure_breaker(self):
+        def scripted(round_number, usage, calls):
+            usage.update(prompt_tokens=1, completion_tokens=1, total_tokens=2)
+            calls.append(self._tool_call(round_number))
+            return iter(())
+
+        events, _, execute, log_exception = self._run_manager(scripted, tool_result='{"ok": true}')
+        self.assertEqual(execute.call_count, MAX_TOOL_ROUNDS)
+        self.assertEqual(len(self.llm_message_snapshots), MAX_TOOL_ROUNDS)
+        self.assertTrue(all(tools is not None for tools in self.llm_tool_snapshots))
+        delta_text = "".join(
+            json.loads(ev[6:])["text"]
+            for ev in events
+            if ev.startswith("data: {") and json.loads(ev[6:]).get("type") == "delta"
+        )
+        self.assertIn("Batas langkah penggunaan tool tercapai", delta_text)
+        log_exception.assert_called_once()
+        self.assertEqual(log_exception.call_args.args[0], "AIOS Tool Loop Limit")
 
     def test_tool_context_error_stops_loop_with_safe_message(self):
         def scripted(round_number, usage, calls):
@@ -546,6 +640,7 @@ class TestTruncationMarker(IntegrationTestCase):
         self.manager = BaseManager({"key": "finance", "name": "Finance"})
         self.doc = MagicMock()
         self.llm_message_snapshots = []
+        self.llm_tool_snapshots = []
 
     def _restore_and_rollback(self):
         if getattr(self, "_cleaned_up", False):

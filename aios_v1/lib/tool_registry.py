@@ -500,6 +500,14 @@ def get_tools_schema_for_worker(
                     action_type_schema["enum"] = ["CREATE"]
                     action_type_schema["description"] = "Tamu hanya diizinkan membuat draf baru (CREATE)."
                     parameters["action_type"] = action_type_schema
+                if "doctype" in parameters:
+                    doctype_schema = dict(parameters["doctype"])
+                    doctype_schema["enum"] = ["Sales Order", "Quotation"]
+                    doctype_schema["description"] = (
+                        "Pilih 'Sales Order' untuk pesanan dengan pengiriman, "
+                        "dan 'Quotation' hanya untuk permintaan penawaran harga."
+                    )
+                    parameters["doctype"] = doctype_schema
                 parameters.pop("name", None)
                 if "name" in required:
                     required = [item for item in required if item != "name"]
