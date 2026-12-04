@@ -262,7 +262,7 @@ class TestConnectorLinking(IntegrationTestCase):
                 self.assertEqual(res_price.get("code"), "PRICE_NOT_ALLOWED")
 
     def test_guest_allowed_catalog_and_draft(self):
-        """7. Tamu diizinkan untuk Item, Item Price Standard Selling, draf CREATE party kosong, dan penunjuk waktu."""
+        """7. Tamu diizinkan untuk Item, Item Price Standard Selling, draf CREATE dengan customer_info wajib, dan penunjuk waktu."""
         frappe.set_user("Guest")
         ctx = {"user": "Guest", "branch": "sales", "worker_key": "manager"}
 
@@ -346,18 +346,27 @@ class TestConnectorLinking(IntegrationTestCase):
 
             with patch("aios_v1.lib.erpnext_action_drafts.create_draft") as mock_draft:
                 mock_draft.return_value = frappe._dict(name="DRAFT-001")
+                guest_cinfo = {
+                    "customer_type": "Individual",
+                    "customer_name": "Budi Pelanggan",
+                    "mobile_no": "082145678910",
+                    "address": "Jalan Merdeka No. 10, Bandung",
+                    "payment_method": "Cash",
+                }
                 step1_res = erpnext_action_draft_create(
                     action_type="CREATE",
                     doctype="Sales Order",
-                    data={"items": [{"item_code": catalog_item, "qty": 2}], "delivery_date": "2026-11-15"},
+                    data={"customer": "Budi Pelanggan", "items": [{"item_code": catalog_item, "qty": 2}], "delivery_date": "2026-11-15"},
                     reason="Order dari web chat",
+                    customer_info=guest_cinfo,
                 )
                 self.assertEqual(step1_res["status"], "CONFIRMATION_REQUIRED")
                 draft_res = erpnext_action_draft_create(
                     action_type="CREATE",
                     doctype="Sales Order",
-                    data={"items": [{"item_code": catalog_item, "qty": 2}], "delivery_date": "2026-11-15"},
+                    data={"customer": "Budi Pelanggan", "items": [{"item_code": catalog_item, "qty": 2}], "delivery_date": "2026-11-15"},
                     reason="Order dari web chat",
+                    customer_info=guest_cinfo,
                     confirmed=True,
                     confirmation_token=step1_res["confirmation_token"],
                 )

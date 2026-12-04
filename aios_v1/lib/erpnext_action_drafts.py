@@ -8,7 +8,7 @@ import re
 import uuid
 
 import frappe
-from frappe.utils import get_datetime, now_datetime
+from frappe.utils import add_days, get_datetime, getdate, now_datetime, nowdate
 
 from aios_v1.lib.draft_manager import (
     ALLOWED_DRAFT_DOCTYPES,
@@ -102,6 +102,14 @@ from aios_v1.lib.tool_registry import ai_tool, get_tool_context
             ),
             "required": False,
         },
+        "replace_draft_id": {
+            "type": "string",
+            "description": (
+                "Khusus revisi draf tamu dengan koreksi identitas (nama atau nomor HP) saat mengganti "
+                "pesanan sebelumnya: isi nomor DRF-... spesifik yang dipilih pelanggan untuk dibatalkan."
+            ),
+            "required": False,
+        },
         "is_separate_order": {
             "type": "boolean",
             "description": (
@@ -138,6 +146,7 @@ def erpnext_action_draft_create(
     name=None,
     customer_info=None,
     replace_pending_order: bool = False,
+    replace_draft_id: str = "",
     is_separate_order: bool = False,
     confirmed: bool = False,
     confirmation_token: str = "",
@@ -264,10 +273,16 @@ def erpnext_action_draft_create(
             "address": c_address,
             "contact_person": str(customer_info.get("contact_person") or "").strip(),
         }
+        if is_guest:
+            cinfo_err = _validate_guest_customer_info_values(validated_customer_info)
+            if cinfo_err:
+                return cinfo_err
 
     payload = {"doctype": doctype, "data": dict(data), "reason": reason or ""}
     if validated_customer_info:
         payload["customer_info"] = validated_customer_info
+    if is_guest and conv_id:
+        payload["source_conversation_id"] = conv_id
 
     channel_thread = getattr(frappe.local, "aios_channel_thread", None)
     if channel_thread:
@@ -356,6 +371,14 @@ def erpnext_action_draft_create(
             draft_data["taxes_and_charges"] = _resolve_sales_tax_template(company)
 
         validate_data_fields(target_meta, draft_data)
+        if is_guest and doctype in {"Sales Order", "Quotation"} and validated_customer_info is None:
+            return safe_error(
+                "STATUS: BELUM TERCATAT (BELUM ADA NOMOR DRAF). Data pelanggan wajib diisi lengkap "
+                "dari keterangan pelanggan (tipe pemesan, nama, nomor HP, alamat pengiriman"
+                + (", serta metode pembayaran tunai" if doctype == "Sales Order" else "")
+                + "). Tanyakan data diri yang belum lengkap kepada pelanggan terlebih dahulu.",
+                "CUSTOMER_INFO_REQUIRED",
+            )
         if target_meta.has_field("company"):
             draft_data["company"] = company
         if is_guest:
@@ -413,6 +436,29 @@ def erpnext_action_draft_create(
         })
     tool_context = get_tool_context()
     effective_is_separate_order = bool(is_separate_order)
+    clean_replace_draft_id = str(replace_draft_id or "").strip() if is_guest else ""
+    replace_target_info: dict | None = None
+    if is_guest and action_type == "CREATE" and doctype in {"Sales Order", "Quotation"}:
+        grounding_err = _validate_guest_customer_info_grounding(
+            doctype=doctype,
+            customer_info=validated_customer_info or {},
+            delivery_date=draft_data.get("delivery_date"),
+            conversation_id=conv_id or None,
+            guest_chat_id=guest_chat_id,
+        )
+        if grounding_err:
+            return grounding_err
+
+        replace_target_info, replace_err = _validate_guest_replace_draft_id(
+            replace_draft_id=clean_replace_draft_id,
+            replace_pending_order=bool(replace_pending_order),
+            guest_chat_id=guest_chat_id,
+            conversation_id=conv_id or None,
+            doctype=doctype,
+        )
+        if replace_err:
+            return replace_err
+
     if is_guest and guest_chat_id:
         dup_err = _check_guest_duplicate_pending_draft(
             guest_chat_id=guest_chat_id,
@@ -445,12 +491,17 @@ def erpnext_action_draft_create(
         draft_data = preview_data
         payload["data"] = draft_data
         guest_summary = _build_draft_summary(None, payload, action="approve")
+        if replace_target_info:
+            guest_summary["replaces_draft_id"] = replace_target_info["draft_id"]
+            guest_summary["replaces_customer_name"] = replace_target_info["customer_name"]
+            guest_summary["replaces_mobile_no"] = replace_target_info["mobile_no"]
         current_stored_action = {
             "action_type": action_type,
             "doctype": doctype,
             "payload": copy.deepcopy(payload),
             "reason": reason or "",
             "replace_pending_order": bool(replace_pending_order),
+            "replace_draft_id": clean_replace_draft_id,
             "is_separate_order": effective_is_separate_order,
         }
         halt_resp, replayed_action = _verify_or_issue_guest_create_confirmation(
@@ -463,6 +514,7 @@ def erpnext_action_draft_create(
             replace_pending_order=bool(replace_pending_order),
             is_separate_order=effective_is_separate_order,
             stored_action=current_stored_action,
+            replace_draft_id=clean_replace_draft_id,
         )
         if halt_resp:
             return halt_resp
@@ -480,6 +532,7 @@ def erpnext_action_draft_create(
             draft_data = dict(payload.get("data") or {})
             reason = str(replayed_action.get("reason") or "")
             replace_pending_order = bool(replayed_action.get("replace_pending_order"))
+            clean_replace_draft_id = str(replayed_action.get("replace_draft_id") or "").strip()
             effective_is_separate_order = bool(replayed_action.get("is_separate_order"))
             if guest_chat_id:
                 dup_replayed = _check_guest_duplicate_pending_draft(
@@ -553,7 +606,19 @@ def erpnext_action_draft_create(
     )
     superseded_drafts: list[str] = []
     if is_guest:
-        if bool(replace_pending_order) and guest_chat_id:
+        if bool(replace_pending_order) and clean_replace_draft_id:
+            superseded_drafts = _supersede_specific_guest_draft(
+                target_draft_id=clean_replace_draft_id,
+                new_draft_name=draft.name,
+                guest_chat_id=guest_chat_id,
+                conversation_id=conv_id or None,
+                target_doctype=doctype,
+            )
+            if superseded_drafts and guest_chat_id:
+                from aios_v1.lib.connector.notify import clear_order_notify_coalesce
+
+                clear_order_notify_coalesce(guest_chat_id)
+        elif bool(replace_pending_order) and guest_chat_id:
             superseded_drafts = _supersede_guest_pending_drafts(
                 guest_chat_id,
                 draft.name,
@@ -580,6 +645,13 @@ def erpnext_action_draft_create(
         "doctype": doctype,
         "message": "Draf tersimpan untuk ditinjau; dokumen ERPNext belum dibuat.",
     }
+    if is_guest:
+        active_pending_count, daily_quota_remaining = _get_guest_order_counts(
+            conversation_id=conv_id or None,
+            guest_chat_id=guest_chat_id,
+        )
+        response["active_pending_count"] = active_pending_count
+        response["daily_quota_remaining"] = daily_quota_remaining
     if superseded_drafts:
         response["superseded_drafts"] = superseded_drafts
     if action_type == "CREATE" and doctype in {"Sales Order", "Quotation"}:
@@ -754,6 +826,552 @@ def _validate_guest_stated_order_signals(
             "CUSTOMER_TYPE_NOT_STATED_BY_CUSTOMER",
         )
     return None
+
+
+_GUEST_PLACEHOLDER_PHRASES = (
+    "pelanggan umum",
+    "alamat pelanggan",
+    "customer umum",
+    "nama pelanggan",
+)
+_GUEST_PLACEHOLDER_EXACT = frozenset(
+    {
+        *_GUEST_PLACEHOLDER_PHRASES,
+        "contoh",
+        "nama lengkap",
+        "alamat lengkap",
+    }
+)
+_GUEST_DUMMY_MOBILE_CANONICAL = frozenset({"081234567890"})
+_GUEST_NAME_STOPWORDS = frozenset(
+    {"pt", "cv", "ud", "tbk", "pd", "fa", "bapak", "ibu", "pak", "bu", "kak", "kakak", "mas", "mbak", "mba", "sdr", "sdri", "bp"}
+)
+_GUEST_ADDRESS_STRUCTURAL_WORDS = frozenset({"jalan", "nomor", "gang", "blok", "komplek", "perumahan", "kavling", "kelurahan", "kecamatan", "kabupaten", "rt", "rw", "indonesia"})
+_GUEST_ADDRESS_ABBREV_MAP = {
+    "jl": "jalan",
+    "jln": "jalan",
+    "no": "nomor",
+    "nomer": "nomor",
+    "gg": "gang",
+    "komp": "komplek",
+    "kompl": "komplek",
+    "perum": "perumahan",
+    "kav": "kavling",
+    "kel": "kelurahan",
+    "kec": "kecamatan",
+    "kab": "kabupaten",
+    "bdg": "bandung",
+    "jkt": "jakarta",
+    "sby": "surabaya",
+    "smg": "semarang",
+    "jogja": "yogyakarta",
+    "yogya": "yogyakarta",
+    "yk": "yogyakarta",
+    "slo": "solo",
+    "mdn": "medan",
+    "mks": "makassar",
+    "dps": "denpasar",
+    "tgr": "tangerang",
+    "bks": "bekasi",
+    "dpk": "depok",
+    "bgr": "bogor",
+    "mlg": "malang",
+    "jakpus": "jakarta pusat",
+    "jaksel": "jakarta selatan",
+    "jakbar": "jakarta barat",
+    "jaktim": "jakarta timur",
+    "jakut": "jakarta utara",
+}
+_GUEST_CONCRETE_DATE_OR_OTHER_REL_RE = re.compile(
+    r"(?:"
+    r"\b\d{4}-\d{1,2}-\d{1,2}\b|"
+    r"\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b|"
+    r"\b(?:lusa|hari\s+ini|minggu\s+depan|pekan\s+depan|bulan\s+depan|tgl|tanggal|"
+    r"senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu|"
+    r"januari|februari|maret|april|mei|juni|juli|agustus|september|oktober|november|desember|"
+    r"jan|feb|mar|apr|jun|jul|agu|ags|sep|okt|nov|des)\b|"
+    r"\b\d+\s*(?:hari|minggu|pekan|bulan)\s*(?:lagi|ke\s*depan)\b"
+    r")",
+    re.IGNORECASE,
+)
+_GUEST_TOMORROW_ONLY_SIGNAL_RE = re.compile(
+    r"\b(?:secepatnya|asap|segera|besok|esok)\b",
+    re.IGNORECASE,
+)
+
+
+def _normalize_alpha_text(value: str) -> str:
+    cleaned = re.sub(r"[^a-z0-9]+", " ", str(value or "").lower())
+    return " ".join(cleaned.split())
+
+
+def _is_placeholder_text(value: str) -> bool:
+    norm = _normalize_alpha_text(value)
+    if not norm:
+        return True
+    if norm in _GUEST_PLACEHOLDER_EXACT:
+        return True
+    if any(phrase in norm for phrase in _GUEST_PLACEHOLDER_PHRASES):
+        return True
+    return bool(re.search(r"\bcontoh\b", norm))
+
+
+def _canonical_id_mobile(raw_mobile: str) -> str:
+    digits = re.sub(r"\D+", "", str(raw_mobile or ""))
+    if not digits:
+        return ""
+    if digits.startswith("62") and len(digits) >= 10:
+        return "0" + digits[2:]
+    if digits.startswith("8") and len(digits) >= 9:
+        return "0" + digits
+    return digits
+
+
+def _validate_guest_customer_info_values(customer_info: dict) -> dict | None:
+    """Task 1: Tolak frasa placeholder eksplisit dan format/dummy nomor HP tanpa deret berurutan."""
+    for label, field_key in (
+        ("nama pelanggan", "customer_name"),
+        ("nama kontak", "contact_person"),
+        ("alamat pengiriman", "address"),
+    ):
+        val = str(customer_info.get(field_key) or "").strip()
+        if val and _is_placeholder_text(val):
+            return safe_error(
+                f"STATUS: BELUM TERCATAT (BELUM ADA NOMOR DRAF). Nilai {label} tidak valid atau masih berupa contoh/placeholder. "
+                f"Tanyakan {label} yang sebenarnya kepada pelanggan.",
+                "PLACEHOLDER_CUSTOMER_INFO",
+            )
+
+    raw_mobile = str(customer_info.get("mobile_no") or "").strip()
+    digits = re.sub(r"\D+", "", raw_mobile)
+    if not (9 <= len(digits) <= 15):
+        return safe_error(
+            "STATUS: BELUM TERCATAT (BELUM ADA NOMOR DRAF). Nomor HP pelanggan harus terdiri dari 9 hingga 15 digit angka yang valid. "
+            "Minta pelanggan menyebutkan ulang nomor HP yang benar.",
+            "INVALID_MOBILE_NO",
+        )
+
+    canonical = _canonical_id_mobile(raw_mobile)
+    if len(set(digits)) == 1 or (
+        canonical.startswith("08") and len(canonical) > 2 and len(set(canonical[2:])) == 1
+    ) or (
+        canonical.startswith("0") and len(canonical) > 1 and len(set(canonical[1:])) == 1
+    ):
+        return safe_error(
+            "STATUS: BELUM TERCATAT (BELUM ADA NOMOR DRAF). Nomor HP tidak valid karena seluruh digit sama. "
+            "Minta pelanggan menyebutkan nomor HP aktif yang benar.",
+            "INVALID_MOBILE_NO",
+        )
+
+    if canonical in _GUEST_DUMMY_MOBILE_CANONICAL:
+        return safe_error(
+            "STATUS: BELUM TERCATAT (BELUM ADA NOMOR DRAF). Nomor HP masih berupa nomor contoh/placeholder. "
+            "Minta pelanggan menyebutkan nomor HP aktif yang sebenarnya.",
+            "PLACEHOLDER_CUSTOMER_INFO",
+        )
+    return None
+
+
+def _edit_distance(a: str, b: str, max_dist: int = 2) -> int:
+    if a == b:
+        return 0
+    if abs(len(a) - len(b)) > max_dist:
+        return max_dist + 1
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        curr = [i]
+        row_min = i
+        for j, cb in enumerate(b, 1):
+            cost = 0 if ca == cb else 1
+            val = min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
+            curr.append(val)
+            if val < row_min:
+                row_min = val
+        if row_min > max_dist:
+            return max_dist + 1
+        prev = curr
+    return prev[-1]
+
+
+def _token_matches_user_vocab(tok: str, user_tokens: set[str]) -> bool:
+    if tok in user_tokens:
+        return True
+    if len(tok) >= 4:
+        for ut in user_tokens:
+            if len(ut) >= 4 and (tok in ut or ut in tok):
+                return True
+            max_dist = 1 if len(tok) < 8 else 2
+            if len(ut) >= 4 and tok[0] == ut[0] and _edit_distance(tok, ut, max_dist=max_dist) <= max_dist:
+                return True
+    return False
+
+
+def _expand_address_tokens(text: str) -> list[str]:
+    norm = _normalize_alpha_text(text)
+    expanded: list[str] = []
+    for tok in norm.split():
+        mapped = _GUEST_ADDRESS_ABBREV_MAP.get(tok, tok)
+        expanded.extend(mapped.split())
+    return expanded
+
+
+def _conversation_all_user_messages(conversation_id: str | None) -> list[str]:
+    if not conversation_id or not frappe.db.exists("DocType", "AIOS Message"):
+        return []
+    rows = frappe.get_all(
+        "AIOS Message",
+        filters={"conversation": str(conversation_id), "role": "user"},
+        fields=["content"],
+        order_by="creation asc, name asc",
+        limit_page_length=200,
+    )
+    return [str(r.get("content") or "") for r in (rows or []) if str(r.get("content") or "").strip()]
+
+
+def _validate_guest_customer_info_grounding(
+    *,
+    doctype: str,
+    customer_info: dict,
+    delivery_date: str | None,
+    conversation_id: str | None,
+    guest_chat_id: str = "",
+) -> dict | None:
+    """Task 2: Grounding customer_info pada seluruh percakapan aktif; fail-closed bila conversation_id ada."""
+    if not conversation_id:
+        return None
+
+    all_user_msgs = _conversation_all_user_messages(conversation_id)
+    if not all_user_msgs:
+        return safe_error(
+            "STATUS: BELUM TERCATAT (BELUM ADA NOMOR DRAF). Data pelanggan belum ditemukan di percakapan ini. "
+            "Minta pelanggan menyebutkan nama, nomor HP, dan alamat pengiriman sebelum membuat draf.",
+            "CUSTOMER_DATA_NOT_STATED_BY_CUSTOMER",
+        )
+
+    combined_all = "\n".join(all_user_msgs)
+    compact_digit_stream = re.sub(r"[\s\-().+]+", "", combined_all)
+    user_plain_tokens = set(_normalize_alpha_text(combined_all).split())
+    user_addr_tokens = set(_expand_address_tokens(combined_all))
+
+    mismatched: list[str] = []
+
+    # 1. Nomor HP ternormalisasi (08/62/8) harus muncul sebagai deretan digit di percakapan aktif
+    c_mobile = str(customer_info.get("mobile_no") or "").strip()
+    canon_mobile = _canonical_id_mobile(c_mobile)
+    raw_digits = re.sub(r"\D+", "", c_mobile)
+    mobile_variants = {v for v in (raw_digits, canon_mobile) if v}
+    if canon_mobile.startswith("0") and len(canon_mobile) > 1:
+        mobile_variants.add("62" + canon_mobile[1:])
+        mobile_variants.add(canon_mobile[1:])
+    if not any(var in compact_digit_stream for var in mobile_variants):
+        mismatched.append("nomor HP")
+
+    # 2. Nama pemesan: minimal 1 token bermakna cocok (atau semua bila hanya kata pendek)
+    c_name = str(customer_info.get("customer_name") or "").strip()
+    name_tokens = _normalize_alpha_text(c_name).split()
+    meaningful_name_tokens = [t for t in name_tokens if t not in _GUEST_NAME_STOPWORDS] or name_tokens
+    if not meaningful_name_tokens or not any(
+        _token_matches_user_vocab(tok, user_plain_tokens) for tok in meaningful_name_tokens
+    ):
+        mismatched.append("nama pemesan")
+
+    # 3. Alamat pengiriman: minimal 1 token bermakna non-struktural cocok dengan normalisasi singkatan & typo
+    c_address = str(customer_info.get("address") or "").strip()
+    addr_tokens = _expand_address_tokens(c_address)
+    meaningful_addr_tokens = [
+        t for t in addr_tokens if t not in _GUEST_ADDRESS_STRUCTURAL_WORDS and (len(t) >= 2 or t.isdigit())
+    ] or addr_tokens
+    alpha_addr_tokens = [t for t in meaningful_addr_tokens if not t.isdigit()]
+    check_addr_tokens = alpha_addr_tokens or meaningful_addr_tokens
+    if not check_addr_tokens or not any(
+        _token_matches_user_vocab(tok, user_addr_tokens) for tok in check_addr_tokens
+    ):
+        mismatched.append("alamat pengiriman")
+
+    if mismatched:
+        joined_fields = ", ".join(mismatched)
+        return safe_error(
+            f"STATUS: BELUM TERCATAT (BELUM ADA NOMOR DRAF). Data {joined_fields} tidak cocok atau belum pernah "
+            f"disebutkan oleh pelanggan di percakapan ini. Minta pelanggan menyebutkan ulang {joined_fields} yang benar; "
+            "dilarang mengarang atau menebak data pelanggan.",
+            "CUSTOMER_DATA_MISMATCH",
+        )
+
+    # 4. Delivery date saat pelanggan hanya menyebut "secepatnya"/"besok"
+    if doctype == "Sales Order" and delivery_date:
+        current_msgs = _conversation_user_messages_since_current_order(conversation_id, guest_chat_id) or all_user_msgs
+        current_text = "\n".join(current_msgs)
+        has_concrete_or_other_rel = bool(_GUEST_CONCRETE_DATE_OR_OTHER_REL_RE.search(current_text))
+        has_tomorrow_only = bool(_GUEST_TOMORROW_ONLY_SIGNAL_RE.search(current_text))
+        if has_tomorrow_only and not has_concrete_or_other_rel:
+            tomorrow_iso = str(add_days(nowdate(), 1))
+            if str(delivery_date).strip() != tomorrow_iso:
+                return safe_error(
+                    f"STATUS: BELUM TERCATAT (BELUM ADA NOMOR DRAF). Pelanggan meminta pengiriman 'secepatnya'/'besok', "
+                    f"sehingga tanggal pengiriman harus memakai tanggal esok hari resmi server ({tomorrow_iso}).",
+                    "DELIVERY_DATE_MISMATCH",
+                )
+    return None
+
+
+def _resolve_conv_creation_dt(conversation_id: str | None):
+    if not conversation_id or not frappe.db.exists("AIOS Conversation", str(conversation_id)):
+        return None
+    val = frappe.db.get_value("AIOS Conversation", str(conversation_id), "creation")
+    return get_datetime(val) if val else None
+
+
+def _draft_belongs_to_guest_scope(
+    *,
+    doc_creation,
+    parsed_payload: dict,
+    guest_chat_id: str,
+    conversation_id: str | None,
+    conv_creation_dt=None,
+) -> bool:
+    if not isinstance(parsed_payload, dict) or not parsed_payload.get("created_by_guest"):
+        return False
+    chat_str = str(guest_chat_id or "").strip()
+    payload_chat = str(parsed_payload.get("source_telegram_chat_id") or "").strip()
+    if chat_str and payload_chat != chat_str:
+        return False
+    if not chat_str and payload_chat:
+        return False
+    if conversation_id:
+        payload_conv = str(parsed_payload.get("source_conversation_id") or "").strip()
+        if payload_conv:
+            return payload_conv == str(conversation_id)
+        if conv_creation_dt and doc_creation:
+            return get_datetime(doc_creation) >= conv_creation_dt
+    return True
+
+
+def _validate_guest_replace_draft_id(
+    *,
+    replace_draft_id: str,
+    replace_pending_order: bool,
+    guest_chat_id: str,
+    conversation_id: str | None,
+    doctype: str,
+) -> tuple[dict | None, dict | None]:
+    """Cara 5C: validasi kepemilikan & status replace_draft_id sebelum Langkah 1."""
+    clean_id = str(replace_draft_id or "").strip()
+    if not clean_id:
+        return None, None
+    if not replace_pending_order:
+        return None, safe_error(
+            "STATUS: BELUM TERCATAT (BELUM ADA NOMOR DRAF). Penggantian nomor draf tertentu hanya dapat dilakukan "
+            "bila pelanggan memang meminta mengganti pesanan sebelumnya.",
+            "REPLACE_FLAG_REQUIRED",
+        )
+    if not frappe.db.exists("Pending Action Draft", clean_id):
+        return None, safe_error(
+            f"STATUS: BELUM TERCATAT (BELUM ADA NOMOR DRAF). Nomor draf {clean_id} tidak ditemukan.",
+            "REPLACE_DRAFT_NOT_FOUND",
+        )
+    doc = frappe.get_doc("Pending Action Draft", clean_id)
+    if doc.status != "PENDING_APPROVAL":
+        return None, safe_error(
+            f"STATUS: BELUM TERCATAT (BELUM ADA NOMOR DRAF). Draf {clean_id} tidak berstatus menunggu persetujuan ({doc.status}).",
+            "REPLACE_DRAFT_STATUS_INVALID",
+        )
+    try:
+        parsed = json.loads(doc.payload or "{}")
+    except (TypeError, ValueError) as exc:
+        log_exception("erpnext_action_draft_create.replace_draft_parse", exc=exc, context=f"draft={clean_id}")
+        return None, safe_error("Data draf target penggantian tidak valid.", "REPLACE_DRAFT_INVALID")
+
+    conv_creation_dt = _resolve_conv_creation_dt(conversation_id)
+    if not _draft_belongs_to_guest_scope(
+        doc_creation=getattr(doc, "creation", None),
+        parsed_payload=parsed,
+        guest_chat_id=guest_chat_id,
+        conversation_id=conversation_id,
+        conv_creation_dt=conv_creation_dt,
+    ):
+        return None, safe_error(
+            f"STATUS: BELUM TERCATAT (BELUM ADA NOMOR DRAF). Draf {clean_id} bukan milik sesi percakapan ini.",
+            "REPLACE_DRAFT_FORBIDDEN",
+        )
+    if doctype and parsed.get("doctype") != doctype:
+        return None, safe_error(
+            f"STATUS: BELUM TERCATAT (BELUM ADA NOMOR DRAF). Jenis dokumen draf {clean_id} tidak sama.",
+            "REPLACE_DRAFT_DOCTYPE_MISMATCH",
+        )
+    cinfo = parsed.get("customer_info") if isinstance(parsed.get("customer_info"), dict) else {}
+    pdata = parsed.get("data") if isinstance(parsed.get("data"), dict) else {}
+    old_name = str(cinfo.get("customer_name") or pdata.get("customer") or pdata.get("party_name") or "-").strip()
+    old_mobile = str(cinfo.get("mobile_no") or pdata.get("contact_mobile") or "-").strip()
+    return {
+        "draft_id": clean_id,
+        "customer_name": old_name,
+        "mobile_no": old_mobile,
+    }, None
+
+
+def _supersede_specific_guest_draft(
+    *,
+    target_draft_id: str,
+    new_draft_name: str,
+    guest_chat_id: str,
+    conversation_id: str | None,
+    target_doctype: str,
+) -> list[str]:
+    """Cara 5C: batalkan tepat 1 draf target setelah Langkah 2 terkonfirmasi."""
+    clean_id = str(target_draft_id or "").strip()
+    if not clean_id or clean_id == new_draft_name or not frappe.db.exists("Pending Action Draft", clean_id):
+        return []
+    doc = frappe.get_doc("Pending Action Draft", clean_id)
+    if doc.status != "PENDING_APPROVAL":
+        return []
+    try:
+        parsed = json.loads(doc.payload or "{}")
+    except (TypeError, ValueError) as exc:
+        log_exception("erpnext_action_draft_create.supersede_specific_parse", exc=exc, context=f"draft={clean_id}")
+        return []
+    conv_creation_dt = _resolve_conv_creation_dt(conversation_id)
+    if not _draft_belongs_to_guest_scope(
+        doc_creation=getattr(doc, "creation", None),
+        parsed_payload=parsed,
+        guest_chat_id=guest_chat_id,
+        conversation_id=conversation_id,
+        conv_creation_dt=conv_creation_dt,
+    ):
+        return []
+    if target_doctype and parsed.get("doctype") != target_doctype:
+        return []
+
+    reason_text = f"Digantikan otomatis oleh draf baru {new_draft_name} atas revisi pelanggan"
+    now_dt = now_datetime()
+    frappe.db.sql(
+        """
+        update `tabPending Action Draft`
+        set status = 'REJECTED', rejection_reason = %s, modified = %s
+        where name = %s and status = 'PENDING_APPROVAL'
+        """,
+        (reason_text, now_dt, clean_id),
+    )
+    if frappe.db.exists("DocType", "Notification Log"):
+        frappe.db.sql(
+            """
+            update `tabNotification Log`
+            set `read` = 1
+            where type = 'AIOS Channel Alert'
+              and document_type = 'Pending Action Draft'
+              and document_name = %s
+              and `read` = 0
+            """,
+            (clean_id,),
+        )
+    return [clean_id]
+
+
+def _resolve_guest_chat_id_for_context(conversation_id: str | None, guest_chat_id: str | None = None) -> str:
+    chat_str = str(guest_chat_id or "").strip()
+    if chat_str:
+        return chat_str
+    channel_thread = getattr(frappe.local, "aios_channel_thread", None)
+    if channel_thread:
+        raw_cid = (
+            getattr(channel_thread, "external_thread_id", None)
+            or (channel_thread.get("external_thread_id") if isinstance(channel_thread, dict) else None)
+        )
+        if raw_cid:
+            return str(raw_cid).strip()
+    if conversation_id and frappe.db.exists("DocType", "AIOS Channel Thread"):
+        found = frappe.db.get_value(
+            "AIOS Channel Thread",
+            {"channel": "telegram", "conversation": str(conversation_id)},
+            "external_thread_id",
+        )
+        if found:
+            return str(found).strip()
+    return ""
+
+
+def _list_guest_scope_drafts(conversation_id: str | None, guest_chat_id: str = "") -> list[dict]:
+    if not frappe.db.exists("DocType", "Pending Action Draft"):
+        return []
+    eff_chat = _resolve_guest_chat_id_for_context(conversation_id, guest_chat_id)
+    conv_creation_dt = _resolve_conv_creation_dt(conversation_id)
+    rows = frappe.get_all(
+        "Pending Action Draft",
+        fields=["name", "status", "type", "payload", "creation"],
+        order_by="creation asc, name asc",
+        limit_page_length=100,
+    )
+    matched: list[dict] = []
+    for row in rows or []:
+        raw_payload = getattr(row, "payload", None)
+        if not raw_payload:
+            continue
+        try:
+            parsed = json.loads(raw_payload) if isinstance(raw_payload, str) else raw_payload
+        except (TypeError, ValueError) as exc:
+            log_exception("erpnext_action_drafts.state_parse", exc=exc, context=f"draft={row.name}")
+            continue
+        if not _draft_belongs_to_guest_scope(
+            doc_creation=getattr(row, "creation", None),
+            parsed_payload=parsed,
+            guest_chat_id=eff_chat,
+            conversation_id=conversation_id,
+            conv_creation_dt=conv_creation_dt,
+        ):
+            continue
+        matched.append({"row": row, "payload": parsed})
+    return matched
+
+
+def _get_guest_order_counts(conversation_id: str | None, guest_chat_id: str = "") -> tuple[int, int]:
+    from aios_v1.lib.connector.dispatch import (
+        GUEST_DRAFT_LIMIT_DAY,
+        _guest_draft_day_key,
+        _read_guest_draft_count,
+    )
+
+    eff_chat = _resolve_guest_chat_id_for_context(conversation_id, guest_chat_id)
+    drafts = _list_guest_scope_drafts(conversation_id, eff_chat)
+    active_pending = sum(1 for d in drafts if getattr(d["row"], "status", "") == "PENDING_APPROVAL")
+    used_today = _read_guest_draft_count(frappe.cache(), _guest_draft_day_key(eff_chat)) if eff_chat else 0
+    remaining = max(0, GUEST_DRAFT_LIMIT_DAY - used_today)
+    return active_pending, remaining
+
+
+def build_guest_server_order_state_block(conversation_id: str | None, guest_chat_id: str = "") -> str:
+    """Task 3: Susun blok status draf deterministik dari DB untuk disuntikkan tiap giliran tamu."""
+    from aios_v1.lib.connector.dispatch import GUEST_DRAFT_LIMIT_DAY
+
+    eff_chat = _resolve_guest_chat_id_for_context(conversation_id, guest_chat_id)
+    drafts = _list_guest_scope_drafts(conversation_id, eff_chat)
+    active_pending_count, daily_quota_remaining = _get_guest_order_counts(conversation_id, eff_chat)
+
+    lines = ["[SERVER_ORDER_STATE]"]
+    if drafts:
+        lines.append("Daftar draf pesanan resmi dari database pada percakapan ini:")
+        for item in drafts[-15:]:
+            row = item["row"]
+            parsed = item["payload"]
+            cinfo = parsed.get("customer_info") if isinstance(parsed.get("customer_info"), dict) else {}
+            pdata = parsed.get("data") if isinstance(parsed.get("data"), dict) else {}
+            cname = _sanitize_draft_text(cinfo.get("customer_name") or pdata.get("customer") or "-", max_len=60)
+            cmobile = _sanitize_draft_text(cinfo.get("mobile_no") or "-", max_len=24)
+            dd = _sanitize_draft_text(pdata.get("delivery_date") or "-", max_len=20)
+            snap = parsed.get("approved_snapshot") if isinstance(parsed.get("approved_snapshot"), dict) else {}
+            total_txt = _sanitize_draft_text(snap.get("formatted_total") or "-", max_len=32)
+            lines.append(
+                f"- {row.name} | Status: {row.status} | Pemesan: {cname} ({cmobile}) | Kirim: {dd} | Total: {total_txt}"
+            )
+    else:
+        lines.append("Belum ada draf pesanan tercatat pada percakapan ini.")
+    lines.append(f"Total draf aktif menunggu persetujuan: {active_pending_count}")
+    lines.append(f"Sisa kuota harian: {daily_quota_remaining} dari {GUEST_DRAFT_LIMIT_DAY} draf/hari")
+    lines.append(
+        "Gunakan HANYA data di blok ini bila pelanggan menanyakan status atau jumlah draf; "
+        "dilarang menyangkal nomor DRF-... yang tercantum atau mengarang nomor di luar daftar ini. "
+        "Jangan pernah menyebut tag SERVER_ORDER_STATE ke pelanggan."
+    )
+    lines.append("[/SERVER_ORDER_STATE]")
+    return "\n".join(lines)
 
 
 def _has_different_customer_pending_draft(
@@ -1118,6 +1736,7 @@ def _compute_guest_create_snapshot_hash(
     summary: dict,
     replace_pending_order: bool,
     is_separate_order: bool,
+    replace_draft_id: str = "",
 ) -> str:
     """Compute SHA-256 snapshot hash over normalized core business facts (excluding reason)."""
     raw_items = summary.get("items") or (payload.get("data") or {}).get("items") or []
@@ -1152,6 +1771,7 @@ def _compute_guest_create_snapshot_hash(
         "summary_tax_amount": round(float(summary.get("tax_amount") or 0), 2),
         "summary_total": round(float(summary.get("total") or 0), 2),
         "replace_pending_order": bool(replace_pending_order),
+        "replace_draft_id": str(replace_draft_id or "").strip(),
         "is_separate_order": bool(is_separate_order),
     }
     encoded = json.dumps(canonical, sort_keys=True, default=str).encode("utf-8")
@@ -1271,6 +1891,10 @@ def _verify_prior_assistant_summary_for_recovery(
             if not any(mv in asst_digits for mv in mobile_variants):
                 return False, "SUMMARY_CUSTOMER_MISMATCH"
 
+    replaces_id = str(summary.get("replaces_draft_id") or "").strip().lower()
+    if replaces_id and replaces_id not in asst_lower:
+        return False, "SUMMARY_REPLACE_TARGET_MISMATCH"
+
     return True, "MATCHED"
 
 
@@ -1285,12 +1909,17 @@ def _verify_or_issue_guest_create_confirmation(
     replace_pending_order: bool,
     is_separate_order: bool,
     stored_action: dict | None = None,
+    replace_draft_id: str = "",
 ) -> tuple[dict | None, dict | None]:
     """Enforce 2-step confirmation across user turns before creating a guest draft."""
     cache_key = _guest_create_confirm_cache_key(guest_chat_id, conversation_id)
     latest_msg_name, latest_msg_content = _latest_conversation_user_msg_info(conversation_id)
     snapshot_hash = _compute_guest_create_snapshot_hash(
-        payload, summary, replace_pending_order, is_separate_order
+        payload,
+        summary,
+        replace_pending_order,
+        is_separate_order,
+        replace_draft_id=replace_draft_id,
     )
     confirmed_flag = _parse_bool_flag(confirmed)
     tok = str(confirmation_token or "").strip()
@@ -1346,6 +1975,15 @@ def _verify_or_issue_guest_create_confirmation(
             json.dumps(challenge, default=str),
             expires_in_sec=_CONFIRM_TTL_SECONDS,
         )
+        replace_notice = ""
+        if summary.get("replaces_draft_id"):
+            replace_notice = (
+                f" PENTING: Draf baru ini akan MEMBATALKAN draf {summary['replaces_draft_id']} "
+                f"(atas nama {summary.get('replaces_customer_name') or '-'}, "
+                f"No. HP {summary.get('replaces_mobile_no') or '-'}). "
+                f"Sebutkan secara eksplisit dalam ringkasan bahwa draf {summary['replaces_draft_id']} "
+                "akan dibatalkan setelah pelanggan membalas 'Setuju' atau 'Ya'."
+            )
         return {
             "status": "CONFIRMATION_REQUIRED",
             "code": "CONFIRMATION_REQUIRED",
@@ -1361,6 +1999,7 @@ def _verify_or_issue_guest_create_confirmation(
                 "PPN 11%, Total, data pemesan, tanggal pengiriman, dan ketentuan pembayaran Cash) "
                 "kepada pelanggan lalu tunggu konfirmasi eksplisit ('Setuju' atau 'Ya') pada pesan berikutnya. "
                 "DILARANG menyatakan pesanan sudah tercatat sebelum nomor DRF-... terbit."
+                f"{replace_notice}"
             ),
         }
 

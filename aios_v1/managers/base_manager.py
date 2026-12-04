@@ -76,16 +76,67 @@ _INTERNAL_PROMPT_LEAK_MARKERS = (
     "DAFTAR SUB-AGENT / WORKER RESMI CABANG INI",
     "PEDOMAN IDENTITAS MANDIRI",
     "[UNTRUSTED_TOOL_DATA",
+    "[SERVER_ORDER_STATE",
     "[DELEGASI INTERNAL DARI AI MANAGER",
     "approve_draft",
     "reject_draft",
     "confirm_cash_payment",
     "list_pending_drafts",
     "replace_pending_order",
+    "replace_draft_id",
     "orchestrator_delegate_to_subagent",
     "cross_branch_consultation",
     "handoff_to_branch",
 )
+_GUEST_INTERNAL_TERM_REPLACEMENTS = (
+    (re.compile(r"\[/?SERVER_ORDER_STATE[^\]]*\]"), ""),
+    (re.compile(r"\bPending Action Draft\b", re.IGNORECASE), "draf pesanan"),
+    (re.compile(r"\bSales Order\b", re.IGNORECASE), "pesanan penjualan"),
+    (re.compile(r"\bQuotation\b", re.IGNORECASE), "penawaran harga"),
+    (re.compile(r"\berpnext_action_draft_create\b"), "pencatatan draf pesanan"),
+    (re.compile(r"\berpnext_doc_list\b"), "katalog produk"),
+    (re.compile(r"\berpnext_doc_get\b"), "detail produk"),
+    (re.compile(r"\berpnext_doctype_schema\b"), "info produk"),
+    (re.compile(r"\blist_pending_drafts\b"), "daftar draf"),
+    (re.compile(r"\bapprove_draft\b"), "persetujuan draf"),
+    (re.compile(r"\breject_draft\b"), "penolakan draf"),
+    (re.compile(r"\bconfirm_cash_payment\b"), "konfirmasi pembayaran tunai"),
+    (re.compile(r"\bcustomer_info\b"), "data pemesan"),
+    (re.compile(r"\bcustomer_type\b"), "tipe pemesan"),
+    (re.compile(r"\bcustomer_name\b"), "nama pemesan"),
+    (re.compile(r"\bcontact_person\b"), "nama kontak"),
+    (re.compile(r"\bmobile_no\b"), "nomor HP"),
+    (re.compile(r"\bpayment_method\b"), "metode pembayaran"),
+    (re.compile(r"\bdelivery_date\b"), "tanggal pengiriman"),
+    (re.compile(r"\bitem_code\b"), "kode produk"),
+    (re.compile(r"\breplace_pending_order\b"), "penggantian pesanan"),
+    (re.compile(r"\breplace_draft_id\b"), "nomor draf pengganti"),
+    (re.compile(r"\bis_separate_order\b"), "pesanan terpisah"),
+    (re.compile(r"\bconfirmation_token\b"), "kode konfirmasi"),
+    (re.compile(r"\bselling_price_list\b"), "daftar harga resmi"),
+    (re.compile(r"\btaxes_and_charges\b"), "pajak"),
+    (re.compile(r"\bparty_name\b"), "nama pemesan"),
+    (re.compile(r"\bquotation_to\b"), "tipe pemesan"),
+    (re.compile(r"\bcontact_mobile\b"), "nomor HP"),
+    (re.compile(r"\bcontact_display\b"), "nama kontak"),
+    (re.compile(r"\baddress_display\b"), "alamat pengiriman"),
+    (re.compile(r"\baction_type\b"), "jenis aksi"),
+    (re.compile(r"\bcreated_by_guest\b"), "pesanan pelanggan"),
+    (re.compile(r"\bsource_telegram_chat_id\b"), "percakapan"),
+    (re.compile(r"\bbase_rate\b"), "harga dasar"),
+    (re.compile(r"\bppn_11_per_unit\b"), "PPN 11%"),
+    (re.compile(r"\brate_with_ppn_11\b"), "harga setelah PPN"),
+)
+
+
+def sanitize_guest_internal_leaks(text: str) -> str:
+    """Bersihkan nama field teknis snake_case dan DocType internal dari keluaran tamu tanpa memblokir kata umum."""
+    if not text:
+        return ""
+    cleaned = str(text)
+    for pattern, repl in _GUEST_INTERNAL_TERM_REPLACEMENTS:
+        cleaned = pattern.sub(repl, cleaned)
+    return re.sub(r"[ \t]{2,}", " ", cleaned)
 _PROMPT_STRUCTURE_TERMS = (
     "identitas & peran",
     "aturan identitas",
@@ -1156,6 +1207,12 @@ class BaseManager:
             )
 
         system_sections = [system_prompt, active_directive]
+        if user == "Guest":
+            from aios_v1.lib.erpnext_action_drafts import build_guest_server_order_state_block
+
+            order_state_block = build_guest_server_order_state_block(str(conversation_id))
+            if order_state_block:
+                system_sections.append(order_state_block)
         if attachments:
             if not isinstance(attachments, list) or not all(isinstance(item, dict) for item in attachments):
                 log_exception("AIOS Attachments", context="attachments bukan list of dict; metadata diabaikan")
@@ -1215,10 +1272,11 @@ class BaseManager:
             turn_usage = {}
             turn_tool_calls = []
             buffer_full = _is_prompt_probe(user_message)
-            holdback = max(len(m) for m in _INTERNAL_PROMPT_LEAK_MARKERS) + 8
+            holdback = max(48, max(len(m) for m in _INTERNAL_PROMPT_LEAK_MARKERS) + 8)
             turn_buf = ""
             pending_buf = ""
             leak_blocked = False
+            is_guest_stream = (user == "Guest")
 
             for delta in chat_stream(llm_messages, usage=turn_usage, tools=tool_schemas, tool_calls=turn_tool_calls):
                 if _is_stopped():
@@ -1231,6 +1289,8 @@ class BaseManager:
                 if buffer_full:
                     continue
                 pending_buf += delta
+                if is_guest_stream:
+                    pending_buf = sanitize_guest_internal_leaks(pending_buf) if len(pending_buf) > holdback else pending_buf
                 if len(pending_buf) > holdback:
                     safe_chunk = pending_buf[:-holdback]
                     pending_buf = pending_buf[-holdback:]
@@ -1243,11 +1303,13 @@ class BaseManager:
                     full_reply = _SAFE_PROMPT_REFUSAL
                     yield f"data: {json.dumps({'type': 'delta', 'text': _SAFE_PROMPT_REFUSAL})}\n\n"
                 elif buffer_full and turn_buf:
-                    full_reply += turn_buf
-                    yield f"data: {json.dumps({'type': 'delta', 'text': turn_buf})}\n\n"
+                    out_buf = sanitize_guest_internal_leaks(turn_buf) if is_guest_stream else turn_buf
+                    full_reply += out_buf
+                    yield f"data: {json.dumps({'type': 'delta', 'text': out_buf})}\n\n"
                 elif pending_buf:
-                    full_reply += pending_buf
-                    yield f"data: {json.dumps({'type': 'delta', 'text': pending_buf})}\n\n"
+                    out_buf = sanitize_guest_internal_leaks(pending_buf) if is_guest_stream else pending_buf
+                    full_reply += out_buf
+                    yield f"data: {json.dumps({'type': 'delta', 'text': out_buf})}\n\n"
 
             failed = failed or bool(turn_usage.get("failed"))
             # Reset per turn: `length` pada turn tool-call tidak boleh membocor

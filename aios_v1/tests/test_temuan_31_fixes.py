@@ -160,7 +160,7 @@ class TestTemuan31Fixes(IntegrationTestCase):
     # --- C1: Panggilan pertama / confirmed=True di giliran sama tidak membuat draf & tidak tambah kuota ---
 
     def test_c1_first_call_and_same_turn_confirmed_never_create_draft_or_increment_quota(self):
-        self._add_user_msg("Pesan 1 pcs layanan atas nama perorangan Tenten, HP 08987654321, besok")
+        self._add_user_msg("Pesan 1 pcs layanan atas nama perorangan Tenten, HP 08987654321, Jl. Sukaduku No 25 Solo, besok")
 
         res1 = self._exec_guest(self._base_create_args())
         self.assertEqual(res1.get("status"), "CONFIRMATION_REQUIRED")
@@ -185,7 +185,7 @@ class TestTemuan31Fixes(IntegrationTestCase):
     # --- C2: Balasan eksplisit di giliran baru membuat tepat 1 draf & menghapus tantangan ---
 
     def test_c2_explicit_reply_next_turn_creates_draft_and_consumes_challenge(self):
-        self._add_user_msg("Pesan 1 pcs atas nama perorangan Tenten, HP 08987654321, kirim besok")
+        self._add_user_msg("Pesan 1 pcs atas nama perorangan Tenten, HP 08987654321, Jl. Sukaduku No 25 Solo, kirim besok")
 
         step1 = self._exec_guest(self._base_create_args())
         self.assertEqual(step1.get("status"), "CONFIRMATION_REQUIRED")
@@ -211,7 +211,7 @@ class TestTemuan31Fixes(IntegrationTestCase):
         self.assertEqual(_current_guest_draft_count(CHAT_ID), 1)
 
     def test_c2_expired_challenge_issues_new_challenge_without_creating_draft(self):
-        self._add_user_msg("Pesan 1 pcs perorangan Tenten, kirim besok")
+        self._add_user_msg("Pesan 1 pcs perorangan Tenten, HP 08987654321, Jl. Sukaduku No 25 Solo, kirim besok")
         step1 = self._exec_guest(self._base_create_args())
         self.assertEqual(step1.get("status"), "CONFIRMATION_REQUIRED")
 
@@ -238,7 +238,7 @@ class TestTemuan31Fixes(IntegrationTestCase):
         self.assertEqual(_current_guest_draft_count(CHAT_ID), 0)
 
         # 2) Buat ringkasan valid, lalu uji balasan non-eksplisit ("Hoohh"), pertanyaan, dan penolakan
-        self._add_user_msg("Pesan 1 pcs perorangan Tenten, kirim besok")
+        self._add_user_msg("Pesan 1 pcs perorangan Tenten, HP 08987654321, Jl. Sukaduku No 25 Solo, kirim besok")
         step1 = self._exec_guest(self._base_create_args())
         self.assertEqual(step1.get("status"), "CONFIRMATION_REQUIRED")
 
@@ -304,7 +304,7 @@ class TestTemuan31Fixes(IntegrationTestCase):
 
     def test_c6_different_customer_auto_separate_but_still_requires_two_step_confirmation(self):
         # Buat draf pertama untuk Tenten (2 langkah)
-        self._add_user_msg("Pesan 1 pcs perorangan Tenten, kirim besok")
+        self._add_user_msg("Pesan 1 pcs perorangan Tenten, HP 08987654321, Jl. Sukaduku No 25 Solo, kirim besok")
         s1 = self._exec_guest(self._base_create_args("Tenten", "08987654321"))
         self.assertEqual(s1.get("status"), "CONFIRMATION_REQUIRED")
         self._add_user_msg("Setuju")
@@ -317,7 +317,7 @@ class TestTemuan31Fixes(IntegrationTestCase):
         self.assertEqual(blocked_shishi.get("code"), "DELIVERY_DATE_NOT_STATED_BY_CUSTOMER")
 
         # Setelah Shishi sebut tanggal & tipe, tetap wajib Langkah 1 dulu sebelum draf tercipta
-        self._add_user_msg("Perorangan, kirim besok")
+        self._add_user_msg("Perorangan, HP 081324658709, Jl. Srikandi No 22 Surabaya, kirim besok")
         shishi_s1 = self._exec_guest(self._base_create_args("Shishi", "081324658709"))
         self.assertEqual(shishi_s1.get("status"), "CONFIRMATION_REQUIRED")
 
@@ -364,7 +364,10 @@ class TestTemuan31Fixes(IntegrationTestCase):
     def test_live_fix_a_reason_changed_between_turns_still_creates_single_draft(self):
         from aios_v1.lib.erpnext_action_drafts import _guest_create_confirm_cache_key
 
-        self._add_user_msg("Pesan 1 pcs perorangan Asha, HP 084373123567, kirim 2026-12-09")
+        d1_date = add_days(nowdate(), 1)
+        d2_date = add_days(nowdate(), 2)
+        d3_date = add_days(nowdate(), 3)
+        self._add_user_msg(f"Pesan 1 pcs perorangan Asha, HP 084373123567, Jl. Sukaduku No 25 Solo, kirim {d1_date}")
         step1 = self._exec_guest(
             self._base_create_args(
                 "Asha",
@@ -392,14 +395,14 @@ class TestTemuan31Fixes(IntegrationTestCase):
 
         # Uji Desain A+: saat user balas "Setuju" murni namun model drift qty (1 -> 2),
         # server mengabaikan drift model dan mengeksekusi stored_action Langkah 1 (qty=1) tanpa Snapshot Changed.
-        self._add_user_msg("Pesan lagi 1 pcs perorangan Asha, kirim 2026-12-10")
+        self._add_user_msg(f"Pesan lagi 1 pcs perorangan Asha, HP 084373123567, Jl. Sukaduku No 25 Solo, kirim {d2_date}")
         args_second = self._base_create_args("Asha", "084373123567", reason="Pesanan kedua Asha")
-        args_second["data"]["delivery_date"] = add_days(nowdate(), 2)
+        args_second["data"]["delivery_date"] = d2_date
         s1 = self._exec_guest(args_second)
         self.assertEqual(s1.get("status"), "CONFIRMATION_REQUIRED")
         self._add_user_msg("Setuju")
         changed_args = self._base_create_args("Asha", "084373123567", reason="Pesanan kedua Asha", confirmed=True)
-        changed_args["data"]["delivery_date"] = add_days(nowdate(), 2)
+        changed_args["data"]["delivery_date"] = d2_date
         changed_args["data"]["items"][0]["qty"] = 2
         with patch("aios_v1.lib.erpnext_action_drafts.log_exception") as mock_log:
             replayed = self._exec_guest(changed_args)
@@ -412,14 +415,14 @@ class TestTemuan31Fixes(IntegrationTestCase):
         )
 
         # Sebaliknya, jika user mengirim pesan revisi ("Setuju, tapi ubah jadi 2 unit"), wajib challenge baru
-        self._add_user_msg("Pesan lagi 1 pcs perorangan Asha, kirim 2026-12-11")
+        self._add_user_msg(f"Pesan lagi 1 pcs perorangan Asha, HP 084373123567, Jl. Sukaduku No 25 Solo, kirim {d3_date}")
         args_third = self._base_create_args("Asha", "084373123567", reason="Pesanan ketiga Asha")
-        args_third["data"]["delivery_date"] = add_days(nowdate(), 3)
+        args_third["data"]["delivery_date"] = d3_date
         s_rev1 = self._exec_guest(args_third)
         self.assertEqual(s_rev1.get("status"), "CONFIRMATION_REQUIRED")
         self._add_user_msg("Setuju, tapi ubah jadi 2 unit")
         rev_args = self._base_create_args("Asha", "084373123567", reason="Revisi jadi 2", confirmed=True)
-        rev_args["data"]["delivery_date"] = add_days(nowdate(), 3)
+        rev_args["data"]["delivery_date"] = d3_date
         rev_args["data"]["items"][0]["qty"] = 2
         rev_resp = self._exec_guest(rev_args)
         self.assertEqual(rev_resp.get("status"), "CONFIRMATION_REQUIRED")
@@ -428,7 +431,7 @@ class TestTemuan31Fixes(IntegrationTestCase):
         from aios_v1.lib.erpnext_action_drafts import _guest_create_confirm_cache_key
 
         router_code = self._ensure_router_catalog_item()
-        self._add_user_msg("Aku mau router, perorangan Asha, HP 084373123567, kirim 2026-12-09")
+        self._add_user_msg("Aku mau router, perorangan Asha, HP 084373123567, Jl. Sukaduku No 25 Solo, kirim besok")
 
         for wrong_code in ("RTR-ENT-02", "ROUTER-ENT-01", "ITM-00002"):
             args = self._base_create_args("Asha", "084373123567")
@@ -445,7 +448,7 @@ class TestTemuan31Fixes(IntegrationTestCase):
             self.assertEqual(_current_guest_draft_count(CHAT_ID), 0)
 
     def test_live_fix_c_hooh_and_hoohh_never_create_draft(self):
-        self._add_user_msg("Pesan 1 pcs perorangan Asha, kirim besok")
+        self._add_user_msg("Pesan 1 pcs perorangan Asha, HP 084373123567, Jl. Sukaduku No 25 Solo, kirim besok")
         step1 = self._exec_guest(self._base_create_args("Asha", "084373123567"))
         self.assertEqual(step1.get("status"), "CONFIRMATION_REQUIRED")
 
@@ -459,7 +462,7 @@ class TestTemuan31Fixes(IntegrationTestCase):
         from aios_v1.lib.erpnext_action_drafts import _guest_create_confirm_cache_key
 
         router_code = self._ensure_router_catalog_item()
-        self._add_user_msg("Aku mau router perorangan Asha, kirim 2026-12-09")
+        self._add_user_msg("Aku mau router perorangan Asha, HP 084373123567, Jl. Sukaduku No 25 Solo, kirim besok")
         args = self._base_create_args("Asha", "084373123567")
         args["data"]["items"] = [{"item_code": router_code, "qty": 1}]
         step1 = self._exec_guest(args)
@@ -477,7 +480,7 @@ class TestTemuan31Fixes(IntegrationTestCase):
     def test_live_fix_e_unexecuted_gate_responses_carry_belum_tercatat_status_and_official_item_code(self):
         from aios_v1.shared.guest_persona import GUEST_ACTIVE_DIRECTIVE, GUEST_CS_PERSONA
 
-        self._add_user_msg("Pesan 1 pcs perorangan Asha, kirim besok")
+        self._add_user_msg("Pesan 1 pcs perorangan Asha, HP 084373123567, Jl. Sukaduku No 25 Solo, kirim besok")
         s1 = self._exec_guest(self._base_create_args("Asha", "084373123567"))
         self.assertIn("STATUS: BELUM TERCATAT", s1.get("message", ""))
         self.assertNotIn(self.item_code, s1.get("message", ""))

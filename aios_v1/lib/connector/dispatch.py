@@ -121,6 +121,13 @@ def _strip_inline_markdown(line: str) -> str:
     return line
 
 
+def sanitize_guest_telegram_reply(text: str) -> str:
+    """Sanitasi keluaran AI untuk tamu Telegram agar nama field/DocType internal tidak bocor."""
+    from aios_v1.managers.base_manager import sanitize_guest_internal_leaks
+
+    return sanitize_guest_internal_leaks(text)
+
+
 def format_telegram_plain_text(text: str) -> str:
     """Convert AI markdown output into clean plain text for Telegram without dropping content."""
     if not text:
@@ -688,6 +695,8 @@ def process_message(update: dict) -> dict:
             doc.insert(ignore_permissions=True)
             frappe.db.commit()
 
+        if effective_user == "Guest":
+            reply = sanitize_guest_telegram_reply(reply)
         plain_reply = format_telegram_plain_text(reply)
         for bubble in split_telegram_bubbles(plain_reply):
             telegram_client.send_message(chat_id, bubble)

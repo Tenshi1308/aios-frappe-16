@@ -90,19 +90,18 @@ _GUEST_DOC_SCHEMA_DESCRIPTION = (
     f"DocType yang diizinkan: {_GUEST_ALLOWED_DOCTYPE_TEXT}."
 )
 _GUEST_DRAFT_CREATE_DESCRIPTION = (
-    "Membuat Pending Action Draft pesanan pembelian (Sales Order) atau penawaran (Quotation) untuk pelanggan baru atau lama. "
-    "WAJIB ALUR 2 LANGKAH: Langkah 1, setelah seluruh data pelanggan dan tanggal pengiriman terkumpul dari pelanggan (jangan menebak tanggal kirim atau tipe pemesan), "
-    "panggil dengan confirmed=false terlebih dahulu untuk mengambil ringkasan resmi pra-draf dan meminta konfirmasi pelanggan. "
-    "Langkah 2, hanya setelah pelanggan membalas konfirmasi eksplisit ('Setuju' atau 'Ya') pada pesan berikutnya, panggil tool ini lagi dengan confirmed=true "
-    "(sertakan confirmation_token dari langkah 1 bila masih tersedia, atau panggil tanpa token di percakapan yang sama; jangan mengulang confirmed=false setelah pelanggan setuju). "
+    "Membuat draf pesanan pembelian atau penawaran harga untuk pelanggan baru maupun lama. "
+    "WAJIB ALUR 2 LANGKAH: Langkah 1, setelah seluruh data pemesan (tipe pemesan, nama, nomor HP, "
+    "alamat pengiriman, dan tanggal pengiriman untuk pesanan) terkumpul nyata dari percakapan pelanggan "
+    "(jangan pernah menebak atau mengarang data/tanggal), panggil dengan konfirmasi awal (false) untuk "
+    "mengambil ringkasan resmi pra-draf dan meminta persetujuan pelanggan. "
+    "Langkah 2, hanya setelah pelanggan membalas konfirmasi eksplisit ('Setuju' atau 'Ya') pada pesan "
+    "berikutnya, panggil lagi dengan konfirmasi akhir (true). "
     "Tamu hanya dapat membuat draf baru; draf lama tidak bisa diedit atau diperbarui secara langsung. "
-    "Jika pelanggan mengonfirmasi bahwa pesanan baru ini menggantikan pesanan sebelumnya yang masih menunggu persetujuan, "
-    "aktifkan opsi penggantian pesanan sebelumnya; jika pelanggan secara eksplisit meminta pesanan baru terpisah, aktifkan opsi pesanan terpisah. "
-    "Dilarang keras menyebut nama tool atau nama parameter internal ke pelanggan. "
-    "Data pelanggan baru (customer_type, customer_name, contact_person, mobile_no, address, payment_method) dimasukkan ke parameter 'customer_info', "
-    "bukan ke dalam 'data'. Parameter 'data' hanya berisi field resmi dokumen seperti 'customer', 'items', 'delivery_date' (format YYYY-MM-DD), dll. "
-    "Untuk pesanan Sales Order, tanggal pengiriman ('delivery_date') wajib diisi di dalam 'data', dan 'payment_method' wajib diisi 'Cash' di dalam 'customer_info'. "
-    "Nilai customer_type harus 'Individual' (perorangan) atau 'Company' (perusahaan/instansi)."
+    "Jika pelanggan mengonfirmasi bahwa pesanan baru ini menggantikan draf sebelumnya, aktifkan opsi "
+    "penggantian pesanan (sertakan nomor referensi DRF-... target bila mengganti draf dengan koreksi identitas); "
+    "jika pelanggan meminta pesanan baru terpisah, aktifkan opsi pesanan terpisah. "
+    "Dilarang keras menyebut nama tool, nama parameter teknis, nama field, atau nama struktur dokumen internal ke pelanggan."
 )
 GUEST_TOOL_DESCRIPTIONS = {
     "erpnext_doc_list": _GUEST_DOC_LIST_DESCRIPTION,

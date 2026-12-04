@@ -1378,10 +1378,10 @@ class TestGuestDraftCustomerCreation(IntegrationTestCase):
                 # Before confirmation, no draft created yet
                 self.assertEqual(len(created_draft_ids), 0)
 
-                # Turn 3 (single confirmation)
+                # Turn 3 (single pure confirmation aligned with 5cfbc17)
                 turn_idx["n"] = 2
                 tool_round["n"] = 0
-                list(sales_mgr.handle_stream("Ya, setuju Cash, buatkan drafnya", conversation_id=conv_id, user="Guest"))
+                list(sales_mgr.handle_stream("Ya, setuju", conversation_id=conv_id, user="Guest"))
 
             # Verify prompt enforcement across turns
             self.assertEqual(len(captured_prompts), 3)

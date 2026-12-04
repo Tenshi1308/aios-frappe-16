@@ -204,7 +204,7 @@ class TestLoopKonfirmasiFixes(IntegrationTestCase):
 
     def test_s1_to_s4_and_gate_trace(self):
         # S1: Protokol normal 2 langkah -> DRF terbit
-        self._add_msg("user", "Pesan 1 unit perorangan Asha, HP 082512641622, kirim besok")
+        self._add_msg("user", "Pesan 1 unit perorangan Asha, HP 082512641622, Jl madyo no 22 Jogja, kirim besok")
         s1_step1 = self._exec_guest(self._base_args(confirmed=False))
         self.assertEqual(s1_step1.get("status"), "CONFIRMATION_REQUIRED")
         tok = s1_step1["confirmation_token"]
@@ -261,7 +261,7 @@ class TestLoopKonfirmasiFixes(IntegrationTestCase):
 
     def test_real_loop_recovery_when_step1_skipped_and_guards_preserved(self):
         # Model lupa memanggil Step 1, langsung menulis ringkasan lengkap ke pelanggan
-        self._add_msg("user", "Mau pesan 2 unit perorangan Asha, HP 082512641622, kirim besok")
+        self._add_msg("user", "Mau pesan 2 unit perorangan Asha, HP 082512641622, Jl madyo no 22 Jogja, kirim besok")
         self._add_msg("worker", self._format_summary_text(qty=2))
 
         # 1) Jawaban tidak eksplisit meski ada ringkasan asisten -> tetap DITOLAK
@@ -296,7 +296,7 @@ class TestLoopKonfirmasiFixes(IntegrationTestCase):
 
     def test_expired_challenge_behavior_with_and_without_summary(self):
         # Tanpa ringkasan asisten, challenge kedaluwarsa -> terbitkan challenge baru, tidak bikin draf
-        self._add_msg("user", "Pesan 1 unit perorangan Asha, kirim besok")
+        self._add_msg("user", "Pesan 1 unit perorangan Asha, HP 082512641622, Jl madyo no 22 Jogja, kirim besok")
         s1 = self._exec_guest(self._base_args(qty=1, confirmed=False))
         self.assertEqual(s1.get("status"), "CONFIRMATION_REQUIRED")
         frappe.cache().delete_value(_guest_create_confirm_cache_key(CHAT_ID, self.conversation_id))
