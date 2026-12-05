@@ -3,9 +3,11 @@ import time
 from copy import deepcopy
 from urllib.parse import urlparse
 
-import requests
 import frappe
+import requests
+
 from aios_v1.lib.error_utils import log_exception
+
 
 def get_llm_config():
     setting = frappe.get_single("AIOS Setting")
@@ -184,8 +186,15 @@ def chat_stream(messages, max_tokens=None, temperature=None, timeout=None, usage
     yield "Mohon maaf, server AI memerlukan waktu lebih lama dari biasanya. Silakan coba ajukan pertanyaan kembali."
 
 
-def chat_completion(messages, max_tokens=None, temperature=None, timeout=None) -> str:
-    """One-shot non-streaming completion untuk tugas internal seperti compaction/summarization."""
+def chat_completion(
+    messages,
+    max_tokens=None,
+    temperature=None,
+    timeout=None,
+    response_format: dict | None = None,
+    usage: dict | None = None,
+) -> str:
+    """One-shot non-streaming completion untuk tugas internal seperti compaction/summarization/ekstraksi."""
     cfg = get_llm_config()
     meta = frappe.get_meta("AIOS Setting")
     meta_default_tokens = int(meta.get_field("default_max_tokens").default)
@@ -194,6 +203,9 @@ def chat_completion(messages, max_tokens=None, temperature=None, timeout=None) -
         if max_tokens is not None
         else (cfg.get("default_max_tokens") or meta_default_tokens)
     )
+    if usage is not None:
+        usage["provider"] = urlparse(cfg["base_url"]).netloc or ""
+        usage["model"] = cfg["model"]
     req_timeout = timeout if timeout is not None else cfg["timeout"]
     url = f"{cfg['base_url']}/chat/completions"
     headers = {
@@ -207,6 +219,8 @@ def chat_completion(messages, max_tokens=None, temperature=None, timeout=None) -
         "temperature": temperature if temperature is not None else cfg["temperature"],
         "stream": False,
     }
+    if isinstance(response_format, dict) and response_format:
+        payload["response_format"] = response_format
     max_attempts = 2
     for attempt in range(1, max_attempts + 1):
         try:
@@ -214,6 +228,8 @@ def chat_completion(messages, max_tokens=None, temperature=None, timeout=None) -
             if not res.ok:
                 raise Exception(f"HTTP {res.status_code}: {res.text[:200]}")
             data = res.json()
+            if usage is not None and isinstance(data.get("usage"), dict):
+                usage.update(data["usage"])
             choices = data.get("choices") or []
             if not choices:
                 return ""
@@ -224,4 +240,6 @@ def chat_completion(messages, max_tokens=None, temperature=None, timeout=None) -
             if attempt < max_attempts:
                 time.sleep(1)
                 continue
+    if usage is not None:
+        usage["failed"] = True
     return ""

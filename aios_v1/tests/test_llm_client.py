@@ -1,9 +1,11 @@
 import unittest
-from unittest.mock import patch, MagicMock
-from aios_v1.lib.llm_client import chat_stream, get_llm_config
+from unittest.mock import MagicMock, patch
+
+from aios_v1.lib.llm_client import chat_completion, chat_stream, get_llm_config
+
 
 class TestLLMClient(unittest.TestCase):
-    
+
     @unittest.skip("target #7: mengharap fallback hardcoded yang dihapus di 5016ad9")
     @patch('aios_v1.lib.llm_client.frappe.get_single')
     def test_get_llm_config_fallback(self, mock_get_single):
@@ -29,21 +31,21 @@ class TestLLMClient(unittest.TestCase):
         # Mock requests.post response
         mock_response = MagicMock()
         mock_response.ok = True
-        
+
         # Simulate Server-Sent Events (SSE) stream
         def iter_lines(decode_unicode=True):
             yield b'data: {"choices": [{"delta": {"content": "Halo"}}]}'
             yield b'data: {"choices": [{"delta": {"content": " Dunia!"}}]}'
             yield b'data: [DONE]'
-        
+
         mock_response.iter_lines = iter_lines
         mock_post.return_value = mock_response
 
         messages = [{"role": "user", "content": "Tes 123"}]
-        
+
         # Collect the streamed outputs
         result = "".join(list(chat_stream(messages)))
-        
+
         self.assertEqual(result, "Halo Dunia!")
 
     @patch('aios_v1.lib.llm_client.requests.post')
@@ -206,14 +208,14 @@ class TestLLMClient(unittest.TestCase):
             "temperature": 0.5,
             "timeout": 10
         }
-        
+
         # Simulate network or API error
         mock_post.side_effect = Exception("Connection Timeout")
-        
+
         messages = [{"role": "user", "content": "Tes 123"}]
         usage = {}
         result = list(chat_stream(messages, usage=usage))
-        
+
         # Pesan aman ke pengguna; detail error hanya di Error Log.
         self.assertEqual(len(result), 1)
         self.assertIn("Mohon maaf", result[0])
@@ -521,3 +523,69 @@ class TestLLMClient(unittest.TestCase):
         yielded = "".join(list(chat_stream([{"role": "user", "content": "Tes"}], usage=usage)))
         self.assertEqual(yielded, "OK")
         self.assertEqual(usage.get("reasoning_content"), "bersih_attempt_2")
+
+    @patch("aios_v1.lib.llm_client.requests.post")
+    @patch("aios_v1.lib.llm_client.get_llm_config")
+    def test_chat_completion_forwards_response_format_and_captures_usage(self, mock_get_config, mock_post):
+        mock_get_config.return_value = {
+            "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+            "api_key": "mock_key",
+            "model": "gemini-3.5-flash-lite",
+            "temperature": 0.2,
+            "default_max_tokens": 4096,
+            "timeout": 10,
+        }
+        mock_response = MagicMock()
+        mock_response.ok = True
+        mock_response.json.return_value = {
+            "choices": [{"message": {"content": '{"intent": "order"}'}}],
+            "usage": {"prompt_tokens": 11, "completion_tokens": 5, "total_tokens": 16},
+        }
+        mock_post.return_value = mock_response
+
+        rf = {"type": "json_schema", "json_schema": {"name": "guest_turn", "strict": True, "schema": {"type": "object"}}}
+        usage = {}
+        result = chat_completion(
+            [{"role": "user", "content": "Halo"}],
+            temperature=0.0,
+            response_format=rf,
+            usage=usage,
+        )
+
+        self.assertEqual(result, '{"intent": "order"}')
+        self.assertEqual(mock_post.call_args.kwargs["json"]["response_format"], rf)
+        self.assertEqual(usage["provider"], "generativelanguage.googleapis.com")
+        self.assertEqual(usage["model"], "gemini-3.5-flash-lite")
+        self.assertEqual(usage["prompt_tokens"], 11)
+        self.assertEqual(usage["completion_tokens"], 5)
+        self.assertEqual(usage["total_tokens"], 16)
+        self.assertFalse(usage.get("failed"))
+
+    @patch("aios_v1.lib.llm_client.time.sleep")
+    @patch("aios_v1.lib.llm_client.log_exception")
+    @patch("aios_v1.lib.llm_client.requests.post")
+    @patch("aios_v1.lib.llm_client.get_llm_config")
+    def test_chat_completion_marks_usage_failed_on_http_error(
+        self, mock_get_config, mock_post, _mock_log, _mock_sleep
+    ):
+        mock_get_config.return_value = {
+            "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+            "api_key": "mock_key",
+            "model": "gemini-3.5-flash-lite",
+            "temperature": 0.2,
+            "default_max_tokens": 4096,
+            "timeout": 10,
+        }
+        mock_response = MagicMock()
+        mock_response.ok = False
+        mock_response.status_code = 500
+        mock_response.text = "Internal Server Error"
+        mock_post.return_value = mock_response
+
+        usage = {}
+        result = chat_completion([{"role": "user", "content": "Halo"}], usage=usage)
+
+        self.assertEqual(result, "")
+        self.assertTrue(usage.get("failed"))
+        self.assertEqual(usage.get("provider"), "generativelanguage.googleapis.com")
+        self.assertEqual(usage.get("model"), "gemini-3.5-flash-lite")
