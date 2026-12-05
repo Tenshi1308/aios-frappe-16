@@ -10,6 +10,7 @@ from datetime import datetime
 import frappe
 from frappe.utils import add_days, get_datetime, now_datetime, nowdate
 
+from aios_v1.lib import erpnext_action_drafts
 from aios_v1.lib.connector.dispatch import (
     GUEST_DRAFT_LIMIT_DAY,
     increment_guest_draft_count,
@@ -60,6 +61,7 @@ FLAG_DOCTYPE = "AIOS Conversation Flag"
 _DISAMBIG_REPLACE_RE = re.compile(r"\b(ganti|ubah|revisi|timpa|perbarui|replace)\b", re.IGNORECASE)
 _DISAMBIG_SEPARATE_RE = re.compile(r"\b(pisah|terpisah|baru|sendiri|separate)\b", re.IGNORECASE)
 _DISAMBIG_CANCEL_RE = re.compile(r"\b(batal|batalkan|cancel|tidak\s+jadi|ga\s+jadi|gak\s+jadi)\b", re.IGNORECASE)
+_DRAFT_ID_RE = re.compile(r"\bDRF-\d{4}-\d{2}-\d+\b", re.IGNORECASE)
 _ISO_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 _DMY_DATE_RE = re.compile(r"^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$")
 
@@ -209,6 +211,11 @@ def _normalize_delivery_date(raw_text: str | None, today_iso: str, tomorrow_iso:
     return candidate, None
 
 
+def _extract_draft_id_from_text(text: str | None) -> str | None:
+    match = _DRAFT_ID_RE.search(str(text or ""))
+    return match.group(0).upper() if match else None
+
+
 def _validate_partial_customer_fields(
     *,
     customer_name: str | None,
@@ -218,21 +225,30 @@ def _validate_partial_customer_fields(
 ) -> list[str]:
     """Validate provided customer fields using official guest validation rules."""
     errors: list[str] = []
-    if customer_name or contact_person or address:
+    valid_probe_mobile = mobile_no or "081399887766"
+    for field_key, val in (
+        ("customer_name", customer_name),
+        ("contact_person", contact_person),
+        ("address", address),
+    ):
+        if not val:
+            continue
         err = _validate_guest_customer_info_values(
             {
-                "customer_name": customer_name or "",
-                "contact_person": contact_person or "",
-                "address": address or "",
-                "mobile_no": mobile_no or "081399887766",
+                field_key: val,
+                "mobile_no": valid_probe_mobile,
             }
         )
         if err:
-            errors.append(str(err.get("message") or "Data pemesan belum valid."))
+            msg = str(err.get("error") or "Data pemesan belum valid.")
+            if msg not in errors:
+                errors.append(msg)
     if mobile_no:
         err = _validate_guest_customer_info_values({"mobile_no": mobile_no})
         if err:
-            errors.append(str(err.get("message") or "Nomor HP belum valid."))
+            msg = str(err.get("error") or "Nomor HP belum valid.")
+            if msg not in errors:
+                errors.append(msg)
     return errors
 
 
@@ -343,7 +359,12 @@ def _compute_missing_fields(state: dict) -> list[str]:
     return missing
 
 
-def _build_and_validate_guest_payload(state: dict, chat_id: str | int, company: str) -> tuple[dict, dict]:
+def _build_and_validate_guest_payload(
+    state: dict,
+    chat_id: str | int,
+    conversation_id: str,
+    company: str,
+) -> tuple[dict, dict]:
     doctype = str(state.get("doctype") or "Sales Order")
     assert_draft_target_branch_active(doctype)
     if not company:
@@ -362,7 +383,7 @@ def _build_and_validate_guest_payload(state: dict, chat_id: str | int, company: 
 
     err = _validate_guest_customer_info_values(customer_info)
     if err:
-        raise DraftExecutionError(str(err.get("code") or "INVALID_CUSTOMER_INFO"), str(err.get("message") or ""))
+        raise DraftExecutionError(str(err.get("code") or "INVALID_CUSTOMER_INFO"), str(err.get("error") or ""))
 
     tax_template = _resolve_sales_tax_template(company)
     draft_items: list[dict] = []
@@ -401,6 +422,7 @@ def _build_and_validate_guest_payload(state: dict, chat_id: str | int, company: 
         "doctype": doctype,
         "created_by_guest": True,
         "source_telegram_chat_id": str(chat_id),
+        "source_conversation_id": str(conversation_id),
         "customer_info": customer_info,
         "data": draft_data,
     }
@@ -494,7 +516,7 @@ def _finalize_slot_evaluation(
         return reply
 
     try:
-        payload, summary = _build_and_validate_guest_payload(state, chat_id, company)
+        payload, summary = _build_and_validate_guest_payload(state, chat_id, conversation_id, company)
     except DraftExecutionError as exc:
         log_exception("AIOS Guest Preview Validation", exc=exc, context=f"conv={conversation_id}; code={exc.code}")
         state["step"] = "collecting"
@@ -589,8 +611,24 @@ def _handle_fast_path_confirmation(
             reply = quota_msg
         return reply
 
+    lock_key = f"aios_guest_confirm_lock:{chat_id}:{conversation_id}"
+    if not erpnext_action_drafts._atomic_claim_once(lock_key, ttl_seconds=30):
+        trace_info["step_after"] = state["step"]
+        trace_info["decision"] = "CONFIRMATION_IN_PROGRESS"
+        trace_info["error_code"] = "CONFIRMATION_IN_PROGRESS"
+        reply, n_usage = compose_guest_reply(
+            directive="Sampaikan singkat bahwa konfirmasi pesanan sedang diproses dan minta pelanggan menunggu sebentar.",
+            official_block="",
+            fallback_text="Konfirmasi pesanan Anda sedang kami proses, mohon tunggu sebentar ya.",
+            recent_messages=recent_messages,
+            company_name=company,
+            company_persona=company_persona,
+        )
+        _append_usage_record(usage_records, n_usage)
+        return reply
+
     try:
-        payload, summary = _build_and_validate_guest_payload(state, chat_id, company)
+        payload, summary = _build_and_validate_guest_payload(state, chat_id, conversation_id, company)
         doc = create_draft(
             task_id=f"tg_guest:{chat_id}:{conversation_id}",
             action_type="CREATE",
@@ -607,7 +645,11 @@ def _handle_fast_path_confirmation(
         trace_info["error_code"] = getattr(exc, "code", "DRAFT_CREATE_FAILED")
         state["step"] = "collecting"
         save_guest_state(chat_id, conversation_id, state)
-        safe_msg = str(exc) if isinstance(exc, DraftExecutionError) else "Kendala teknis saat mencatat draf pesanan."
+        safe_msg = (
+            str(exc)
+            if isinstance(exc, DraftExecutionError)
+            else "Pencatatan draf pesanan belum berhasil saat ini. Mohon coba kembali beberapa saat lagi atau hubungi tim kami."
+        )
         reply, n_usage = compose_guest_reply(
             directive=f"Jelaskan bahwa pencatatan draf belum berhasil dan sarankan periksa kembali: {safe_msg}",
             official_block="",
@@ -720,20 +762,25 @@ def handle_guest_message(
         # 3B. Fast-path disambiguasi
         if state["step"] == "awaiting_disambiguation":
             choice = _resolve_disambiguation_choice(user_message)
-            if choice is None:
-                extracted, e_usage = extract_guest_turn(
-                    user_message=user_message,
-                    current_state=state,
-                    recent_messages=recent_messages,
-                    pending_drafts=active_pending,
-                    today_iso=today_iso,
-                )
-                _append_usage_record(usage_records, e_usage)
+            explicit_draft_id = _extract_draft_id_from_text(user_message)
+            if choice is None or (choice == "revise_existing" and len(active_pending) > 1 and not explicit_draft_id):
+                extracted = None
+                if choice is None:
+                    extracted, e_usage = extract_guest_turn(
+                        user_message=user_message,
+                        current_state=state,
+                        recent_messages=recent_messages,
+                        pending_drafts=active_pending,
+                        today_iso=today_iso,
+                    )
+                    _append_usage_record(usage_records, e_usage)
                 if extracted:
                     if extracted["intent"] == "cancel":
                         choice = "cancel"
                     elif extracted.get("order_relation") in {"revise_existing", "new_separate"}:
                         choice = extracted["order_relation"]
+                    if not explicit_draft_id and extracted.get("target_draft_id"):
+                        explicit_draft_id = str(extracted["target_draft_id"]).strip().upper()
 
             if choice == "cancel":
                 reset_guest_state(chat_id, conversation_id)
@@ -752,10 +799,40 @@ def handle_guest_message(
 
             pending_patch = state.get("pending_patch") if isinstance(state.get("pending_patch"), dict) else {}
             if choice == "revise_existing":
-                target = next(
-                    (d for d in active_pending if d["name"] == state.get("target_draft_id")),
-                    active_pending[-1] if active_pending else None,
-                )
+                target = None
+                if explicit_draft_id:
+                    target = next((d for d in active_pending if d["name"] == explicit_draft_id), None)
+                elif state.get("target_draft_id"):
+                    target = next((d for d in active_pending if d["name"] == state.get("target_draft_id")), None)
+                elif len(active_pending) == 1:
+                    target = active_pending[0]
+
+                if target is None and len(active_pending) > 1:
+                    draft_labels = ", ".join(d["name"] for d in active_pending)
+                    trace_info["step_after"] = "awaiting_disambiguation"
+                    trace_info["decision"] = "DISAMBIGUATION_TARGET_NEEDED"
+                    fallback_msg = (
+                        f"Saat ini ada beberapa draf menunggu persetujuan ({draft_labels}). "
+                        "Mohon sebutkan nomor draf (mis. ganti DRF-...) yang ingin Anda ubah."
+                    )
+                    reply, n_usage = compose_guest_reply(
+                        directive=(
+                            f"Ada lebih dari satu draf aktif ({draft_labels}). "
+                            "Minta pelanggan menyebutkan nomor DRF-... mana yang ingin diganti."
+                        ),
+                        official_block="",
+                        fallback_text=fallback_msg,
+                        recent_messages=recent_messages,
+                        company_name=company,
+                        company_persona=company_persona,
+                    )
+                    _append_usage_record(usage_records, n_usage)
+                    for d in active_pending:
+                        if d["name"] not in reply:
+                            reply = fallback_msg
+                            break
+                    return reply
+
                 base_state = _hydrate_state_from_draft(target) if target else default_guest_state()
                 merged_state = _apply_patch_to_state(base_state, pending_patch)
                 merged_state["pending_patch"] = None
@@ -979,7 +1056,7 @@ def handle_guest_message(
                 )
             )
             rel = extracted.get("order_relation")
-            target_id = extracted.get("target_draft_id")
+            target_id = extracted.get("target_draft_id") or _extract_draft_id_from_text(user_message)
             matched_target = next((d for d in active_pending if d["name"] == target_id), None)
 
             if _has_different_identity_from_all(active_pending, eff_name, eff_mobile):

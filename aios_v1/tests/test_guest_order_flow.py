@@ -106,6 +106,7 @@ class TestGuestOrderFlow(IntegrationTestCase):
         self.thread_doc = thread_doc.as_dict()
         reset_guest_state(self.CHAT_ID, self.conversation_id)
         frappe.cache().delete_value(f"aios_guest_flow_trace:{self.conversation_id}")
+        frappe.cache().delete_value(f"aios_guest_confirm_lock:{self.CHAT_ID}:{self.conversation_id}")
 
         frappe.local.aios_channel = "telegram"
         frappe.local.aios_channel_thread = self.thread_doc
@@ -121,6 +122,7 @@ class TestGuestOrderFlow(IntegrationTestCase):
         clear_guest_draft_limit(self.CHAT_ID)
         reset_guest_state(self.CHAT_ID, self.conversation_id)
         frappe.cache().delete_value(f"aios_guest_flow_trace:{self.conversation_id}")
+        frappe.cache().delete_value(f"aios_guest_confirm_lock:{self.CHAT_ID}:{self.conversation_id}")
         frappe.db.rollback()
 
     def _conv_drafts(self) -> list[dict]:
@@ -698,3 +700,233 @@ class TestGuestOrderFlow(IntegrationTestCase):
         self.assertIn("PPN 11%:", reply)
         self.assertIn("Total:", reply)
         self.assertNotIn("_TEST-LAP-14", reply)
+
+    def test_placeholder_name_and_address_cleared_from_redis_state_with_specific_error(self):
+        ext_placeholder = {
+            "intent": "order",
+            "doc_type_hint": "Sales Order",
+            "order_relation": "new_separate",
+            "target_draft_id": None,
+            "items": [{"product_query": "Laptop Uji Enterprise 14", "qty": 1}],
+            "items_mode": "add",
+            "customer_type": "Individual",
+            "customer_name": "Pelanggan Umum",
+            "contact_person": None,
+            "mobile_no": "081355667788",
+            "address": "Alamat Pelanggan",
+            "delivery_date_text": "besok",
+        }
+        fake_chat, _ = self._mock_llm_sequence([ext_placeholder], narrator_reply="")
+        with patch("aios_v1.lib.connector.guest_extractor.chat_completion", side_effect=fake_chat), patch(
+            "aios_v1.lib.connector.guest_narrator.chat_completion", return_value=""
+        ), patch("aios_v1.lib.connector.guest_narrator.log_exception"):
+            reply = handle_guest_message(
+                chat_id=self.CHAT_ID,
+                conversation_id=self.conversation_id,
+                user_message="Pesan laptop atas nama Pelanggan Umum alamat Alamat Pelanggan HP 081355667788 besok",
+                channel_thread=self.thread_doc,
+            )
+
+        state = get_guest_state(self.CHAT_ID, self.conversation_id)
+        self.assertEqual(state["step"], "collecting")
+        self.assertIsNone(state["customer_name"])
+        self.assertIsNone(state["address"])
+        self.assertIn("placeholder", reply.lower())
+        self.assertIn("nama pelanggan", reply.lower())
+        self.assertIn("alamat pengiriman", reply.lower())
+
+    def test_parallel_double_confirm_blocked_by_atomic_lock_no_duplicate_or_quota_burn(self):
+        from aios_v1.lib.connector.guest_state import save_guest_state
+
+        state = get_guest_state(self.CHAT_ID, self.conversation_id)
+        state.update(
+            {
+                "step": "awaiting_confirmation",
+                "doctype": "Sales Order",
+                "items": [{"item_code": "_TEST-LAP-14", "item_name": "Laptop Uji Enterprise 14", "qty": 1}],
+                "customer_type": "Individual",
+                "customer_name": "Budi Santoso",
+                "mobile_no": "081355667788",
+                "address": "Jl. Merdeka No. 10 Bandung",
+                "delivery_date": str(add_days(nowdate(), 1)),
+            }
+        )
+        save_guest_state(self.CHAT_ID, self.conversation_id, state)
+
+        with patch("aios_v1.lib.erpnext_action_drafts._atomic_claim_once", return_value=False), patch(
+            "aios_v1.lib.connector.guest_narrator.chat_completion",
+            return_value="Konfirmasi Anda sedang diproses, mohon tunggu sebentar.",
+        ):
+            reply = handle_guest_message(
+                chat_id=self.CHAT_ID,
+                conversation_id=self.conversation_id,
+                user_message="Setuju",
+                channel_thread=self.thread_doc,
+            )
+
+        self.assertEqual(len(self._conv_drafts()), 0)
+        self.assertEqual(_read_guest_draft_count(frappe.cache(), _guest_draft_day_key(self.CHAT_ID)), 0)
+        self.assertTrue(reply)
+        self.assertEqual(get_guest_flow_trace(self.conversation_id)[-1]["decision"], "CONFIRMATION_IN_PROGRESS")
+
+    def test_created_draft_payload_contains_source_conversation_id(self):
+        from aios_v1.lib.connector.guest_state import save_guest_state
+
+        state = get_guest_state(self.CHAT_ID, self.conversation_id)
+        state.update(
+            {
+                "step": "awaiting_confirmation",
+                "doctype": "Sales Order",
+                "items": [{"item_code": "_TEST-LAP-14", "item_name": "Laptop Uji Enterprise 14", "qty": 1}],
+                "customer_type": "Individual",
+                "customer_name": "Budi Santoso",
+                "mobile_no": "081355667788",
+                "address": "Jl. Merdeka No. 10 Bandung",
+                "delivery_date": str(add_days(nowdate(), 1)),
+            }
+        )
+        save_guest_state(self.CHAT_ID, self.conversation_id, state)
+
+        with patch("aios_v1.lib.connector.guest_narrator.chat_completion", return_value="Siap tercatat!"):
+            handle_guest_message(
+                chat_id=self.CHAT_ID,
+                conversation_id=self.conversation_id,
+                user_message="Setuju",
+                channel_thread=self.thread_doc,
+            )
+
+        drafts = self._conv_drafts()
+        self.assertEqual(len(drafts), 1)
+        self.assertEqual(drafts[0]["payload"].get("source_conversation_id"), self.conversation_id)
+
+    def test_disambiguation_with_multiple_pending_drafts_requires_explicit_or_matches_drf_id(self):
+        from aios_v1.lib.draft_manager import create_draft
+
+        frappe.set_user("Administrator")
+        base_payload = {
+            "doctype": "Sales Order",
+            "created_by_guest": True,
+            "source_telegram_chat_id": self.CHAT_ID,
+            "source_conversation_id": self.conversation_id,
+            "customer_info": {
+                "customer_type": "Individual",
+                "customer_name": "Budi Santoso",
+                "mobile_no": "081355667788",
+                "address": "Jl. Merdeka No. 10 Bandung",
+                "payment_method": "Cash",
+            },
+            "data": {
+                "customer": "Budi Santoso",
+                "delivery_date": str(add_days(nowdate(), 2)),
+                "items": [
+                    {
+                        "item_code": "_TEST-LAP-14",
+                        "item_name": "Laptop Uji Enterprise 14",
+                        "qty": 1,
+                        "rate": 15000000.0,
+                        "uom": "Nos",
+                    }
+                ],
+            },
+        }
+        d1 = create_draft(
+            task_id="test_multi_1",
+            action_type="CREATE",
+            payload=json.loads(json.dumps(base_payload)),
+            branch="sales",
+            created_by_agent="customer-service",
+            reason="Draft A",
+            user="Guest",
+        )
+        d2_payload = json.loads(json.dumps(base_payload))
+        d2_payload["data"]["items"][0]["qty"] = 2
+        d2 = create_draft(
+            task_id="test_multi_2",
+            action_type="CREATE",
+            payload=d2_payload,
+            branch="sales",
+            created_by_agent="customer-service",
+            reason="Draft B",
+            user="Guest",
+        )
+        frappe.set_user("Guest")
+
+        ext_ambig = {
+            "intent": "order",
+            "doc_type_hint": None,
+            "order_relation": "ambiguous",
+            "target_draft_id": None,
+            "items": [{"product_query": "Monitor Uji 24 Inch", "qty": 1}],
+            "items_mode": "add",
+            "customer_type": None,
+            "customer_name": None,
+            "contact_person": None,
+            "mobile_no": None,
+            "address": None,
+            "delivery_date_text": None,
+        }
+        fake_chat, _ = self._mock_llm_sequence([ext_ambig], narrator_reply="")
+        with patch("aios_v1.lib.connector.guest_extractor.chat_completion", side_effect=fake_chat), patch(
+            "aios_v1.lib.connector.guest_narrator.chat_completion", return_value=""
+        ), patch("aios_v1.lib.connector.guest_narrator.log_exception"):
+            handle_guest_message(
+                chat_id=self.CHAT_ID,
+                conversation_id=self.conversation_id,
+                user_message="Tambah Monitor Uji 24 Inch 1 unit",
+                channel_thread=self.thread_doc,
+            )
+            self.assertEqual(get_guest_state(self.CHAT_ID, self.conversation_id)["step"], "awaiting_disambiguation")
+
+            r_ambig = handle_guest_message(
+                chat_id=self.CHAT_ID,
+                conversation_id=self.conversation_id,
+                user_message="ganti",
+                channel_thread=self.thread_doc,
+            )
+            self.assertEqual(get_guest_state(self.CHAT_ID, self.conversation_id)["step"], "awaiting_disambiguation")
+            self.assertIn(d1.name, r_ambig)
+            self.assertIn(d2.name, r_ambig)
+
+            handle_guest_message(
+                chat_id=self.CHAT_ID,
+                conversation_id=self.conversation_id,
+                user_message=f"ganti {d1.name}",
+                channel_thread=self.thread_doc,
+            )
+            st_chosen = get_guest_state(self.CHAT_ID, self.conversation_id)
+            self.assertEqual(st_chosen["step"], "awaiting_confirmation")
+            self.assertEqual(st_chosen["mode"], "revise")
+            self.assertEqual(st_chosen["target_draft_id"], d1.name)
+
+    def test_non_draft_execution_error_never_leaks_kendala_teknis(self):
+        from aios_v1.lib.connector.guest_state import save_guest_state
+
+        state = get_guest_state(self.CHAT_ID, self.conversation_id)
+        state.update(
+            {
+                "step": "awaiting_confirmation",
+                "doctype": "Sales Order",
+                "items": [{"item_code": "_TEST-LAP-14", "item_name": "Laptop Uji Enterprise 14", "qty": 1}],
+                "customer_type": "Individual",
+                "customer_name": "Budi Santoso",
+                "mobile_no": "081355667788",
+                "address": "Jl. Merdeka No. 10 Bandung",
+                "delivery_date": str(add_days(nowdate(), 1)),
+            }
+        )
+        save_guest_state(self.CHAT_ID, self.conversation_id, state)
+
+        with patch("aios_v1.lib.connector.guest_order_flow.create_draft", side_effect=RuntimeError("DB timeout")), patch(
+            "aios_v1.lib.connector.guest_order_flow.log_exception"
+        ), patch("aios_v1.lib.connector.guest_narrator.chat_completion", return_value=""), patch(
+            "aios_v1.lib.connector.guest_narrator.log_exception"
+        ):
+            reply = handle_guest_message(
+                chat_id=self.CHAT_ID,
+                conversation_id=self.conversation_id,
+                user_message="Setuju",
+                channel_thread=self.thread_doc,
+            )
+
+        self.assertNotIn("kendala teknis", reply.lower())
+        self.assertTrue(reply)

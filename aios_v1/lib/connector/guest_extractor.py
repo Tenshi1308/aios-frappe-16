@@ -226,7 +226,7 @@ def extract_guest_turn(
     try:
         parsed_raw = json.loads(cleaned)
     except (TypeError, ValueError) as exc:
-        log_exception("AIOS Guest Extractor Parse", exc=exc, context=cleaned[:200])
+        log_exception("AIOS Guest Extractor Parse", exc=exc, context=f"parse_failed; len={len(cleaned)}")
         return None, usage
 
     if not isinstance(parsed_raw, dict):

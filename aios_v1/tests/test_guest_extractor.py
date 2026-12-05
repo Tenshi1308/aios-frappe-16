@@ -137,3 +137,17 @@ class TestGuestExtractor(unittest.TestCase):
             "delivery_date_text",
         ):
             self.assertIn("null", props[nullable_key]["type"])
+
+    @patch("aios_v1.lib.connector.guest_extractor.log_exception")
+    @patch(
+        "aios_v1.lib.connector.guest_extractor.chat_completion",
+        return_value='{"customer_name": "Asha", "mobile_no": "081399887766", broken',
+    )
+    def test_extractor_parse_error_log_does_not_leak_raw_pii(self, _mock_chat, mock_log):
+        parsed, _usage = self._call_extractor("Saya Asha 081399887766")
+        self.assertIsNone(parsed)
+        mock_log.assert_called_once()
+        ctx = str(mock_log.call_args.kwargs.get("context") or "")
+        self.assertNotIn("Asha", ctx)
+        self.assertNotIn("081399887766", ctx)
+        self.assertIn("parse_failed", ctx)
