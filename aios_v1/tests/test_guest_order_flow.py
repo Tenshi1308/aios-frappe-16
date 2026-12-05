@@ -930,3 +930,91 @@ class TestGuestOrderFlow(IntegrationTestCase):
 
         self.assertNotIn("kendala teknis", reply.lower())
         self.assertTrue(reply)
+
+    def test_hold_blocked_reply_avoids_manual_review_wording(self):
+        from aios_v1.lib.connector.guest_state import save_guest_state
+
+        state = get_guest_state(self.CHAT_ID, self.conversation_id)
+        state.update(
+            {
+                "step": "awaiting_confirmation",
+                "doctype": "Sales Order",
+                "items": [{"item_code": "_TEST-LAP-14", "item_name": "Laptop Uji Enterprise 14", "qty": 1}],
+                "customer_type": "Individual",
+                "customer_name": "Budi Santoso",
+                "mobile_no": "081355667788",
+                "address": "Jl. Merdeka No. 10 Bandung",
+                "delivery_date": str(add_days(nowdate(), 1)),
+            }
+        )
+        save_guest_state(self.CHAT_ID, self.conversation_id, state)
+
+        frappe.local.aios_hold_draft_creation = True
+        with patch("aios_v1.lib.connector.guest_narrator.chat_completion", return_value=""), patch(
+            "aios_v1.lib.connector.guest_narrator.log_exception"
+        ), patch("aios_v1.lib.connector.guest_order_flow.log_exception"):
+            reply = handle_guest_message(
+                chat_id=self.CHAT_ID,
+                conversation_id=self.conversation_id,
+                user_message="Setuju",
+                channel_thread=self.thread_doc,
+            )
+
+        self.assertNotIn("ditinjau", reply.lower())
+        self.assertNotIn("peninjauan", reply.lower())
+        self.assertNotIn("manual", reply.lower())
+        self.assertIn("hubungi tim kami", reply.lower())
+
+    def test_active_customer_label_passed_to_narrator_prevents_stale_greeting(self):
+        ext_company = {
+            "intent": "order",
+            "doc_type_hint": "Sales Order",
+            "order_relation": "new_separate",
+            "target_draft_id": None,
+            "items": [{"product_query": "Laptop Uji Enterprise 14", "qty": 1}],
+            "items_mode": "add",
+            "customer_type": "Company",
+            "customer_name": "PT Maju Jaya",
+            "contact_person": "Budi",
+            "mobile_no": None,
+            "address": None,
+            "delivery_date_text": None,
+        }
+        ext_chitchat = {
+            "intent": "chitchat",
+            "doc_type_hint": None,
+            "order_relation": None,
+            "target_draft_id": None,
+            "items": [],
+            "items_mode": None,
+            "customer_type": None,
+            "customer_name": None,
+            "contact_person": None,
+            "mobile_no": None,
+            "address": None,
+            "delivery_date_text": None,
+        }
+        seen_labels: list[str] = []
+
+        def fake_narrator(**kwargs):
+            seen_labels.append(str(kwargs.get("customer_label", "<MISSING>")))
+            return "Baik kak", {"total_tokens": 5}
+
+        fake_ext, _ = self._mock_llm_sequence([ext_chitchat, ext_company])
+        with patch("aios_v1.lib.connector.guest_extractor.chat_completion", side_effect=fake_ext), patch(
+            "aios_v1.lib.connector.guest_order_flow.compose_guest_reply", side_effect=fake_narrator
+        ):
+            handle_guest_message(
+                chat_id=self.CHAT_ID,
+                conversation_id=self.conversation_id,
+                user_message="Halo",
+                channel_thread=self.thread_doc,
+            )
+            handle_guest_message(
+                chat_id=self.CHAT_ID,
+                conversation_id=self.conversation_id,
+                user_message="Atas nama PT Maju Jaya PIC Budi pesan Laptop Uji Enterprise 14",
+                channel_thread=self.thread_doc,
+            )
+
+        self.assertEqual(seen_labels, ["", "Budi"])

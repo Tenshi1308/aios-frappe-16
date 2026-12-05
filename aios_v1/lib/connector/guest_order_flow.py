@@ -216,6 +216,12 @@ def _extract_draft_id_from_text(text: str | None) -> str | None:
     return match.group(0).upper() if match else None
 
 
+def _active_customer_label(state: dict | None) -> str:
+    if not isinstance(state, dict):
+        return ""
+    return str(state.get("contact_person") or state.get("customer_name") or "").strip()
+
+
 def _validate_partial_customer_fields(
     *,
     customer_name: str | None,
@@ -511,6 +517,7 @@ def _finalize_slot_evaluation(
             recent_messages=recent_messages,
             company_name=company,
             company_persona=company_persona,
+            customer_label=_active_customer_label(state),
         )
         _append_usage_record(usage_records, n_usage)
         return reply
@@ -533,6 +540,7 @@ def _finalize_slot_evaluation(
             recent_messages=recent_messages,
             company_name=company,
             company_persona=company_persona,
+            customer_label=_active_customer_label(state),
         )
         _append_usage_record(usage_records, n_usage)
         return reply
@@ -557,6 +565,7 @@ def _finalize_slot_evaluation(
         recent_messages=recent_messages,
         company_name=company,
         company_persona=company_persona,
+        customer_label=_active_customer_label(state),
     )
     _append_usage_record(usage_records, n_usage)
     return reply
@@ -573,20 +582,31 @@ def _handle_fast_path_confirmation(
     usage_records: list[dict],
     trace_info: dict,
 ) -> str:
+    active_label = _active_customer_label(state)
     if _has_high_injection_hold(conversation_id):
         log_exception("AIOS Guest Hold Blocked", context=f"conv={conversation_id}")
         trace_info["step_after"] = state["step"]
         trace_info["decision"] = "HOLD_BLOCKED"
         trace_info["error_code"] = "PROMPT_INJECTION_HOLD"
+        hold_msg = (
+            "Mohon maaf, permintaan ini belum dapat diproses otomatis saat ini. "
+            "Silakan hubungi tim kami langsung untuk bantuan lebih lanjut."
+        )
         reply, n_usage = compose_guest_reply(
-            directive="Sampaikan dengan sopan bahwa permintaan tidak dapat diproses otomatis dan akan ditinjau tim kami.",
+            directive=(
+                "Sampaikan dengan sopan bahwa permintaan ini belum dapat diproses otomatis saat ini "
+                "dan arahkan pelanggan untuk menghubungi tim kami langsung guna bantuan lebih lanjut."
+            ),
             official_block="",
-            fallback_text="Mohon maaf, permintaan ini tidak dapat diproses otomatis saat ini dan perlu ditinjau oleh tim kami.",
+            fallback_text=hold_msg,
             recent_messages=recent_messages,
             company_name=company,
             company_persona=company_persona,
+            customer_label=active_label,
         )
         _append_usage_record(usage_records, n_usage)
+        if any(word in reply.lower() for word in ("ditinjau", "peninjauan", "manual")):
+            reply = hold_msg
         return reply
 
     if is_guest_draft_limit_reached(chat_id):
@@ -605,6 +625,7 @@ def _handle_fast_path_confirmation(
             recent_messages=recent_messages,
             company_name=company,
             company_persona=company_persona,
+            customer_label=active_label,
         )
         _append_usage_record(usage_records, n_usage)
         if str(GUEST_DRAFT_LIMIT_DAY) not in reply or "besok" not in reply.lower():
@@ -623,6 +644,7 @@ def _handle_fast_path_confirmation(
             recent_messages=recent_messages,
             company_name=company,
             company_persona=company_persona,
+            customer_label=active_label,
         )
         _append_usage_record(usage_records, n_usage)
         return reply
@@ -657,6 +679,7 @@ def _handle_fast_path_confirmation(
             recent_messages=recent_messages,
             company_name=company,
             company_persona=company_persona,
+            customer_label=active_label,
         )
         _append_usage_record(usage_records, n_usage)
         return reply
@@ -693,6 +716,7 @@ def _handle_fast_path_confirmation(
         recent_messages=recent_messages,
         company_name=company,
         company_persona=company_persona,
+        customer_label=active_label,
     )
     _append_usage_record(usage_records, n_usage)
     return reply
@@ -793,6 +817,7 @@ def handle_guest_message(
                     recent_messages=recent_messages,
                     company_name=company,
                     company_persona=company_persona,
+                    customer_label="",
                 )
                 _append_usage_record(usage_records, n_usage)
                 return reply
@@ -825,6 +850,7 @@ def handle_guest_message(
                         recent_messages=recent_messages,
                         company_name=company,
                         company_persona=company_persona,
+                        customer_label=_active_customer_label(state),
                     )
                     _append_usage_record(usage_records, n_usage)
                     for d in active_pending:
@@ -874,6 +900,7 @@ def handle_guest_message(
                 recent_messages=recent_messages,
                 company_name=company,
                 company_persona=company_persona,
+                customer_label=_active_customer_label(state),
             )
             _append_usage_record(usage_records, n_usage)
             return reply
@@ -898,6 +925,7 @@ def handle_guest_message(
                 recent_messages=recent_messages,
                 company_name=company,
                 company_persona=company_persona,
+                customer_label=_active_customer_label(state),
             )
             _append_usage_record(usage_records, n_usage)
             return reply
@@ -917,6 +945,7 @@ def handle_guest_message(
                 recent_messages=recent_messages,
                 company_name=company,
                 company_persona=company_persona,
+                customer_label=_active_customer_label(state),
             )
             _append_usage_record(usage_records, n_usage)
             return reply
@@ -937,6 +966,7 @@ def handle_guest_message(
                 recent_messages=recent_messages,
                 company_name=company,
                 company_persona=company_persona,
+                customer_label=_active_customer_label(state),
             )
             _append_usage_record(usage_records, n_usage)
             return reply
@@ -952,6 +982,7 @@ def handle_guest_message(
                 recent_messages=recent_messages,
                 company_name=company,
                 company_persona=company_persona,
+                customer_label="",
             )
             _append_usage_record(usage_records, n_usage)
             return reply
@@ -979,6 +1010,7 @@ def handle_guest_message(
                     recent_messages=recent_messages,
                     company_name=company,
                     company_persona=company_persona,
+                    customer_label=_active_customer_label(state),
                 )
                 if "setuju" not in reply.lower():
                     reply = f"{reply}\n\n{explicit_hint}" if reply else explicit_hint
@@ -991,6 +1023,7 @@ def handle_guest_message(
                     recent_messages=recent_messages,
                     company_name=company,
                     company_persona=company_persona,
+                    customer_label=_active_customer_label(state),
                 )
             _append_usage_record(usage_records, n_usage)
             return reply
@@ -1092,6 +1125,7 @@ def handle_guest_message(
                         recent_messages=recent_messages,
                         company_name=company,
                         company_persona=company_persona,
+                        customer_label=str(patch.get("contact_person") or patch.get("customer_name") or _active_customer_label(state)),
                     )
                     _append_usage_record(usage_records, n_usage)
                     return reply
@@ -1138,6 +1172,7 @@ def handle_guest_message(
                 recent_messages=recent_messages,
                 company_name=company,
                 company_persona=company_persona,
+                customer_label=_active_customer_label(state),
             )
             _append_usage_record(usage_records, n_usage)
             return reply
