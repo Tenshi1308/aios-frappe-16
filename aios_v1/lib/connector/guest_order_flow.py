@@ -10,7 +10,6 @@ from datetime import datetime
 import frappe
 from frappe.utils import add_days, get_datetime, now_datetime, nowdate
 
-from aios_v1.lib import erpnext_action_drafts
 from aios_v1.lib.connector.dispatch import (
     GUEST_DRAFT_LIMIT_DAY,
     increment_guest_draft_count,
@@ -21,6 +20,14 @@ from aios_v1.lib.connector.guest_catalog import (
     list_guest_catalog_items,
     resolve_guest_product_query,
 )
+from aios_v1.lib.connector.guest_draft_helpers import (
+    _extract_guest_customer_identity,
+    _get_guest_order_counts,
+    _is_pure_guest_confirmation,
+    _list_guest_scope_drafts,
+    _supersede_specific_guest_draft,
+    _validate_guest_customer_info_values,
+)
 from aios_v1.lib.connector.guest_extractor import extract_guest_turn
 from aios_v1.lib.connector.guest_narrator import (
     compose_guest_reply,
@@ -28,6 +35,7 @@ from aios_v1.lib.connector.guest_narrator import (
     render_official_summary_block,
 )
 from aios_v1.lib.connector.guest_state import (
+    _atomic_claim_once,
     default_guest_state,
     get_guest_state,
     record_guest_flow_trace,
@@ -37,20 +45,12 @@ from aios_v1.lib.connector.guest_state import (
 from aios_v1.lib.draft_manager import (
     STANDARD_SELLING_PRICE_LIST,
     DraftExecutionError,
+    _build_draft_summary,
     _resolve_sales_tax_template,
     _site_company,
     assert_draft_target_branch_active,
     create_draft,
     validate_and_lock_sales_create_data,
-)
-from aios_v1.lib.erpnext_action_drafts import (
-    _build_draft_summary,
-    _extract_guest_customer_identity,
-    _get_guest_order_counts,
-    _is_pure_guest_confirmation,
-    _list_guest_scope_drafts,
-    _supersede_specific_guest_draft,
-    _validate_guest_customer_info_values,
 )
 from aios_v1.lib.error_utils import log_exception
 from aios_v1.services.usage import record_token_usage_batch
@@ -633,7 +633,7 @@ def _handle_fast_path_confirmation(
         return reply
 
     lock_key = f"aios_guest_confirm_lock:{chat_id}:{conversation_id}"
-    if not erpnext_action_drafts._atomic_claim_once(lock_key, ttl_seconds=30):
+    if not _atomic_claim_once(lock_key, ttl_seconds=30):
         trace_info["step_after"] = state["step"]
         trace_info["decision"] = "CONFIRMATION_IN_PROGRESS"
         trace_info["error_code"] = "CONFIRMATION_IN_PROGRESS"

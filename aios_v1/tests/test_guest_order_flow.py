@@ -753,7 +753,7 @@ class TestGuestOrderFlow(IntegrationTestCase):
         )
         save_guest_state(self.CHAT_ID, self.conversation_id, state)
 
-        with patch("aios_v1.lib.erpnext_action_drafts._atomic_claim_once", return_value=False), patch(
+        with patch("aios_v1.lib.connector.guest_order_flow._atomic_claim_once", return_value=False), patch(
             "aios_v1.lib.connector.guest_narrator.chat_completion",
             return_value="Konfirmasi Anda sedang diproses, mohon tunggu sebentar.",
         ):

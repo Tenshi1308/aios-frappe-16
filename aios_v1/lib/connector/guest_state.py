@@ -170,3 +170,9 @@ def record_guest_flow_trace(conversation_id: str | int, entry: dict) -> None:
         json.dumps(entries, default=str),
         expires_in_sec=GUEST_TRACE_TTL_SECONDS,
     )
+
+
+def _atomic_claim_once(key: str, ttl_seconds: int) -> bool:
+    """Klaim kunci sekali-pakai secara atomik (SET NX EX) untuk mencegah race TOCTOU."""
+    cache = frappe.cache()
+    return bool(cache.set(cache.make_key(key), "1", nx=True, ex=ttl_seconds))
