@@ -145,7 +145,7 @@ class ConnectorBatch3Test(IntegrationTestCase):
     # =========================================================================
     def test_rate_limit_minute_isolated(self):
         """15 messages/minute accepted; 16th blocked; other chat remains unblocked."""
-        with patch("aios_v1.lib.connector.dispatch._collect_reply", return_value="Jawaban bot"), patch(
+        with patch("aios_v1.lib.connector.guest_order_flow.handle_guest_message", return_value="Jawaban bot"), patch(
             "aios_v1.lib.connector.telegram_client.send_message"
         ) as mock_send, patch("aios_v1.lib.connector.dispatch.check_site_token_quota", return_value=True):
             # Send 15 messages for CHAT_A
@@ -181,7 +181,7 @@ class ConnectorBatch3Test(IntegrationTestCase):
 
     def test_rate_limit_single_warning_per_window(self):
         """Only one warning message is sent per cooldown window."""
-        with patch("aios_v1.lib.connector.dispatch._collect_reply", return_value="Jawaban bot"), patch(
+        with patch("aios_v1.lib.connector.guest_order_flow.handle_guest_message", return_value="Jawaban bot"), patch(
             "aios_v1.lib.connector.telegram_client.send_message"
         ) as mock_send, patch("aios_v1.lib.connector.dispatch.check_site_token_quota", return_value=True):
             for i in range(1, 16):

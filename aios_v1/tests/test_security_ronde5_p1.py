@@ -677,9 +677,10 @@ class TestSecurityRonde5P1(IntegrationTestCase):
 
         captured_user_tools = {}
 
-        def fake_reply(manager, conversation, effective_user, text):
+        def fake_reply(*, chat_id, conversation_id, user_message, channel_thread=None):
+            effective_user = frappe.session.user
             captured_user_tools["effective_user"] = effective_user
-            captured_user_tools["conversation"] = conversation
+            captured_user_tools["conversation"] = conversation_id
             captured_user_tools["draft_attempt"] = json.loads(
                 execute_tool(
                     "approve_draft",
@@ -707,7 +708,7 @@ class TestSecurityRonde5P1(IntegrationTestCase):
             patch.object(telegram_client, "send_message", return_value=True),
             patch.object(telegram_client, "send_chat_action", return_value=True),
             patch.object(telegram_client, "set_my_commands", return_value=True),
-            patch.object(dispatch, "_collect_reply", side_effect=fake_reply),
+            patch("aios_v1.lib.connector.guest_order_flow.handle_guest_message", side_effect=fake_reply),
         ):
             res = dispatch.process_update(
                 {

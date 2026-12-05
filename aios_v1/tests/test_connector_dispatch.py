@@ -174,7 +174,7 @@ class TestConnectorDispatch(ConnectorTestBase):
     def test_message_creates_thread_bound_to_owner(self):
         with patch.object(telegram_client, "send_message", return_value=True), \
              patch.object(telegram_client, "send_chat_action", return_value=True), \
-             patch.object(dispatch, "_collect_reply", return_value="Halo kak, ada yang bisa dibantu?"):
+             patch("aios_v1.lib.connector.guest_order_flow.handle_guest_message", return_value="Halo kak, ada yang bisa dibantu?"):
             result = dispatch.process_update(self._update("Halo, mau tanya stok"))
 
         self.assertTrue(result["success"], result)
@@ -191,13 +191,13 @@ class TestConnectorDispatch(ConnectorTestBase):
         """C6: the chat path reads frappe.session.user, so it must be Guest (or linked_user), never Administrator."""
         seen = {}
 
-        def fake_reply(manager, conversation, effective_user, text):
+        def fake_reply(*, chat_id, conversation_id, user_message, channel_thread=None):
             seen["session"] = frappe.session.user
             return "ok"
 
         with patch.object(telegram_client, "send_message", return_value=True), \
              patch.object(telegram_client, "send_chat_action", return_value=True), \
-             patch.object(dispatch, "_collect_reply", side_effect=fake_reply):
+             patch("aios_v1.lib.connector.guest_order_flow.handle_guest_message", side_effect=fake_reply):
             dispatch.process_update(self._update("halo"))
 
         self.assertEqual(seen["session"], "Guest")
@@ -206,7 +206,7 @@ class TestConnectorDispatch(ConnectorTestBase):
     def test_same_chat_reuses_thread(self):
         with patch.object(telegram_client, "send_message", return_value=True), \
              patch.object(telegram_client, "send_chat_action", return_value=True), \
-             patch.object(dispatch, "_collect_reply", return_value="ok"):
+             patch("aios_v1.lib.connector.guest_order_flow.handle_guest_message", return_value="ok"):
             first = dispatch.process_update(self._update("halo", 1))
             second = dispatch.process_update(self._update("halo lagi", 2))
 
@@ -219,7 +219,7 @@ class TestConnectorDispatch(ConnectorTestBase):
         """R1-a: dua chat_id tidak boleh berbagi satu AIOS Conversation."""
         with patch.object(telegram_client, "send_message", return_value=True), \
              patch.object(telegram_client, "send_chat_action", return_value=True), \
-             patch.object(dispatch, "_collect_reply", return_value="ok"):
+             patch("aios_v1.lib.connector.guest_order_flow.handle_guest_message", return_value="ok"):
             res_a = dispatch.process_update(self._update("halo A", 1, chat_id=CHAT_ID))
             res_b = dispatch.process_update(self._update("halo B", 2, chat_id=CHAT_ID_B))
 
@@ -235,7 +235,7 @@ class TestConnectorDispatch(ConnectorTestBase):
         """R1-b: pesan dari chat A tidak boleh muncul di transkrip chat B."""
         with patch.object(telegram_client, "send_message", return_value=True), \
              patch.object(telegram_client, "send_chat_action", return_value=True), \
-             patch.object(dispatch, "_collect_reply", return_value="jawaban bot"):
+             patch("aios_v1.lib.connector.guest_order_flow.handle_guest_message", return_value="jawaban bot"):
             dispatch.process_update(self._update("rahasia chat A", 1, chat_id=CHAT_ID))
             dispatch.process_update(self._update("pertanyaan chat B", 2, chat_id=CHAT_ID_B))
 
@@ -251,7 +251,7 @@ class TestConnectorDispatch(ConnectorTestBase):
         )
         with patch.object(telegram_client, "send_message", return_value=True) as send, \
              patch.object(telegram_client, "send_chat_action") as action, \
-             patch.object(dispatch, "_collect_reply") as reply:
+             patch("aios_v1.lib.connector.guest_order_flow.handle_guest_message") as reply:
             result = dispatch.process_update(self._update("halo"))
 
         self.assertFalse(result["success"])
@@ -267,7 +267,7 @@ class TestConnectorDispatch(ConnectorTestBase):
         frappe.db.set_value("AIOS Setting", "AIOS Setting", "site_tokens_used", 10)
         try:
             with patch.object(telegram_client, "send_message", return_value=True) as send, \
-                 patch.object(dispatch, "_collect_reply") as reply:
+                 patch("aios_v1.lib.connector.guest_order_flow.handle_guest_message") as reply:
                 result = dispatch.process_update(self._update("halo"))
             self.assertEqual(result["code"], "CONNECTOR_QUOTA_EXHAUSTED")
             reply.assert_not_called()
@@ -294,7 +294,7 @@ class TestConnectorDispatch(ConnectorTestBase):
     def test_reply_failure_does_not_lose_transcript(self):
         with patch.object(telegram_client, "send_message", return_value=True), \
              patch.object(telegram_client, "send_chat_action", return_value=True), \
-             patch.object(dispatch, "_collect_reply", side_effect=RuntimeError("llm down")):
+             patch("aios_v1.lib.connector.guest_order_flow.handle_guest_message", side_effect=RuntimeError("llm down")):
             result = dispatch.process_update(self._update("halo"))
 
         self.assertTrue(result["success"])
@@ -399,8 +399,8 @@ class TestConnectorDispatch(ConnectorTestBase):
             telegram_client,
             "send_message",
             side_effect=lambda cid, txt: sent.append((str(cid), txt)) or True,
-        ), patch.object(telegram_client, "send_chat_action", return_value=True), patch.object(
-            dispatch, "_collect_reply", return_value=plain_reply
+        ), patch.object(telegram_client, "send_chat_action", return_value=True), patch(
+            "aios_v1.lib.connector.guest_order_flow.handle_guest_message", return_value=plain_reply
         ):
             res = dispatch.process_update(self._update("Cek stok kabel Cat6"))
 
@@ -411,10 +411,18 @@ class TestConnectorDispatch(ConnectorTestBase):
     def test_process_update_sends_plain_bubbles_to_telegram_while_aios_message_keeps_raw_markdown(self):
         sent: list[tuple[str, str]] = []
 
-        def markdown_llm(messages, usage=None, tools=None, tool_calls=None):
-            yield DRF_00080_MARKDOWN_REPLY
+        def fake_guest_reply(*, chat_id, conversation_id, user_message, channel_thread=None):
+            doc = frappe.new_doc(dispatch.MESSAGE_DOCTYPE)
+            doc.conversation = conversation_id
+            doc.role = "worker"
+            doc.worker_key = "customer-service"
+            doc.content = DRF_00080_MARKDOWN_REPLY
+            doc.insert(ignore_permissions=True)
+            return DRF_00080_MARKDOWN_REPLY
 
-        with patch("aios_v1.managers.base_manager.chat_stream", side_effect=markdown_llm), patch.object(
+        with patch(
+            "aios_v1.lib.connector.guest_order_flow.handle_guest_message", side_effect=fake_guest_reply
+        ), patch.object(
             telegram_client, "send_chat_action", return_value=True
         ), patch.object(
             telegram_client,
@@ -450,20 +458,45 @@ class TestConnectorDispatch(ConnectorTestBase):
 
     def test_clear_and_start_commands_rotate_conversation_and_prevent_history_leakage(self):
         """/clear dan /start merotasi thread ke AIOS Conversation baru tanpa menghapus arsip lama."""
+        import json
+
         captured_histories: list[list[dict]] = []
         rotated_convs: list[str] = []
 
-        def fake_llm(messages, usage=None, tools=None, tool_calls=None):
+        def fake_extractor(messages, usage=None, **_kwargs):
+            if usage is not None:
+                usage.update(prompt_tokens=1, completion_tokens=1, total_tokens=2)
+            return json.dumps(
+                {
+                    "intent": "chitchat",
+                    "doc_type_hint": None,
+                    "order_relation": None,
+                    "target_draft_id": None,
+                    "items": [],
+                    "items_mode": None,
+                    "customer_type": None,
+                    "customer_name": None,
+                    "contact_person": None,
+                    "mobile_no": None,
+                    "address": None,
+                    "delivery_date_text": None,
+                }
+            )
+
+        def fake_narrator(messages, usage=None, **_kwargs):
             captured_histories.append(list(messages))
             if usage is not None:
                 usage.update(prompt_tokens=1, completion_tokens=1, total_tokens=2)
             if len(captured_histories) == 1:
-                yield "💰 Total: Rp 850.000 (belum termasuk pajak/PPN)"
-            else:
-                yield "Harga Dasar: Rp 850.000\nPPN 11%: Rp 93.500\nTotal: Rp 943.500"
+                return "💰 Total: Rp 850.000 (belum termasuk pajak/PPN)"
+            return "Harga Dasar: Rp 850.000\nPPN 11%: Rp 93.500\nTotal: Rp 943.500"
 
         try:
-            with patch("aios_v1.managers.base_manager.chat_stream", side_effect=fake_llm), patch.object(
+            with patch(
+                "aios_v1.lib.connector.guest_extractor.chat_completion", side_effect=fake_extractor
+            ), patch(
+                "aios_v1.lib.connector.guest_narrator.chat_completion", side_effect=fake_narrator
+            ), patch.object(
                 telegram_client, "send_chat_action", return_value=True
             ), patch.object(telegram_client, "send_message", return_value=True), patch.object(
                 telegram_client, "set_my_commands", return_value=True
@@ -565,12 +598,75 @@ class TestConnectorDispatch(ConnectorTestBase):
         self.assertNotEqual(str(res_clear["conversation"]), conv1)
         mock_send.assert_called_once()
 
+    def test_process_message_routes_guest_to_guest_order_flow_not_collect_reply(self):
+        with (
+            patch.object(telegram_client, "send_message", return_value=True) as mock_send,
+            patch.object(telegram_client, "send_chat_action", return_value=True),
+            patch("aios_v1.lib.connector.guest_order_flow.handle_guest_message", return_value="Halo dari state machine!") as mock_guest,
+            patch.object(dispatch, "_collect_reply") as mock_collect,
+        ):
+            res = dispatch.process_update(self._update("Halo kak", 71))
+
+        self.assertTrue(res["success"])
+        mock_guest.assert_called_once()
+        mock_collect.assert_not_called()
+        mock_send.assert_called_once_with(int(CHAT_ID), "Halo dari state machine!")
+
+    def test_process_message_keeps_linked_employee_on_collect_reply(self):
+        from aios_v1.lib.connector import linking
+
+        with (
+            patch.object(telegram_client, "send_message", return_value=True),
+            patch.object(telegram_client, "set_my_commands", return_value=True),
+        ):
+            start_res = dispatch.process_update(self._update("/start", 72))
+        linking.link_thread_to_user(CHAT_ID, self.owner, start_res["thread"])
+
+        with (
+            patch.object(telegram_client, "send_message", return_value=True) as mock_send,
+            patch.object(telegram_client, "send_chat_action", return_value=True),
+            patch("aios_v1.lib.connector.guest_order_flow.handle_guest_message") as mock_guest,
+            patch.object(dispatch, "_collect_reply", return_value="Halo karyawan!") as mock_collect,
+        ):
+            res = dispatch.process_update(self._update("Cek draf", 73))
+
+        self.assertTrue(res["success"])
+        mock_collect.assert_called_once()
+        mock_guest.assert_not_called()
+        mock_send.assert_called_once_with(int(CHAT_ID), "Halo karyawan!")
+
+    def test_start_and_clear_reset_guest_state_in_redis(self):
+        from aios_v1.lib.connector.guest_state import get_guest_state, save_guest_state
+
+        with (
+            patch.object(telegram_client, "send_message", return_value=True),
+            patch.object(telegram_client, "set_my_commands", return_value=True),
+        ):
+            r_init = dispatch.process_update(self._update("/start", 74))
+            conv1 = str(r_init["conversation"])
+            st1 = get_guest_state(CHAT_ID, conv1)
+            st1["step"] = "collecting"
+            st1["customer_name"] = "Budi"
+            save_guest_state(CHAT_ID, conv1, st1)
+
+            r_clear = dispatch.process_update(self._update("/clear", 75))
+            self.assertEqual(get_guest_state(CHAT_ID, conv1)["step"], "idle")
+            self.assertIsNone(get_guest_state(CHAT_ID, conv1)["customer_name"])
+
+            conv2 = str(r_clear["conversation"])
+            st2 = get_guest_state(CHAT_ID, conv2)
+            st2["step"] = "awaiting_confirmation"
+            save_guest_state(CHAT_ID, conv2, st2)
+
+            dispatch.process_update(self._update("/start", 76))
+            self.assertEqual(get_guest_state(CHAT_ID, conv2)["step"], "idle")
+
 
 class TestConnectorFlags(ConnectorTestBase):
     def test_rule_creates_flag_with_evidence(self):
         with patch.object(telegram_client, "send_message", return_value=True), \
              patch.object(telegram_client, "send_chat_action", return_value=True), \
-             patch.object(dispatch, "_collect_reply", return_value="Baik kak"), \
+             patch("aios_v1.lib.connector.guest_order_flow.handle_guest_message", return_value="Baik kak"), \
              patch.object(dispatch, "explain_flag", return_value="Alasan netral."), \
              patch.object(dispatch, "notify_flag", return_value=True) as notify_mock:
             result = dispatch.process_update(self._update("transfer ke rekening pribadi saya saja"))
@@ -587,7 +683,7 @@ class TestConnectorFlags(ConnectorTestBase):
     def test_neutral_message_creates_no_flag(self):
         with patch.object(telegram_client, "send_message", return_value=True), \
              patch.object(telegram_client, "send_chat_action", return_value=True), \
-             patch.object(dispatch, "_collect_reply", return_value="Baik kak"), \
+             patch("aios_v1.lib.connector.guest_order_flow.handle_guest_message", return_value="Baik kak"), \
              patch.object(dispatch, "notify_flag") as notify_mock:
             result = dispatch.process_update(self._update("Halo kak, stok masih ada?"))
         self.assertEqual(result["flags"], [])
@@ -596,7 +692,7 @@ class TestConnectorFlags(ConnectorTestBase):
     def test_llm_failure_does_not_block_flag(self):
         with patch.object(telegram_client, "send_message", return_value=True), \
              patch.object(telegram_client, "send_chat_action", return_value=True), \
-             patch.object(dispatch, "_collect_reply", return_value="Baik"), \
+             patch("aios_v1.lib.connector.guest_order_flow.handle_guest_message", return_value="Baik"), \
              patch.object(dispatch, "explain_flag", return_value=""), \
              patch.object(dispatch, "notify_flag", return_value=True):
             result = dispatch.process_update(self._update("transfer ke rekening pribadi"))
@@ -609,7 +705,7 @@ class TestConnectorViews(ConnectorTestBase):
     def _make_thread(self) -> str:
         with patch.object(telegram_client, "send_message", return_value=True), \
              patch.object(telegram_client, "send_chat_action", return_value=True), \
-             patch.object(dispatch, "_collect_reply", return_value="ok"), \
+             patch("aios_v1.lib.connector.guest_order_flow.handle_guest_message", return_value="ok"), \
              patch.object(dispatch, "notify_flag", return_value=True):
             result = dispatch.process_update(self._update("transfer ke rekening pribadi"))
         return result["thread"]
@@ -759,7 +855,7 @@ class TestConnectorNotification(ConnectorTestBase):
     def _make_thread(self) -> str:
         with patch.object(telegram_client, "send_message", return_value=True), \
              patch.object(telegram_client, "send_chat_action", return_value=True), \
-             patch.object(dispatch, "_collect_reply", return_value="ok"), \
+             patch("aios_v1.lib.connector.guest_order_flow.handle_guest_message", return_value="ok"), \
              patch.object(dispatch, "notify_flag", return_value=True):
             return dispatch.process_update(self._update("transfer ke rekening pribadi"))["thread"]
 

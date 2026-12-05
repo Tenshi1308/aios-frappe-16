@@ -437,13 +437,13 @@ class TestConnectorLinking(IntegrationTestCase):
         # Pesan berikutnya harus dilayani dengan sesi Guest
         seen_sessions = []
 
-        def spy_reply(mgr, conv, user, txt):
-            seen_sessions.append(user)
+        def spy_reply(*, chat_id, conversation_id, user_message, channel_thread=None):
+            seen_sessions.append(frappe.session.user)
             return "ok"
 
         with patch.object(telegram_client, "send_message", return_value=True), \
              patch.object(telegram_client, "send_chat_action", return_value=True), \
-             patch.object(dispatch, "_collect_reply", side_effect=spy_reply):
+             patch("aios_v1.lib.connector.guest_order_flow.handle_guest_message", side_effect=spy_reply):
             dispatch.process_update(
                 {
                     "update_id": 2,
@@ -481,7 +481,36 @@ class TestConnectorLinking(IntegrationTestCase):
 
     def test_linked_vs_unlinked_telegram_dispatch_prompt_separation(self):
         """9d. Simulasi chat tamu -> tautkan akun -> /unlink: prompt berganti CS tamu -> AI Manager -> CS tamu."""
+        import json
+
         captured_prompts = []
+
+        def fake_extractor(messages, usage=None, **_kwargs):
+            if usage is not None:
+                usage.update(prompt_tokens=1, completion_tokens=1, total_tokens=2)
+            return json.dumps(
+                {
+                    "intent": "chitchat",
+                    "doc_type_hint": None,
+                    "order_relation": None,
+                    "target_draft_id": None,
+                    "items": [],
+                    "items_mode": None,
+                    "customer_type": None,
+                    "customer_name": None,
+                    "contact_person": None,
+                    "mobile_no": None,
+                    "address": None,
+                    "delivery_date_text": None,
+                }
+            )
+
+        def fake_narrator(messages, usage=None, **_kwargs):
+            sys_msgs = [m.get("content", "") for m in messages if m.get("role") == "system"]
+            captured_prompts.append("\n".join(sys_msgs))
+            if usage is not None:
+                usage.update(prompt_tokens=1, completion_tokens=1, total_tokens=2)
+            return "Balasan simulasi"
 
         def fake_chat(messages, usage=None, tools=None, tool_calls=None):
             sys_msgs = [m.get("content", "") for m in messages if m.get("role") == "system"]
@@ -494,6 +523,9 @@ class TestConnectorLinking(IntegrationTestCase):
             patch.object(telegram_client, "send_message", return_value=True),
             patch.object(telegram_client, "send_chat_action", return_value=True),
             patch.object(telegram_client, "set_my_commands", return_value=True),
+            patch("aios_v1.lib.connector.guest_extractor.chat_completion", side_effect=fake_extractor),
+            patch("aios_v1.lib.connector.guest_narrator.chat_completion", side_effect=fake_narrator),
+            patch("aios_v1.lib.connector.guest_order_flow.record_token_usage_batch"),
             patch("aios_v1.managers.base_manager.chat_stream", side_effect=fake_chat),
             patch("aios_v1.managers.base_manager.record_token_usage_batch"),
         ):
@@ -511,7 +543,7 @@ class TestConnectorLinking(IntegrationTestCase):
             )
             self.assertTrue(res1["success"])
             self.assertEqual(len(captured_prompts), 1)
-            self.assertIn("Asisten Layanan Pelanggan resmi perusahaan kami.", captured_prompts[0])
+            self.assertIn("Kamu adalah Customer Service resmi", captured_prompts[0])
             self.assertNotIn("AI Manager bidang Sales and Distribution", captured_prompts[0])
 
             # 2. Tautkan akun karyawan
@@ -575,7 +607,7 @@ class TestConnectorLinking(IntegrationTestCase):
             )
             self.assertTrue(res3["success"])
             self.assertEqual(len(captured_prompts), 3)
-            self.assertIn("Asisten Layanan Pelanggan resmi perusahaan kami.", captured_prompts[2])
+            self.assertIn("Kamu adalah Customer Service resmi", captured_prompts[2])
             self.assertNotIn("AI Manager bidang Sales and Distribution", captured_prompts[2])
 
     def test_guest_item_price_list_and_get_include_official_ppn_11_preview(self):

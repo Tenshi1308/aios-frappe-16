@@ -581,9 +581,13 @@ def process_message(update: dict) -> dict:
 
     # 2. Greeting /start without token (rotates conversation)
     if clean_text == "/start":
+        from aios_v1.lib.connector.guest_state import reset_guest_state
         from aios_v1.lib.connector.linking import rotate_thread_conversation
 
         thread = get_or_create_thread(chat_id, from_user)
+        old_conversation = thread.get("conversation")
+        if old_conversation:
+            reset_guest_state(chat_id, old_conversation)
         effective_user = _resolve_effective_thread_user(thread, chat_id)
         thread["conversation"] = rotate_thread_conversation(thread["name"], effective_user)
         if effective_user != "Guest":
@@ -602,9 +606,13 @@ def process_message(update: dict) -> dict:
 
     # 3. Clear context command: /clear
     if clean_text == "/clear":
+        from aios_v1.lib.connector.guest_state import reset_guest_state
         from aios_v1.lib.connector.linking import rotate_thread_conversation
 
         thread = get_or_create_thread(chat_id, from_user)
+        old_conversation = thread.get("conversation")
+        if old_conversation:
+            reset_guest_state(chat_id, old_conversation)
         effective_user = _resolve_effective_thread_user(thread, chat_id)
         thread["conversation"] = rotate_thread_conversation(thread["name"], effective_user)
         if effective_user != "Guest":
@@ -675,12 +683,22 @@ def process_message(update: dict) -> dict:
         recorded_worker_key = target_worker_key or "manager"
 
         try:
-            reply = _collect_reply(
-                get_manager(BRANCH),
-                conversation,
-                effective_user,
-                text,
-            )
+            if effective_user == "Guest":
+                from aios_v1.lib.connector.guest_order_flow import handle_guest_message
+
+                reply = handle_guest_message(
+                    chat_id=chat_id,
+                    conversation_id=conversation,
+                    user_message=text,
+                    channel_thread=thread,
+                )
+            else:
+                reply = _collect_reply(
+                    get_manager(BRANCH),
+                    conversation,
+                    effective_user,
+                    text,
+                )
         except Exception as exc:
             log_exception("AIOS Connector Reply", exc=exc, context=f"thread={thread['name']}")
             reply = ""

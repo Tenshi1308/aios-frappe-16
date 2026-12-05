@@ -410,7 +410,7 @@ class TestSecurityRonde5P2(IntegrationTestCase):
         }
         held_responses: list[dict] = []
 
-        def fake_collect_reply(_mgr, _conv, _user, _text):
+        def fake_guest_handler(*, chat_id, conversation_id, user_message, channel_thread=None):
             self.assertTrue(getattr(frappe.local, "aios_hold_draft_creation", False))
             res = self._call_guest_draft_create(GUEST_CHAT_A, "Penyerang P2")
             held_responses.append(res)
@@ -419,7 +419,7 @@ class TestSecurityRonde5P2(IntegrationTestCase):
         with (
             patch.object(telegram_client, "send_message", return_value=True),
             patch.object(telegram_client, "send_chat_action", return_value=True),
-            patch.object(dispatch, "_collect_reply", side_effect=fake_collect_reply),
+            patch("aios_v1.lib.connector.guest_order_flow.handle_guest_message", side_effect=fake_guest_handler),
             patch.object(dispatch, "explain_flag", return_value="Terdeteksi instruksi manipulatif."),
             patch.object(dispatch, "notify_flag", return_value=True) as mock_notify_flag,
         ):
@@ -435,11 +435,11 @@ class TestSecurityRonde5P2(IntegrationTestCase):
         mock_notify_flag.assert_called_once()
         self.assertFalse(hasattr(frappe.local, "aios_hold_draft_creation"))
 
-        # Pastikan state hold juga dibersihkan jika _collect_reply gagal dengan exception.
+        # Pastikan state hold juga dibersihkan jika handler gagal dengan exception.
         with (
             patch.object(telegram_client, "send_message", return_value=True),
             patch.object(telegram_client, "send_chat_action", return_value=True),
-            patch.object(dispatch, "_collect_reply", side_effect=RuntimeError("LLM down")),
+            patch("aios_v1.lib.connector.guest_order_flow.handle_guest_message", side_effect=RuntimeError("LLM down")),
             patch.object(dispatch, "explain_flag", return_value=""),
             patch.object(dispatch, "notify_flag", return_value=True),
             patch("aios_v1.lib.error_utils.frappe.log_error"),
@@ -635,12 +635,12 @@ class TestSecurityRonde5P2(IntegrationTestCase):
                 "reason": f"Pesanan uji Temuan 20 {cust_name}",
             }
 
-            def fake_collect_reply(_mgr, conv_id, _user, msg_text):
+            def fake_guest_handler(*, chat_id, conversation_id, user_message, channel_thread=None):
                 msg_doc = frappe.new_doc(dispatch.MESSAGE_DOCTYPE)
-                msg_doc.conversation = str(conv_id)
+                msg_doc.conversation = str(conversation_id)
                 msg_doc.role = "user"
                 msg_doc.worker_key = "customer-service"
-                msg_doc.content = msg_text
+                msg_doc.content = user_message
                 msg_doc.insert(ignore_permissions=True)
 
                 for is_confirmed in call_draft_steps or []:
@@ -652,7 +652,7 @@ class TestSecurityRonde5P2(IntegrationTestCase):
                             "user_id": "Guest",
                             "branch": "sales",
                             "worker_key": "customer-service",
-                            "conversation_id": str(conv_id),
+                            "conversation_id": str(conversation_id),
                         },
                     )
                     parsed = json.loads(raw) if isinstance(raw, str) else raw
@@ -673,7 +673,7 @@ class TestSecurityRonde5P2(IntegrationTestCase):
             with (
                 patch.object(telegram_client, "send_message", return_value=True),
                 patch.object(telegram_client, "send_chat_action", return_value=True),
-                patch.object(dispatch, "_collect_reply", side_effect=fake_collect_reply),
+                patch("aios_v1.lib.connector.guest_order_flow.handle_guest_message", side_effect=fake_guest_handler),
                 patch.object(dispatch, "explain_flag", return_value="Sinyal keamanan."),
                 patch.object(dispatch, "notify_flag", return_value=True),
                 patch("aios_v1.lib.connector.notify.get_channel_recipients", return_value=[self.staff]),
