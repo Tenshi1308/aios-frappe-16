@@ -16,11 +16,6 @@ except ImportError:  # frappe < 15 fallback
 
 from aios_v1.lib.connector import dispatch
 from aios_v1.lib.draft_manager import ALLOWED_DRAFT_DOCTYPES
-from aios_v1.lib.erpnext_action_drafts import (
-	_guest_confirm_used_msg_key,
-	_guest_create_confirm_cache_key,
-	clear_guest_confirm_gate_trace,
-)
 from aios_v1.lib.tool_registry import execute_tool, get_tools_schema_for_worker
 
 CHAT_ID = "880020262"
@@ -185,13 +180,8 @@ class TestGuestDoctypeAndDeliveryDateFixes(IntegrationTestCase):
 				delattr(frappe.local, attr)
 		dispatch.clear_guest_draft_limit(CHAT_ID)
 		dispatch.clear_rate_limit(CHAT_ID)
-		for conv_id in self.convs:
-			clear_guest_confirm_gate_trace(conv_id)
-			frappe.cache().delete_value(_guest_create_confirm_cache_key(CHAT_ID, conv_id))
-			for mid in self.used_msg_ids:
-				frappe.cache().delete_value(_guest_confirm_used_msg_key(CHAT_ID, conv_id, mid))
-		frappe.set_user("Administrator")
 		frappe.db.rollback()
+		frappe.set_user("Administrator")
 
 	def _add_msg(self, role: str, content: str, conv_id: str | None = None) -> str:
 		target_conv = conv_id or self.conv_id
@@ -286,158 +276,7 @@ class TestGuestDoctypeAndDeliveryDateFixes(IntegrationTestCase):
 		self.assertIn("delivery_date", item_props)
 		self.assertEqual(item_props["delivery_date"].get("type"), "string")
 
-	def test_sales_order_promotes_uniform_item_delivery_date_to_root(self):
-		# Varian 1: 1 item bertanggal tanpa root delivery_date -> dipromosikan ke root & terbit DRF-...
-		self._add_msg(
-			"user",
-			"Saya mau pesan 1 pcs Monitor Uji, perorangan, nama Tenten, HP 08987654321, alamat Jl. Sukaduku No 25 Solo, kirim besok",
-		)
-		s1 = self._exec_guest(
-			{
-				"action_type": "CREATE",
-				"doctype": "Sales Order",
-				"data": {
-					"customer": "Tenten",
-					"items": [{"item_code": self.item_code, "qty": 1, "delivery_date": self.tomorrow}],
-				},
-				"customer_info": self._guest_cinfo(),
-				"reason": "Uji promosi tanggal 1 item",
-				"confirmed": False,
-			}
-		)
-		self.assertEqual(s1.get("status"), "CONFIRMATION_REQUIRED", f"Harusnya lolos Langkah 1: {s1}")
-		cache_raw = frappe.cache().get_value(_guest_create_confirm_cache_key(CHAT_ID, self.conv_id))
-		self.assertIsNotNone(cache_raw)
-		challenge = json.loads(cache_raw)
-		self.assertEqual(challenge["stored_action"]["payload"]["data"]["delivery_date"], self.tomorrow)
-
-		self._add_msg("user", "Setuju")
-		d1 = self._exec_guest({"confirmed": True, "confirmation_token": s1["confirmation_token"]})
-		self.assertEqual(d1.get("status"), "PENDING_APPROVAL", f"Harusnya terbit DRF: {d1}")
-		self.assertTrue(str(d1.get("draft_id") or "").startswith("DRF-"))
-		saved1 = json.loads(frappe.db.get_value("Pending Action Draft", d1["draft_id"], "payload"))
-		self.assertEqual(saved1["data"]["delivery_date"], self.tomorrow)
-		self.assertEqual(saved1["data"]["items"][0]["delivery_date"], self.tomorrow)
-
-		# Varian 2: 2 item dengan tanggal identik tanpa root delivery_date -> dipromosikan ke root & terbit DRF-...
-		self._switch_new_conv()
-		self._add_msg(
-			"user",
-			f"Saya mau pesan 2 unit produk berbeda, perorangan, nama Bima Pratama, HP 082133334444, alamat Jl. Merpati No 8 Bandung, kirim tanggal {self.day_after}",
-		)
-		s2 = self._exec_guest(
-			{
-				"action_type": "CREATE",
-				"doctype": "Sales Order",
-				"data": {
-					"customer": "Bima Pratama",
-					"items": [
-						{"item_code": self.item_code, "qty": 1, "delivery_date": self.day_after},
-						{"item_code": self.item_code_2, "qty": 2, "delivery_date": self.day_after},
-					],
-				},
-				"customer_info": self._guest_cinfo(
-					customer_name="Bima Pratama",
-					mobile_no="082133334444",
-					address="Jl. Merpati No 8 Bandung",
-				),
-				"reason": "Uji promosi tanggal 2 item identik",
-				"confirmed": False,
-			}
-		)
-		self.assertEqual(s2.get("status"), "CONFIRMATION_REQUIRED", f"Harusnya lolos Langkah 1: {s2}")
-		cache_raw_2 = frappe.cache().get_value(_guest_create_confirm_cache_key(CHAT_ID, self.conv_id))
-		challenge_2 = json.loads(cache_raw_2)
-		self.assertEqual(challenge_2["stored_action"]["payload"]["data"]["delivery_date"], self.day_after)
-
-		self._add_msg("user", "Ya")
-		d2 = self._exec_guest({"confirmed": True, "confirmation_token": s2["confirmation_token"]})
-		self.assertEqual(d2.get("status"), "PENDING_APPROVAL", f"Harusnya terbit DRF: {d2}")
-		self.assertTrue(str(d2.get("draft_id") or "").startswith("DRF-"))
-		saved2 = json.loads(frappe.db.get_value("Pending Action Draft", d2["draft_id"], "payload"))
-		self.assertEqual(saved2["data"]["delivery_date"], self.day_after)
-		self.assertEqual([it["delivery_date"] for it in saved2["data"]["items"]], [self.day_after, self.day_after])
-
-	def test_sales_order_rejects_ambiguous_multi_item_delivery_dates_without_root(self):
-		self._add_msg(
-			"user",
-			f"Saya pesan 2 unit perorangan, nama Tenten, HP 08987654321, alamat Jl. Sukaduku No 25 Solo, kirim {self.tomorrow}",
-		)
-		diff_res = self._exec_guest(
-			{
-				"action_type": "CREATE",
-				"doctype": "Sales Order",
-				"data": {
-					"customer": "Tenten",
-					"items": [
-						{"item_code": self.item_code, "qty": 1, "delivery_date": self.tomorrow},
-						{"item_code": self.item_code_2, "qty": 1, "delivery_date": add_days(nowdate(), 3)},
-					],
-				},
-				"customer_info": self._guest_cinfo(),
-				"reason": "Uji beda tanggal antar item",
-			}
-		)
-		self.assertEqual(diff_res.get("code"), "AMBIGUOUS_DELIVERY_DATE")
-		self.assertIn("data.delivery_date", diff_res.get("error", ""))
-
-		partial_res = self._exec_guest(
-			{
-				"action_type": "CREATE",
-				"doctype": "Sales Order",
-				"data": {
-					"customer": "Tenten",
-					"items": [
-						{"item_code": self.item_code, "qty": 1, "delivery_date": self.tomorrow},
-						{"item_code": self.item_code_2, "qty": 1},
-					],
-				},
-				"customer_info": self._guest_cinfo(),
-				"reason": "Uji sebagian item bertanggal",
-			}
-		)
-		self.assertEqual(partial_res.get("code"), "AMBIGUOUS_DELIVERY_DATE")
-		self.assertIn("data.delivery_date", partial_res.get("error", ""))
-
-	def test_sales_order_rejects_invalid_item_delivery_date_on_promotion(self):
-		self._add_msg(
-			"user",
-			"Saya pesan 1 pcs perorangan, nama Tenten, HP 08987654321, alamat Jl. Sukaduku No 25 Solo, kirim besok",
-		)
-		res = self._exec_guest(
-			{
-				"action_type": "CREATE",
-				"doctype": "Sales Order",
-				"data": {
-					"customer": "Tenten",
-					"items": [{"item_code": self.item_code, "qty": 1, "delivery_date": "besok"}],
-				},
-				"customer_info": self._guest_cinfo(),
-				"reason": "Uji tanggal item invalid",
-			}
-		)
-		self.assertEqual(res.get("code"), "INVALID_DELIVERY_DATE")
-
-	def test_delivery_date_required_message_points_to_root_data_field(self):
-		self._add_msg(
-			"user",
-			"Saya pesan 1 pcs perorangan, nama Tenten, HP 08987654321, alamat Jl. Sukaduku No 25 Solo, kirim besok",
-		)
-		guest_res = self._exec_guest(
-			{
-				"action_type": "CREATE",
-				"doctype": "Sales Order",
-				"data": {
-					"customer": "Tenten",
-					"items": [{"item_code": self.item_code, "qty": 1}],
-				},
-				"customer_info": self._guest_cinfo(),
-				"reason": "Uji pesan DELIVERY_DATE_REQUIRED tamu",
-			}
-		)
-		self.assertEqual(guest_res.get("code"), "DELIVERY_DATE_REQUIRED")
-		self.assertIn("data.delivery_date", guest_res.get("error", ""))
-
+	def test_delivery_date_required_and_guest_fail_closed_on_draft_create(self):
 		staff_res = self._exec_staff(
 			{
 				"action_type": "CREATE",
@@ -452,127 +291,18 @@ class TestGuestDoctypeAndDeliveryDateFixes(IntegrationTestCase):
 		self.assertEqual(staff_res.get("code"), "VALIDATION_FAILED")
 		self.assertIn("data.delivery_date", staff_res.get("error", ""))
 
-	def test_guest_rejects_quotation_when_conversation_states_order_with_delivery_date(self):
-		self._add_msg(
-			"user",
-			f"Pesan 1 unit Monitor, perorangan, nama Tenten, HP 08987654321, alamat Jl. Sukaduku No 25 Solo, kirim {self.tomorrow}, bayar Cash",
-		)
-		res = self._exec_guest(
+		guest_res = self._exec_guest(
 			{
 				"action_type": "CREATE",
-				"doctype": "Quotation",
+				"doctype": "Sales Order",
 				"data": {
 					"customer": "Tenten",
 					"items": [{"item_code": self.item_code, "qty": 1}],
 				},
 				"customer_info": self._guest_cinfo(),
-				"reason": "Model keliru memilih Quotation untuk pesanan dengan pengiriman",
 			}
 		)
-		self.assertEqual(res.get("code"), "QUOTATION_CONFLICTS_WITH_ORDER_INTENT")
-		self.assertNotIn("confirmation_token", res)
-		self.assertIsNone(frappe.cache().get_value(_guest_create_confirm_cache_key(CHAT_ID, self.conv_id)))
-
-	def test_guest_rejects_quotation_when_payload_contains_delivery_date(self):
-		self._add_msg(
-			"user",
-			"Minta penawaran harga untuk 1 unit Monitor, perorangan, nama Tenten, HP 08987654321, alamat Jl. Sukaduku No 25 Solo",
-		)
-		root_dd_res = self._exec_guest(
-			{
-				"action_type": "CREATE",
-				"doctype": "Quotation",
-				"data": {
-					"customer": "Tenten",
-					"delivery_date": self.tomorrow,
-					"items": [{"item_code": self.item_code, "qty": 1}],
-				},
-				"customer_info": self._guest_cinfo(payment_method=None),
-				"reason": "Quotation dengan root delivery_date",
-			}
-		)
-		self.assertEqual(root_dd_res.get("code"), "QUOTATION_CONFLICTS_WITH_ORDER_INTENT")
-		self.assertNotIn("confirmation_token", root_dd_res)
-		self.assertIsNone(frappe.cache().get_value(_guest_create_confirm_cache_key(CHAT_ID, self.conv_id)))
-
-		item_dd_res = self._exec_guest(
-			{
-				"action_type": "CREATE",
-				"doctype": "Quotation",
-				"data": {
-					"customer": "Tenten",
-					"items": [{"item_code": self.item_code, "qty": 1, "delivery_date": self.tomorrow}],
-				},
-				"customer_info": self._guest_cinfo(payment_method=None),
-				"reason": "Quotation dengan item delivery_date",
-			}
-		)
-		self.assertEqual(item_dd_res.get("code"), "QUOTATION_CONFLICTS_WITH_ORDER_INTENT")
-		self.assertNotIn("confirmation_token", item_dd_res)
-		self.assertIsNone(frappe.cache().get_value(_guest_create_confirm_cache_key(CHAT_ID, self.conv_id)))
-
-	def test_guest_allows_legitimate_quotation_request_even_with_target_date(self):
-		# Kasus 1: minta penawaran harga dulu dengan rencana tanggal kebutuhan
-		self._add_msg(
-			"user",
-			"Minta penawaran harga dulu untuk 2 unit, perorangan, nama Tenten, HP 08987654321, alamat Jl. Sukaduku No 25 Solo, rencana tanggal 10 Desember",
-		)
-		s1 = self._exec_guest(
-			{
-				"action_type": "CREATE",
-				"doctype": "Quotation",
-				"data": {
-					"customer": "Tenten",
-					"items": [{"item_code": self.item_code, "qty": 2}],
-				},
-				"customer_info": self._guest_cinfo(payment_method=None),
-				"reason": "Permintaan penawaran harga dengan rencana tanggal",
-				"confirmed": False,
-			}
-		)
-		self.assertEqual(s1.get("status"), "CONFIRMATION_REQUIRED", f"Quotation sah harusnya lolos: {s1}")
-		self.assertEqual(s1.get("doctype"), "Quotation")
-		self.assertIn("Ringkasan Penawaran", s1.get("message", ""))
-		self.assertNotIn("ketentuan pembayaran Cash", s1.get("message", ""))
-
-		self._add_msg("user", "Setuju")
-		d1 = self._exec_guest({"confirmed": True, "confirmation_token": s1["confirmation_token"]})
-		self.assertEqual(d1.get("status"), "PENDING_APPROVAL", f"Quotation sah harusnya terbit: {d1}")
-		self.assertEqual(d1.get("doctype"), "Quotation")
-
-		# Kasus 2: permintaan quotation untuk perusahaan PT X
-		self._switch_new_conv()
-		self._add_msg(
-			"user",
-			"Buatkan quotation untuk perusahaan PT X, nama kontak Budi Santoso, HP 082133334444, alamat Jl. Sudirman No 10 Jakarta",
-		)
-		s2 = self._exec_guest(
-			{
-				"action_type": "CREATE",
-				"doctype": "Quotation",
-				"data": {
-					"customer": "PT X",
-					"items": [{"item_code": self.item_code, "qty": 1}],
-				},
-				"customer_info": self._guest_cinfo(
-					customer_type="Company",
-					customer_name="PT X",
-					contact_person="Budi Santoso",
-					mobile_no="082133334444",
-					address="Jl. Sudirman No 10 Jakarta",
-					payment_method=None,
-				),
-				"reason": "Permintaan quotation perusahaan",
-				"confirmed": False,
-			}
-		)
-		self.assertEqual(s2.get("status"), "CONFIRMATION_REQUIRED", f"Quotation perusahaan harusnya lolos: {s2}")
-		self.assertEqual(s2.get("doctype"), "Quotation")
-
-		self._add_msg("user", "Ya")
-		d2 = self._exec_guest({"confirmed": True, "confirmation_token": s2["confirmation_token"]})
-		self.assertEqual(d2.get("status"), "PENDING_APPROVAL", f"Quotation perusahaan harusnya terbit: {d2}")
-		self.assertEqual(d2.get("doctype"), "Quotation")
+		self.assertEqual(guest_res.get("code"), "GUEST_TOOL_FORBIDDEN")
 
 	def test_guest_schema_restricts_doctype_enum_to_sales_order_and_quotation(self):
 		guest_schemas = get_tools_schema_for_worker("sales", "customer-service", user="Guest")

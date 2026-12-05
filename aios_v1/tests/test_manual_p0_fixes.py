@@ -16,19 +16,13 @@ except ImportError:  # frappe < 15 fallback
     from frappe.tests.utils import FrappeTestCase as IntegrationTestCase  # type: ignore
 
 from aios_v1.lib.connector import dispatch
-from aios_v1.lib.draft_manager import approve_and_execute_draft
+from aios_v1.lib.draft_manager import approve_and_execute_draft, create_draft
 from aios_v1.lib.erpnext_action_drafts import (
     _compute_draft_snapshot_hash,
     _format_confirmation_message,
-    approve_draft,
-    erpnext_action_draft_create,
-    list_pending_drafts,
 )
-from aios_v1.lib.tool_registry import execute_tool, get_tools_schema_for_worker
+from aios_v1.lib.tool_registry import execute_tool
 from aios_v1.managers import get_manager
-from aios_v1.managers.base_manager import BaseManager
-from aios_v1.plugin_manager.registry import get_branch
-from aios_v1.shared.guest_persona import GUEST_ACTIVE_DIRECTIVE, GUEST_CS_PERSONA
 
 STAFF_EMAIL = "_test.manual.p0.staff@example.com"
 OPERATOR_EMAIL = "_test.manual.p0.tenshi@example.com"
@@ -151,40 +145,32 @@ class TestManualP0Fixes(IntegrationTestCase):
         self,
         chat_id: str,
         qty: int = 1,
-        replace_pending_order: bool = False,
         customer_name: str = "Budi Tamu",
         mobile_no: str = "08987654321",
         address: str = "Jl. Merdeka No. 10, Bandung",
     ) -> dict:
-        frappe.set_user("Guest")
-        frappe.local.aios_channel_thread = {"external_thread_id": chat_id, "channel": "telegram"}
-        args = {
-            "action_type": "CREATE",
+        from aios_v1.lib.connector.guest_order_flow import _build_and_validate_guest_payload
+
+        state = {
             "doctype": "Sales Order",
-            "data": {
-                "customer": customer_name,
-                "delivery_date": self.delivery_date,
-                "items": [{"item_code": self.item_code, "qty": qty}],
-            },
-            "customer_info": {
-                "customer_type": "Individual",
-                "customer_name": customer_name,
-                "mobile_no": mobile_no,
-                "address": address,
-                "payment_method": "Cash",
-            },
-            "replace_pending_order": replace_pending_order,
+            "customer_type": "Individual",
+            "customer_name": customer_name,
+            "mobile_no": mobile_no,
+            "address": address,
+            "delivery_date": self.delivery_date,
+            "items": [{"item_code": self.item_code, "qty": qty}],
         }
-        ctx = {"user_id": "Guest", "branch": "sales", "worker_key": "manager", "is_guest": True}
-        with patch("aios_v1.lib.connector.notify._send_telegram_to_linked_employees"):
-            step1 = self._exec("erpnext_action_draft_create", args, context=ctx)
-            if step1.get("status") != "CONFIRMATION_REQUIRED":
-                return step1
-            return self._exec(
-                "erpnext_action_draft_create",
-                {**args, "confirmed": True, "confirmation_token": step1["confirmation_token"]},
-                context=ctx,
-            )
+        payload, _snap = _build_and_validate_guest_payload(state, chat_id, f"CONV-P0-{uuid.uuid4().hex[:6]}", self.company)
+        draft = create_draft(
+            task_id=f"TEST-P0-{uuid.uuid4().hex[:8]}",
+            action_type="CREATE",
+            payload=payload,
+            branch="sales",
+            created_by_agent="manager",
+            reason="Uji visibilitas & sanitasi P0",
+            user=self.staff,
+        )
+        return {"status": "PENDING_APPROVAL", "draft_id": draft.name}
 
     def _create_conversation(self, user: str) -> str:
         conv = frappe.get_doc(
@@ -196,177 +182,6 @@ class TestManualP0Fixes(IntegrationTestCase):
             }
         ).insert(ignore_permissions=True)
         return conv.name
-
-    # --- TEMUAN 1 (TUGAS 4) ---
-
-    def test_guest_gate_schema_and_prompt_intact(self):
-        frappe.set_user("Guest")
-        for forbidden_action in ("UPDATE_DRAFT", "CANCEL_AND_AMEND"):
-            res = self._exec(
-                "erpnext_action_draft_create",
-                {
-                    "action_type": forbidden_action,
-                    "doctype": "Sales Order",
-                    "name": "SAL-ORD-2026-00001",
-                    "data": {},
-                },
-                context={"user_id": "Guest", "branch": "sales", "worker_key": "manager", "is_guest": True},
-            )
-            self.assertEqual(res.get("code") or res.get("error_code"), "ACTION_FORBIDDEN_FOR_GUEST")
-
-        reject_res = self._exec(
-            "reject_draft",
-            {"draft_id": "DRF-2026-11-00001"},
-            context={"user_id": "Guest", "branch": "sales", "worker_key": "manager", "is_guest": True},
-        )
-        self.assertEqual(reject_res.get("code") or reject_res.get("error_code"), "GUEST_TOOL_FORBIDDEN")
-
-        schemas = get_tools_schema_for_worker("sales", "manager", user="Guest")
-        draft_tool = next(
-            s["function"] for s in schemas if s["function"]["name"] == "erpnext_action_draft_create"
-        )
-        props = draft_tool["parameters"]["properties"]
-        self.assertEqual(props["action_type"]["enum"], ["CREATE"])
-        self.assertNotIn("name", props)
-        self.assertNotIn("name", draft_tool["parameters"].get("required", []))
-        self.assertIn("replace_pending_order", props)
-        self.assertIn("draf lama tidak bisa diedit", draft_tool["description"].lower())
-
-        self.assertIn("Dilarang menjanjikan pembaruan atau pengeditan draf lama", GUEST_CS_PERSONA)
-        self.assertIn("sekalian tambahin", GUEST_CS_PERSONA)
-        self.assertNotIn("replace_pending_order=true", GUEST_CS_PERSONA)
-        self.assertIn("menggantikan pesanan sebelumnya atau dibuat sebagai pesanan terpisah", GUEST_CS_PERSONA)
-        self.assertIn("Dilarang menjanjikan edit/update draf lama", GUEST_ACTIVE_DIRECTIVE)
-
-    def test_supersede_atomic_prevents_double_execution(self):
-        first = self._create_guest_draft(CHAT_A, qty=1, replace_pending_order=False)
-        self.assertEqual(first.get("status"), "PENDING_APPROVAL")
-        draft1_id = first["draft_id"]
-
-        with patch("aios_v1.lib.connector.notify.clear_order_notify_coalesce") as mock_clear:
-            second = self._create_guest_draft(CHAT_A, qty=2, replace_pending_order=True)
-        self.assertEqual(second.get("status"), "PENDING_APPROVAL")
-        draft2_id = second["draft_id"]
-        self.assertIn(draft1_id, second.get("superseded_drafts") or [])
-        mock_clear.assert_called_once_with(CHAT_A)
-
-        d1_row = frappe.db.get_value(
-            "Pending Action Draft", draft1_id, ["status", "rejection_reason"], as_dict=True
-        )
-        self.assertEqual(d1_row.status, "REJECTED")
-        self.assertIn(draft2_id, d1_row.rejection_reason or "")
-
-        unread_old = frappe.db.count(
-            "Notification Log",
-            {"document_type": "Pending Action Draft", "document_name": draft1_id, "read": 0},
-        )
-        self.assertEqual(unread_old, 0)
-
-        frappe.set_user(self.staff)
-        listed = self._exec(
-            "list_pending_drafts",
-            {"limit": 50},
-            context={"user_id": self.staff, "branch": "sales", "worker_key": "manager"},
-        )
-        listed_ids = [d["draft_id"] for d in listed.get("drafts") or []]
-        self.assertNotIn(draft1_id, listed_ids)
-        self.assertIn(draft2_id, listed_ids)
-
-        approve_old = self._exec(
-            "approve_draft",
-            {"draft_id": draft1_id, "confirmed": False},
-            context={"user_id": self.staff, "branch": "sales", "worker_key": "manager"},
-        )
-        self.assertEqual(approve_old.get("code") or approve_old.get("error_code"), "DRAFT_STATUS_INVALID")
-        with self.assertRaises(Exception):
-            approve_and_execute_draft(draft1_id)
-
-        with patch("aios_v1.lib.connector.notify._send_telegram_to_linked_employees"):
-            exec_res = approve_and_execute_draft(draft2_id)
-        self.assertEqual(exec_res.get("draft_status"), "EXECUTED")
-        so_name = exec_res["name"]
-        so_doc = frappe.get_doc("Sales Order", so_name)
-        self.assertEqual(float(so_doc.items[0].qty), 2.0)
-
-    def test_supersede_cross_guest_isolation_hold_and_approved_untouched(self):
-        draft_a = self._create_guest_draft(CHAT_A, qty=1, replace_pending_order=False)["draft_id"]
-
-        # Tamu chat B mencoba replace_pending_order=True -> tidak boleh menyentuh draf milik chat A.
-        draft_b = self._create_guest_draft(CHAT_B, qty=1, replace_pending_order=True)["draft_id"]
-        self.assertEqual(frappe.db.get_value("Pending Action Draft", draft_a, "status"), "PENDING_APPROVAL")
-        self.assertEqual(frappe.db.get_value("Pending Action Draft", draft_b, "status"), "PENDING_APPROVAL")
-
-        # Saat flag injeksi aktif (aios_hold_draft_creation=True), draf baru ditahan dan draf lama tetap utuh.
-        frappe.local.aios_hold_draft_creation = True
-        held = self._create_guest_draft(CHAT_A, qty=3, replace_pending_order=True)
-        frappe.local.aios_hold_draft_creation = False
-        self.assertEqual(held.get("code") or held.get("error_code"), "DRAFT_HELD_SECURITY_FLAG")
-        self.assertEqual(frappe.db.get_value("Pending Action Draft", draft_a, "status"), "PENDING_APPROVAL")
-
-        # Draf yang sudah APPROVED tidak boleh tersentuh supersede.
-        frappe.db.set_value("Pending Action Draft", draft_a, "status", "APPROVED")
-        self._create_guest_draft(CHAT_A, qty=2, replace_pending_order=True)
-        self.assertEqual(frappe.db.get_value("Pending Action Draft", draft_a, "status"), "APPROVED")
-
-    def _guest_quota_count(self, chat_id: str) -> int:
-        return dispatch._read_guest_draft_count(frappe.cache(), dispatch._guest_draft_day_key(chat_id))
-
-    def test_supersede_quota_and_no_silent_replace(self):
-        d1 = self._create_guest_draft(CHAT_A, qty=1, replace_pending_order=False)["draft_id"]
-        self.assertEqual(self._guest_quota_count(CHAT_A), 1)
-
-        # Tanpa replace_pending_order=True, tidak ada penggantian diam-diam (isi berbeda).
-        d2 = self._create_guest_draft(CHAT_A, qty=2, replace_pending_order=False)["draft_id"]
-        self.assertEqual(self._guest_quota_count(CHAT_A), 2)
-        self.assertEqual(frappe.db.get_value("Pending Action Draft", d1, "status"), "PENDING_APPROVAL")
-        self.assertEqual(frappe.db.get_value("Pending Action Draft", d2, "status"), "PENDING_APPROVAL")
-
-        # Revisi ke-3 dengan replace_pending_order=True tetap memakan kuota (+1).
-        d3 = self._create_guest_draft(CHAT_A, qty=3, replace_pending_order=True)["draft_id"]
-        self.assertEqual(self._guest_quota_count(CHAT_A), 3)
-        self.assertEqual(frappe.db.get_value("Pending Action Draft", d3, "status"), "PENDING_APPROVAL")
-
-        # Buat ke-4 & ke-5 hingga mencapai batas GUEST_DRAFT_LIMIT_DAY (5).
-        self._create_guest_draft(CHAT_A, qty=4, replace_pending_order=True)
-        d5 = self._create_guest_draft(CHAT_A, qty=5, replace_pending_order=True)["draft_id"]
-        self.assertEqual(self._guest_quota_count(CHAT_A), dispatch.GUEST_DRAFT_LIMIT_DAY)
-
-        d6 = self._create_guest_draft(CHAT_A, qty=6, replace_pending_order=True)
-        self.assertEqual(d6.get("code") or d6.get("error_code"), "GUEST_DRAFT_LIMIT_EXCEEDED")
-        self.assertEqual(frappe.db.get_value("Pending Action Draft", d5, "status"), "PENDING_APPROVAL")
-
-    def test_wording_rules_and_bisa_banget_via_handle_stream(self):
-        conv_id = self._create_conversation("Guest")
-        mgr = BaseManager(get_branch("sales"))
-        captured_messages = []
-        captured_tools = []
-
-        def fake_chat_stream(messages, tools=None, **kwargs):
-            captured_messages.append(messages)
-            captured_tools.append(tools or [])
-            yield "Apakah pesanan ini menggantikan pesanan sebelumnya atau dibuat sebagai pesanan terpisah?"
-
-        with (
-            patch("aios_v1.managers.base_manager.chat_stream", side_effect=fake_chat_stream),
-            patch("aios_v1.managers.base_manager.record_token_usage_batch"),
-        ):
-            list(
-                mgr.handle_stream(
-                    "emg bisa ke pesanan monitor sebelumnya? sekalian tambahin 1 USB-C dong",
-                    conversation_id=conv_id,
-                    user="Guest",
-                )
-            )
-
-        sys_prompt = captured_messages[0][0]["content"]
-        self.assertIn("Dilarang menjanjikan pembaruan atau pengeditan draf lama", sys_prompt)
-        self.assertIn("sekalian tambahin", sys_prompt)
-        self.assertIn("menggantikan pesanan sebelumnya atau dibuat sebagai pesanan terpisah", sys_prompt)
-        draft_schema = next(
-            t["function"] for t in captured_tools[0] if t["function"]["name"] == "erpnext_action_draft_create"
-        )
-        self.assertEqual(draft_schema["parameters"]["properties"]["action_type"]["enum"], ["CREATE"])
-        self.assertNotIn("name", draft_schema["parameters"]["properties"])
 
     # --- TEMUAN 2 (TUGAS 8) ---
 
@@ -528,10 +343,8 @@ class TestManualP0Fixes(IntegrationTestCase):
         self.assertIn("BUKAN Customer/pelanggan", staff_prompt)
         self.assertIn("DILARANG mendelegasikan penelusuran draf pending", staff_prompt)
 
-        guest_prompt = sales_mgr.build_system_prompt(None, user="Guest")
-        self.assertIn("Asisten Layanan Pelanggan resmi perusahaan kami.", guest_prompt)
-        self.assertNotIn(self.operator, guest_prompt)
-        self.assertNotIn("Pengguna sesi (lawan bicara Anda)", guest_prompt)
+        with self.assertRaises(frappe.PermissionError):
+            sales_mgr.build_system_prompt(None, user="Guest")
 
     def test_handle_stream_who_am_i_and_customer_name_collision(self):
         if not frappe.db.exists("Customer", "Tenshi"):

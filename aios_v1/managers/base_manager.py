@@ -37,7 +37,6 @@ from aios_v1.plugin_manager.registry import get_branch, get_worker, is_branch_en
 from aios_v1.services.usage import record_token_usage_batch
 from aios_v1.shared.aios_ethos import AIOS_ETHOS
 from aios_v1.shared.base_persona import BASE_PERSONA
-from aios_v1.shared.guest_persona import GUEST_ACTIVE_DIRECTIVE, GUEST_CS_PERSONA
 
 
 def _sanitize_prompt_identity(value, max_len: int = 160) -> str:
@@ -784,16 +783,7 @@ class BaseManager:
         persona_context = (setting.get("company_context_persona") or "").strip()
 
         if eff_user == "Guest":
-            default_company = (setting.get("default_company") or "").strip()
-            if not default_company and frappe.db.exists("DocType", "Global Defaults"):
-                default_company = (frappe.db.get_single_value("Global Defaults", "default_company") or "").strip()
-            today_iso = nowdate()
-            return GUEST_CS_PERSONA.format(
-                default_company=default_company,
-                company_context_persona=persona_context,
-                today_iso=today_iso,
-                tomorrow_iso=add_days(today_iso, 1),
-            )
+            frappe.throw("Sesi Guest tidak diizinkan mengakses AI Manager.", frappe.PermissionError)
 
         if worker_def:
             parts = self._build_worker_prompt(worker_def)
@@ -1232,9 +1222,7 @@ class BaseManager:
             return
 
         system_prompt = self.build_system_prompt(worker_def, user)
-        if user == "Guest":
-            active_directive = GUEST_ACTIVE_DIRECTIVE
-        elif worker_def is None:
+        if worker_def is None:
             active_directive = (
                 f"[DIREKTIF PERAN AKTIF]: Anda adalah AI MANAGER {self.branch['name'].upper()} (UMUM). "
                 f"Jawablah tegas sebagai manajer umum yang mengoordinasikan seluruh sub-agent di bidang ini."
@@ -1248,12 +1236,6 @@ class BaseManager:
             )
 
         system_sections = [system_prompt, active_directive]
-        if user == "Guest":
-            from aios_v1.lib.erpnext_action_drafts import build_guest_server_order_state_block
-
-            order_state_block = build_guest_server_order_state_block(str(conversation_id))
-            if order_state_block:
-                system_sections.append(order_state_block)
         if attachments:
             if not isinstance(attachments, list) or not all(isinstance(item, dict) for item in attachments):
                 log_exception("AIOS Attachments", context="attachments bukan list of dict; metadata diabaikan")

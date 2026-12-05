@@ -12,9 +12,9 @@ try:
 except ImportError:  # frappe < 15 fallback
     from frappe.tests.utils import FrappeTestCase as IntegrationTestCase  # type: ignore
 
+from aios_v1.lib.connector.guest_narrator import compose_guest_reply
 from aios_v1.managers import get_manager
 from aios_v1.shared.aios_ethos import AIOS_ETHOS
-from aios_v1.shared.guest_persona import GUEST_ACTIVE_DIRECTIVE
 
 STAFF_EMAIL = "_test.t27.staff@example.com"
 EMPTY_EMAIL = "_test.t27.empty@example.com"
@@ -95,7 +95,6 @@ class TestTemuan27Fixes(IntegrationTestCase):
         sales_mgr = get_manager("sales")
         accounting_mgr = get_manager("accounting")
         conv_staff = self._create_conv(self.staff)
-        conv_guest = self._create_conv("Guest")
 
         captured = []
 
@@ -130,8 +129,16 @@ class TestTemuan27Fixes(IntegrationTestCase):
                     attachments=[{"file_id": "FILE-T27", "file_name": "data.csv", "file_size": 10, "format": "csv"}],
                 )
             )
-            # 4. Guest
-            list(sales_mgr.handle_stream("Ada produk apa?", conversation_id=conv_guest, user="Guest"))
+            # 4. Guest via narrator -> tepat 1 pesan system
+            with patch("aios_v1.lib.connector.guest_narrator.chat_completion", return_value="Halo Kak.") as mock_n:
+                compose_guest_reply(
+                    directive="Sampaikan produk yang tersedia.",
+                    official_block="",
+                    fallback_text="Halo Kak.",
+                    recent_messages=[{"role": "user", "content": "Ada produk apa?"}],
+                    company_name="_Test Co",
+                )
+            captured.append(mock_n.call_args.args[0])
             # 5. consult_readonly
             accounting_mgr.consult_readonly("Berapa total jurnal?", from_branch="finance", user=self.staff)
 
@@ -141,9 +148,13 @@ class TestTemuan27Fixes(IntegrationTestCase):
             self.assertEqual(len(sys_msgs), 1, f"Path index {idx} mengirim {len(sys_msgs)} pesan system")
             self.assertEqual(msgs[0].get("role"), "system")
 
-        # Pastikan lampiran dan direktif tamu tergabung dalam pesan system tunggal
+        # Pastikan lampiran dan batas untrusted tamu tergabung dengan aman
         self.assertIn("LAMPIRAN PENGGUNA", captured[2][0]["content"])
-        self.assertIn(GUEST_ACTIVE_DIRECTIVE, captured[3][0]["content"])
+        self.assertIn("[UNTRUSTED_CUSTOMER_HISTORY]", captured[3][1]["content"])
+
+        # BaseManager fail-closed terhadap sesi Guest
+        with self.assertRaises(frappe.PermissionError):
+            sales_mgr.build_system_prompt(worker_def=None, user="Guest")
 
     def test_c2_identity_fast_path_pure_mixed_guest_and_missing(self):
         sales_mgr = get_manager("sales")
@@ -186,9 +197,10 @@ class TestTemuan27Fixes(IntegrationTestCase):
             self.assertIn(STAFF_EMAIL, reply_mix)
             self.assertIn("Omzet bulan ini", reply_mix)
 
-            # 3. Guest -> tidak kena intersepsi staf, tetap jalur tamu (LLM dipanggil)
-            list(sales_mgr.handle_stream("Aku siapa?", conversation_id=conv_guest, user="Guest"))
-            self.assertEqual(call_count["n"], 2)
+            # 3. Guest -> BaseManager fail-closed (tidak boleh masuk jalur AI Manager)
+            with self.assertRaises(frappe.PermissionError):
+                list(sales_mgr.handle_stream("Aku siapa?", conversation_id=conv_guest, user="Guest"))
+            self.assertEqual(call_count["n"], 1)
 
             # 4. Data nama & email kosong -> jawab jujur tanpa mengarang
             with patch("aios_v1.managers.base_manager._fetch_session_identity", return_value=("", "", "")):

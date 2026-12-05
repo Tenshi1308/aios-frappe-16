@@ -344,45 +344,16 @@ class TestConnectorLinking(IntegrationTestCase):
             self.addCleanup(_cleanup_catalog_fixture)
             frappe.set_user("Guest")
 
-            with patch("aios_v1.lib.erpnext_action_drafts.create_draft") as mock_draft:
-                mock_draft.return_value = frappe._dict(name="DRAFT-001")
-                guest_cinfo = {
-                    "customer_type": "Individual",
-                    "customer_name": "Budi Pelanggan",
-                    "mobile_no": "082145678910",
-                    "address": "Jalan Merdeka No. 10, Bandung",
-                    "payment_method": "Cash",
-                }
-                step1_res = erpnext_action_draft_create(
-                    action_type="CREATE",
+            # Guest dilarang memanggil tool erpnext_action_draft_create secara langsung (fail-closed)
+            for action in ("CREATE", "UPDATE_DRAFT"):
+                denied = erpnext_action_draft_create(
+                    action_type=action,
                     doctype="Sales Order",
                     data={"customer": "Budi Pelanggan", "items": [{"item_code": catalog_item, "qty": 2}], "delivery_date": "2026-11-15"},
-                    reason="Order dari web chat",
-                    customer_info=guest_cinfo,
+                    name="SO-001" if action == "UPDATE_DRAFT" else None,
                 )
-                self.assertEqual(step1_res["status"], "CONFIRMATION_REQUIRED")
-                draft_res = erpnext_action_draft_create(
-                    action_type="CREATE",
-                    doctype="Sales Order",
-                    data={"customer": "Budi Pelanggan", "items": [{"item_code": catalog_item, "qty": 2}], "delivery_date": "2026-11-15"},
-                    reason="Order dari web chat",
-                    customer_info=guest_cinfo,
-                    confirmed=True,
-                    confirmation_token=step1_res["confirmation_token"],
-                )
-                self.assertEqual(draft_res["status"], "PENDING_APPROVAL")
-                # Pemilik draf untuk tamu diarahkan ke penerima kanal aktif
-                _, draft_kw = mock_draft.call_args
-                self.assertEqual(draft_kw.get("user"), self.owner)
-
-            # UPDATE_DRAFT diblokir untuk tamu
-            bad_draft = erpnext_action_draft_create(
-                action_type="UPDATE_DRAFT",
-                doctype="Sales Order",
-                data={},
-                name="SO-001",
-            )
-            self.assertEqual(bad_draft.get("code"), "ACTION_FORBIDDEN_FOR_GUEST")
+                self.assertFalse(denied.get("success", True))
+                self.assertEqual(denied.get("code"), "GUEST_TOOL_FORBIDDEN")
 
     def test_linked_employee_scoped_to_sales(self):
         """8. Karyawan Sales and Distribution diizinkan untuk perkakas Sales, ditolak untuk perkakas di luar Sales."""
@@ -458,15 +429,25 @@ class TestConnectorLinking(IntegrationTestCase):
         self.assertEqual(seen_sessions, ["Guest"])
 
     def test_guest_system_prompt_uses_cs_persona_and_excludes_internal_manager_claims(self):
-        """9a. Prompt sistem untuk Guest memakai persona CS tamu dan bersih dari klaim AI Manager internal."""
+        """9a. BaseManager fail-closed untuk Guest dan narrator CS tamu bersih dari klaim AI Manager internal."""
+        from aios_v1.lib.connector.guest_narrator import compose_guest_reply
         from aios_v1.managers import get_manager
 
         sales_mgr = get_manager("sales")
-        prompt = sales_mgr.build_system_prompt(None, user="Guest")
+        with self.assertRaises(frappe.PermissionError):
+            sales_mgr.build_system_prompt(None, user="Guest")
 
-        self.assertIn("Asisten Layanan Pelanggan resmi perusahaan kami.", prompt)
-        self.assertIn("Menampilkan daftar produk beserta spesifikasi dasar dari katalog perusahaan.", prompt)
-        self.assertIn("Membantu mencatat pesanan pembelian baru dan permintaan penawaran harga", prompt)
+        captured = []
+        with patch("aios_v1.lib.connector.guest_narrator.chat_completion", side_effect=lambda msgs, **_: captured.append(msgs) or "Halo Kak"):
+            compose_guest_reply(
+                directive="Sapa pelanggan.",
+                official_block="",
+                fallback_text="Halo Kak.",
+                recent_messages=[],
+                company_name="_Test Company",
+            )
+        prompt = captured[0][0]["content"]
+        self.assertIn("customer service resmi", prompt.lower())
 
         for forbidden in (
             "AI Manager",

@@ -1087,7 +1087,6 @@ class TestConnectorDraftActions(IntegrationTestCase):
                     delattr(frappe.local, "aios_channel")
 
                 emp_prompt = sales_mgr.build_system_prompt(worker_def=None, user=self.receiver)
-                guest_prompt = sales_mgr.build_system_prompt(worker_def=None, user="Guest")
 
                 # Karyawan berwenang mendapatkan header kanal-netral dan 4 langkah protokol
                 self.assertIn("PROTOKOL AKSI DRAF (KARYAWAN BERWENANG):", emp_prompt)
@@ -1099,12 +1098,9 @@ class TestConnectorDraftActions(IntegrationTestCase):
                 for elem in protocol_elements:
                     self.assertIn(elem, emp_prompt)
 
-                # 2. Guest persona tetap terlindungi di kedua kanal
-                self.assertNotIn("approve_draft", guest_prompt)
-                self.assertNotIn("reject_draft", guest_prompt)
-                self.assertNotIn("confirm_cash_payment", guest_prompt)
-                self.assertNotIn("list_pending_drafts", guest_prompt)
-                self.assertNotIn("PROTOKOL AKSI DRAF", guest_prompt)
+                # 2. Guest fail-closed pada AI Manager prompt di kedua kanal
+                with self.assertRaises(frappe.PermissionError):
+                    sales_mgr.build_system_prompt(worker_def=None, user="Guest")
 
             # 3. Ekasa Desk: finance manager dan sales sub-agent tidak memuat protokol aksi draf
             if hasattr(frappe.local, "aios_channel"):

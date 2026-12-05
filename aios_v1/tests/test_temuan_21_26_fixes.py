@@ -15,14 +15,10 @@ except ImportError:  # frappe < 15 fallback
     from frappe.tests.utils import FrappeTestCase as IntegrationTestCase  # type: ignore
 
 from aios_v1.lib.connector import dispatch
-from aios_v1.lib.draft_manager import get_draft
-from aios_v1.lib.erpnext_core_data import _GUEST_DRAFT_CREATE_DESCRIPTION
-from aios_v1.lib.tool_registry import GUEST_ALLOWED_TOOLS, execute_tool, get_tools_schema_for_worker
+from aios_v1.lib.draft_manager import create_draft, get_draft
+from aios_v1.lib.tool_registry import execute_tool
 from aios_v1.managers import get_manager
-from aios_v1.managers.base_manager import BaseManager
-from aios_v1.plugin_manager.registry import get_branch
 from aios_v1.shared.aios_ethos import AIOS_ETHOS
-from aios_v1.shared.guest_persona import GUEST_ACTIVE_DIRECTIVE, GUEST_CS_PERSONA
 
 STAFF_EMAIL = "_test.t21.staff@example.com"
 CHAT_ID = "880021001"
@@ -157,151 +153,37 @@ class TestTemuan21To26Fixes(IntegrationTestCase):
             }
         ).insert(ignore_permissions=True)
 
-    def _guest_quota(self) -> int:
-        return dispatch._read_guest_draft_count(frappe.cache(), dispatch._guest_draft_day_key(CHAT_ID))
-
-    def _call_guest_create(
+    def _create_sample_draft(
         self,
-        conv_id: str,
         qty: int = 1,
-        replace_pending_order: bool = False,
-        is_separate_order: bool = False,
         worker_key: str = "customer-service",
-    ) -> dict:
-        frappe.set_user("Guest")
-        frappe.local.aios_channel_thread = {
-            "external_thread_id": CHAT_ID,
-            "channel": "telegram",
-            "conversation": conv_id,
-        }
-        args = {
-            "action_type": "CREATE",
-            "doctype": "Sales Order",
-            "data": {
-                "customer": "Tenten",
-                "delivery_date": self.delivery_date,
-                "items": [{"item_code": self.item_code, "qty": qty}],
-            },
-            "customer_info": {
-                "customer_type": "Individual",
-                "customer_name": "Tenten",
-                "mobile_no": "08987654321",
-                "address": "Jl. Sukaduku No 25, Solo",
-                "payment_method": "Cash",
-            },
-            "replace_pending_order": replace_pending_order,
-            "is_separate_order": is_separate_order,
-        }
-        ctx = {"user_id": "Guest", "branch": "sales", "worker_key": worker_key, "is_guest": True}
-        with patch("aios_v1.lib.connector.notify._send_telegram_to_linked_employees"):
-            step1 = self._exec("erpnext_action_draft_create", args, context=ctx)
-            if step1.get("status") != "CONFIRMATION_REQUIRED":
-                return step1
-            return self._exec(
-                "erpnext_action_draft_create",
-                {**args, "confirmed": True, "confirmation_token": step1["confirmation_token"]},
-                context=ctx,
-            )
-
-    # --- TEMUAN 21: IDEMPOTENCY & PESANAN TERPISAH ---
-
-    def test_setuju_after_draft_blocks_duplicate_and_preserves_quota(self):
-        conv_id = self._create_conversation("Guest")
-        self._add_user_msg(conv_id, "Gabung aja")
-        first = self._call_guest_create(conv_id, qty=1)
-        self.assertEqual(first.get("status"), "PENDING_APPROVAL")
-        draft1_id = first["draft_id"]
-        self.assertEqual(self._guest_quota(), 1)
-
-        # Pelanggan hanya membalas "Setuju" tanpa minta revisi atau pesanan terpisah.
-        self._add_user_msg(conv_id, "Setuju")
-        for replace_flag in (False, True):
-            dup = self._call_guest_create(
-                conv_id,
-                qty=1,
-                replace_pending_order=replace_flag,
-                is_separate_order=True,  # walau LLM salah menyetel flag, pesan user terakhir hanya "Setuju"
-            )
-            self.assertEqual(dup.get("status"), "ALREADY_PENDING")
-            self.assertIs(dup.get("duplicate_prevented"), True)
-            self.assertEqual(dup.get("draft_id"), draft1_id)
-            self.assertEqual(self._guest_quota(), 1)
-            self.assertEqual(frappe.db.get_value("Pending Action Draft", draft1_id, "status"), "PENDING_APPROVAL")
-
-        # Bila isi pesanan benar-benar berubah (qty=2) + replace_pending_order=True -> tetap supersede & kuota +1.
-        self._add_user_msg(conv_id, "sekalian tambahin 1 unit lagi")
-        second = self._call_guest_create(conv_id, qty=2, replace_pending_order=True)
-        self.assertEqual(second.get("status"), "PENDING_APPROVAL")
-        self.assertIn(draft1_id, second.get("superseded_drafts") or [])
-        self.assertEqual(frappe.db.get_value("Pending Action Draft", draft1_id, "status"), "REJECTED")
-        self.assertEqual(self._guest_quota(), 2)
-
-    def test_explicit_separate_order_allows_identical_payload_across_multi_turn(self):
-        conv_id = self._create_conversation("Guest")
-        self._add_user_msg(conv_id, "Pesan 1 unit dulu")
-        d1 = self._call_guest_create(conv_id, qty=1)["draft_id"]
-        self.assertEqual(self._guest_quota(), 1)
-
-        # Alur 2 giliran: giliran N bilang "buat pesanan baru yang terpisah", giliran N+1 bilang "Setuju".
-        self._add_user_msg(conv_id, "Buat pesanan baru yang terpisah aja untuk adikku")
-        self._add_user_msg(conv_id, "Setuju")
-        d2_res = self._call_guest_create(
-            conv_id,
-            qty=1,
-            replace_pending_order=False,
-            is_separate_order=True,
-        )
-        self.assertEqual(d2_res.get("status"), "PENDING_APPROVAL")
-        d2 = d2_res["draft_id"]
-        self.assertNotEqual(d1, d2)
-        self.assertEqual(frappe.db.get_value("Pending Action Draft", d1, "status"), "PENDING_APPROVAL")
-        self.assertEqual(frappe.db.get_value("Pending Action Draft", d2, "status"), "PENDING_APPROVAL")
-        self.assertEqual(self._guest_quota(), 2)
-
-    # --- TEMUAN 21 LANJUTAN: PESAN JUJUR SAAT GAGAL ---
-
-    def test_guest_validation_error_hint_and_no_manual_promise_rules(self):
-        self.assertIn("DILARANG KERAS mengatakan \"sistem mengalami kendala teknis\"", GUEST_CS_PERSONA)
-        self.assertIn("memproses pesanan secara manual", GUEST_CS_PERSONA)
-        self.assertIn("DILARANG mengatakan 'sistem mengalami kendala teknis'", GUEST_ACTIVE_DIRECTIVE)
-        self.assertIn("menunggu persetujuan tim", GUEST_CS_PERSONA)
-
-        frappe.set_user("Guest")
-        frappe.local.aios_channel_thread = {"external_thread_id": CHAT_ID, "channel": "telegram"}
-        err = self._exec(
-            "erpnext_action_draft_create",
-            {
-                "action_type": "CREATE",
+    ) -> str:
+        draft = create_draft(
+            task_id=f"TEST-T21-{uuid.uuid4().hex[:8]}",
+            action_type="CREATE",
+            payload={
                 "doctype": "Sales Order",
+                "created_by_guest": True,
+                "source_telegram_chat_id": CHAT_ID,
                 "data": {
                     "customer": "Tenten",
                     "delivery_date": self.delivery_date,
-                    "items": [{"item_code": "_TIDAK_ADA_ITEM_", "qty": 1}],
+                    "items": [{"item_code": self.item_code, "qty": qty}],
                 },
                 "customer_info": {
                     "customer_type": "Individual",
                     "customer_name": "Tenten",
                     "mobile_no": "08987654321",
-                    "address": "Solo",
+                    "address": "Jl. Sukaduku No 25, Solo",
                     "payment_method": "Cash",
                 },
             },
-            context={"user_id": "Guest", "branch": "sales", "worker_key": "customer-service", "is_guest": True},
+            branch="sales",
+            created_by_agent=worker_key,
+            reason="Uji label agen T21",
+            user=self.staff,
         )
-        err_msg = err.get("error") or err.get("message") or ""
-        self.assertIn("Draf BELUM dibuat", err_msg)
-        self.assertIn("proses manual", err_msg)
-
-    # --- TEMUAN 22: ANTI-BOCOR PARAMETER INTERNAL & KALIMAT BAKU ---
-
-    def test_no_internal_param_string_leaked_in_guest_prompts_or_description(self):
-        for text in (GUEST_CS_PERSONA, GUEST_ACTIVE_DIRECTIVE, _GUEST_DRAFT_CREATE_DESCRIPTION):
-            self.assertNotIn("replace_pending_order=true", text)
-            self.assertNotIn("replace_pending_order=false", text)
-            self.assertNotIn("action_type='CREATE'", text)
-        self.assertIn("Bisa. Karena pesanan sebelumnya sudah tercatat untuk ditinjau tim", GUEST_CS_PERSONA)
-        self.assertIn("Produk apa yang ingin ditambahkan?", GUEST_CS_PERSONA)
-        self.assertIn("DILARANG KERAS menyebut nama fungsi, nama parameter teknis", GUEST_CS_PERSONA)
+        return draft.name
 
     # --- TEMUAN 23 & 24: IDENTITAS OPERATOR & ANTI-BOCOR NAMA TOOL ---
 
@@ -380,44 +262,18 @@ class TestTemuan21To26Fixes(IntegrationTestCase):
 
         self.assertTrue(any("DELEGATION_INVALID" in str(m.get("content") or "") for m in tool_results_seen))
 
-    # --- JALUR 2: ROUTING TAMU TELEGRAM KE CUSTOMER-SERVICE ---
+    # --- ROUTING TAMU TELEGRAM KE STATE MACHINE SERVER ---
 
-    def test_jalur2_guest_telegram_routes_to_customer_service_with_guest_guardrails(self):
+    def test_jalur2_guest_telegram_routes_to_guest_order_flow_and_staff_to_manager(self):
         conv_id = self._create_conversation("Guest")
-        sales_mgr = BaseManager(get_branch("sales"))
-        captured_tools = []
-        captured_prompts = []
 
-        def fake_chat_stream(messages, tools=None, **kwargs):
-            captured_prompts.append(messages[0]["content"])
-            captured_tools.append([t["function"]["name"] for t in (tools or [])])
-            yield "Halo, saya Asisten Layanan Pelanggan."
-
-        with (
-            patch("aios_v1.managers.base_manager.chat_stream", side_effect=fake_chat_stream),
-            patch("aios_v1.managers.base_manager.record_token_usage_batch"),
-        ):
-            reply = dispatch._collect_reply(sales_mgr, conv_id, "Guest", "Haloo", worker_key="customer-service")
-
-        self.assertIn("Asisten Layanan Pelanggan", reply)
-        self.assertIn("Asisten Layanan Pelanggan resmi perusahaan kami.", captured_prompts[0])
-        self.assertEqual(set(captured_tools[0]), set(GUEST_ALLOWED_TOOLS) & set(captured_tools[0]))
-        self.assertNotIn("orchestrator_delegate_to_subagent", captured_tools[0])
-
-        saved_roles = frappe.get_all(
-            "AIOS Message",
-            filters={"conversation": str(conv_id)},
-            fields=["role", "worker_key"],
-            order_by="creation asc, name asc",
-        )
-        self.assertTrue(saved_roles)
-        self.assertTrue(all(r["worker_key"] == "customer-service" for r in saved_roles))
-
-        # Verifikasi process_update routing: Guest -> customer-service, non-Guest -> None (default manager).
+        # Verifikasi process_update routing: Guest -> handle_guest_message (bukan BaseManager.handle_stream),
+        # non-Guest -> BaseManager.handle_stream dengan worker_key=None.
         with (
             patch("aios_v1.lib.connector.dispatch._resolve_effective_thread_user", return_value="Guest"),
             patch("aios_v1.lib.connector.dispatch.get_or_create_thread", return_value={"name": "THR-TEST", "conversation": conv_id, "external_thread_id": CHAT_ID}),
-            patch("aios_v1.managers.base_manager.BaseManager.handle_stream", return_value=iter([])) as mock_stream_guest,
+            patch("aios_v1.lib.connector.guest_order_flow.handle_guest_message", return_value="Halo Kak.") as mock_guest_flow,
+            patch("aios_v1.managers.base_manager.BaseManager.handle_stream") as mock_stream_guest,
             patch("aios_v1.lib.connector.dispatch.telegram_client.send_chat_action"),
             patch("aios_v1.lib.connector.dispatch.telegram_client.send_message"),
             patch("aios_v1.lib.connector.dispatch._raise_flags", return_value=[]),
@@ -426,7 +282,8 @@ class TestTemuan21To26Fixes(IntegrationTestCase):
             patch("aios_v1.lib.connector.dispatch.frappe.db.set_value"),
         ):
             dispatch.process_update({"update_id": 1, "message": {"chat": {"id": CHAT_ID}, "from": {"id": 1}, "text": "Hai"}})
-            self.assertEqual(mock_stream_guest.call_args.kwargs.get("worker_key"), "customer-service")
+            mock_guest_flow.assert_called_once()
+            mock_stream_guest.assert_not_called()
 
         with (
             patch("aios_v1.lib.connector.dispatch._resolve_effective_thread_user", return_value=self.staff),
@@ -445,17 +302,8 @@ class TestTemuan21To26Fixes(IntegrationTestCase):
     # --- TUGAS 9: PEMETAAN NAMA TAMPIL CREATED_BY_AGENT ---
 
     def test_created_by_agent_label_mapped_on_read_while_db_keeps_raw_key(self):
-        conv_id = self._create_conversation("Guest")
-        cs_draft = self._call_guest_create(conv_id, qty=1, worker_key="customer-service")["draft_id"]
-
-        # Draf lama / draf manager tetap punya created_by_agent="manager" di DB.
-        self._add_user_msg(conv_id, "Buat pesanan terpisah", worker_key="manager")
-        mgr_draft = self._call_guest_create(
-            conv_id,
-            qty=1,
-            is_separate_order=True,
-            worker_key="manager",
-        )["draft_id"]
+        cs_draft = self._create_sample_draft(qty=1, worker_key="customer-service")
+        mgr_draft = self._create_sample_draft(qty=2, worker_key="manager")
 
         self.assertEqual(frappe.db.get_value("Pending Action Draft", cs_draft, "created_by_agent"), "customer-service")
         self.assertEqual(frappe.db.get_value("Pending Action Draft", mgr_draft, "created_by_agent"), "manager")

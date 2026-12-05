@@ -27,7 +27,8 @@ from aios_v1.lib.context_manager import (
     unwrap_untrusted_tool_result,
 )
 from aios_v1.lib.document_intelligence import summarize_attachment_for_handoff
-from aios_v1.lib.erpnext_action_drafts import _build_draft_summary, _format_confirmation_message
+from aios_v1.lib.draft_manager import _build_draft_summary
+from aios_v1.lib.erpnext_action_drafts import _format_confirmation_message
 from aios_v1.lib.sales_proactive import (
     _DESK_INSIGHT_DATA_NOTICE,
     _insert_desk_insight_message,
