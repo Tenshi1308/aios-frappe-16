@@ -111,6 +111,12 @@ class TestConnectorModulesExist(unittest.TestCase):
             "explain.py",
             "notify.py",
             "views.py",
+            "guest_catalog.py",
+            "guest_draft_helpers.py",
+            "guest_extractor.py",
+            "guest_narrator.py",
+            "guest_order_flow.py",
+            "guest_state.py",
         }
     )
 

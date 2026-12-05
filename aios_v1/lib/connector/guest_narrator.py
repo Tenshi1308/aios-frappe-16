@@ -10,7 +10,8 @@ from aios_v1.managers.base_manager import sanitize_guest_internal_leaks
 def _fmt_qty(val) -> str:
     try:
         num = float(val or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError) as exc:
+        log_exception("AIOS Guest Narrator Format Qty", exc=exc)
         return str(val or "0")
     if num.is_integer():
         return str(int(num))

@@ -198,12 +198,14 @@ def _normalize_delivery_date(raw_text: str | None, today_iso: str, tomorrow_iso:
         day, month, year = int(dmy_match.group(1)), int(dmy_match.group(2)), int(dmy_match.group(3))
         try:
             candidate = datetime(year, month, day).strftime("%Y-%m-%d")
-        except ValueError:
+        except ValueError as exc:
+            log_exception("AIOS Guest Delivery Date Parse", exc=exc, context=f"len={len(text)}")
             return None, "Tanggal pengiriman tidak valid di kalender."
 
     try:
         datetime.strptime(candidate, "%Y-%m-%d")
-    except ValueError:
+    except ValueError as exc:
+        log_exception("AIOS Guest Delivery Date Format", exc=exc, context=f"len={len(candidate)}")
         return None, "Tanggal pengiriman tidak valid."
 
     if candidate < today_iso:

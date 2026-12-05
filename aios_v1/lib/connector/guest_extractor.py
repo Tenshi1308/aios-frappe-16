@@ -123,7 +123,8 @@ def _sanitize_items(raw_items) -> list[dict]:
         raw_qty = row.get("qty")
         try:
             qty = float(raw_qty)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError) as exc:
+            log_exception("AIOS Guest Extractor Item Qty", exc=exc)
             qty = 1.0
         if qty <= 0:
             qty = 1.0
