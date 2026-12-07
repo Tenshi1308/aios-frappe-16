@@ -117,7 +117,7 @@ class TestPluginManager(IntegrationTestCase):
 		for key, _plugin_name in BUILTIN_PLUGIN_SEEDS:
 			name = frappe.db.get_value("AIOS Plugin", {"plugin_key": key}, "name")
 			counts[key] = frappe.db.count("AIOS Plugin Scope", {"parent": name})
-			expected_count = 2 if key == "erpnext-action-drafts" else 4
+			expected_count = 2 if key == "erpnext-action-drafts" else 5 if key == "web-market-research" else 4
 			self.assertEqual(counts[key], expected_count)
 		plugin_name = frappe.db.get_value("AIOS Plugin", {"plugin_key": "erpnext-core-data"}, "name")
 		plugin = frappe.get_doc("AIOS Plugin", plugin_name)
@@ -138,7 +138,8 @@ class TestPluginManager(IntegrationTestCase):
 		ensure_builtin_plugins()
 		self.assertEqual(frappe.db.count("AIOS Plugin"), len(BUILTIN_PLUGIN_SEEDS))
 		expected_total_scopes = sum(
-			2 if key == "erpnext-action-drafts" else 4 for key, _plugin_name in BUILTIN_PLUGIN_SEEDS
+			2 if key == "erpnext-action-drafts" else 5 if key == "web-market-research" else 4
+			for key, _plugin_name in BUILTIN_PLUGIN_SEEDS
 		)
 		self.assertEqual(frappe.db.count("AIOS Plugin Scope"), expected_total_scopes)
 		drafts_name = frappe.db.get_value("AIOS Plugin", {"plugin_key": "erpnext-action-drafts"}, "name")
@@ -211,7 +212,7 @@ class TestPluginManager(IntegrationTestCase):
 		self.assertEqual(plugin.plugin_type, "BUILT_IN")
 		self.assertEqual(
 			{scope.scope_key for scope in plugin.scopes if scope.enabled},
-			{"finance", "sales", "accounting", "purchasing"},
+			{"finance", "sales", "accounting", "purchasing", "marketing"},
 		)
 		context = {
 			"user": self.USER,

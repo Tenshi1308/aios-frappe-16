@@ -32,6 +32,7 @@ from aios_v1.lib.workspace import (
     attach_private_files_to_message,
     build_attachment_context,
     list_conversation_attachment_ids,
+    list_conversation_image_files,
 )
 from aios_v1.plugin_manager.registry import get_branch, get_worker, is_branch_enabled
 from aios_v1.services.usage import record_token_usage_batch
@@ -316,8 +317,8 @@ def _assistant_tool_call_message(tool_calls, reasoning_content=None):
 
 
 def _workspace_artifact_event(tool_name, result_json):
-    """Event `artifact_created` FILE dari hasil `workspace_create_file`; None bila bukan/belum dibuat."""
-    if tool_name != "workspace_create_file":
+    """Event `artifact_created` FILE dari hasil `workspace_create_file` / `generate_marketing_poster`."""
+    if tool_name not in {"workspace_create_file", "generate_marketing_poster"}:
         return None
     try:
         payload = json.loads(result_json)
@@ -1243,6 +1244,23 @@ class BaseManager:
                 attachment_context = build_attachment_context(attachments)
                 if attachment_context:
                     system_sections.append(attachment_context)
+
+        if self.branch.get("key") == "marketing" and conversation_id:
+            try:
+                conv_images = list_conversation_image_files(str(conversation_id), user, limit=10)
+            except WorkspaceError as exc:
+                log_exception("AIOS Marketing Conversation Images", exc=exc, context=exc.code)
+                conv_images = []
+            if conv_images:
+                img_lines = [
+                    "GAMBAR TERSEDIA DI PERCAKAPAN INI (maks 10 terbaru; gunakan `file_id` sebagai `reference_file_id`):"
+                ]
+                for img in conv_images[:10]:
+                    img_lines.append(
+                        f"- {img.get('file_name', '')} ({img.get('format', '')}, sumber: {img.get('source', 'upload')}) "
+                        f"-> file_id: {img.get('file_id', '')}"
+                    )
+                system_sections.append("\n".join(img_lines))
 
         consolidated_system_prompt = "\n\n".join(s for s in system_sections if s)
         llm_messages = [{"role": "system", "content": consolidated_system_prompt}]

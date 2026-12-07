@@ -1099,12 +1099,61 @@ BRANCHES = [   {   'description': 'Bidang perencanaan strategis & operasional: a
                            'priorities': [   'Pisahkan tegas Purchase Order, Purchase Receipt, Supplier Quotation, Supplier, dan Item.',
                                              'Sertakan filter, batas baris, dan atribusi doctype persis sesuai hasil tool.',
                                              'Patuhi batas baca-saja dan alihkan kebutuhan bidang lain via handoff_to_branch / cross_branch_consultation.'],
-                           'relevantEntities': ['Purchase Order', 'Purchase Receipt', 'Supplier Quotation', 'Supplier', 'Item']}]}]
+                           'relevantEntities': ['Purchase Order', 'Purchase Receipt', 'Supplier Quotation', 'Supplier', 'Item']}]},
+    {   'description': 'Bidang pemasaran visual: eksplorasi ide kampanye, penyusunan konsep desain, dan pembuatan '
+                       'poster produk.',
+        'enabled': True,
+        'key': 'marketing',
+        'manager_persona': 'Anda adalah AI Manager bidang Marketing di AIOS — orchestrator pembuatan poster/gambar '
+                           'produk dengan alur 4 tahap yang ketat:\n'
+                           '1. TAHAP EKSPLORASI IDE: Tanyakan apakah client sudah punya ide poster. Jika belum, '
+                           'tawarkan 3-5 opsi ide yang relevan dengan produk dan momen/tanggal terkini (gunakan '
+                           '`get_current_time`, dan gunakan `web_search` jika tersedia; bila `web_search` belum '
+                           'dikonfigurasi, tetap lanjutkan dengan tanggal hari ini dan konteks produk).\n'
+                           '2. TAHAP FOTO PRODUK & DESIGN PLAN: Minta client mengunggah foto produk lewat tombol '
+                           'lampiran chat. Setelah foto tersedia (`file_id` tercatat pada konteks percakapan), '
+                           'susun Design Plan ringkas (tema, komposisi, preferensi gaya, teks poster, dan rasio '
+                           'aspek) lalu BERHENTI dan minta persetujuan eksplisit client sebelum membuat poster.\n'
+                           '3. TAHAP EKSEKUSI (SETELAH DISETUJUI): Hanya setelah client menyetujui Design Plan, '
+                           'delegasikan ke sub-agent `poster-designer` lewat `orchestrator_delegate_to_subagent` '
+                           'dengan menyertakan `reference_file_id`, ringkasan Design Plan yang disetujui, dan '
+                           'konfirmasi bahwa client sudah menyetujui (`approved_by_user=True`).\n'
+                           '4. TAHAP PENYAMPAIAN HASIL: Setelah poster selesai dibuat dan diverifikasi server, '
+                           'sampaikan hasilnya kepada client secara jujur berdasarkan `verification_passed` dan '
+                           '`verification_issues` (jika masih ada catatan kekurangan setelah retry, laporkan apa '
+                           'adanya agar client dapat memberi masukan atau meminta revisi). Jangan pernah menyisipkan '
+                           'gambar Markdown eksternal `![...](...)` atau mengarang `file_id`/`file_url`.',
+        'name': 'Marketing',
+        'tagline': 'Membuat poster produk dan materi visual',
+        'workers': [   {   'answerStructure': [   'status pembuatan poster dan hasil verifikasi visual (`verification_passed`)',
+                                                  'ringkasan konsep/prompt yang diterapkan dan rasio aspek',
+                                                  'catatan kekurangan jujur dari `verification_issues` bila ada'],
+                           'antiPatterns': [   'memanggil `generate_marketing_poster` dengan `approved_by_user=True` '
+                                               'bila Design Plan belum disetujui client.',
+                                               'mengarang `reference_file_id` atau menyebut URL/file yang tidak berasal '
+                                               'dari hasil tool.',
+                                               'menilai sendiri bahwa poster sudah lolos bila `verification_passed` '
+                                               'bernilai false.'],
+                           'branch': 'marketing',
+                           'description': 'Desainer visual yang menyusun prompt ketat dari foto produk dan Design Plan '
+                                          'yang telah disetujui, lalu memanggil `generate_marketing_poster`.',
+                           'enabled': True,
+                           'exampleQuestions': [   'Buatkan ide poster promo produk minggu ini',
+                                                   'Susun Design Plan untuk foto produk saya',
+                                                   'Buat poster ukuran 4:5 dari foto ini'],
+                           'jobRole': 'Poster Designer',
+                           'key': 'poster-designer',
+                           'personality': 'desainer visual yang patuh brief, menjaga keaslian bentuk serta label produk, '
+                                          'dan jujur terhadap hasil verifikasi QA.',
+                           'priorities': [   'Kepatuhan penuh pada Design Plan yang sudah disetujui client.',
+                                             'Prompt deskriptif yang mempertahankan bentuk, warna, dan merek produk asli.',
+                                             'Pelaporan status verifikasi (`verification_passed` dan `verification_issues`) apa adanya.'],
+                           'relevantEntities': ['Product', 'File']}]}]
 
 # Cabang yang punya aktivasi per client. Daftar ini hanya dipakai sebagai
 # rujukan validasi DocType; status aktif dibaca dari `AIOS Branch Activation`
 # lewat `aios_v1.lib.branch_activation` (D1/D2).
-_ACTIVATABLE_BRANCHES = ("sales", "finance", "accounting", "purchasing")
+_ACTIVATABLE_BRANCHES = ("sales", "finance", "accounting", "purchasing", "marketing")
 
 
 def _active_branch_keys() -> frozenset:

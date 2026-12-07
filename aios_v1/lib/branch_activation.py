@@ -24,11 +24,11 @@ CACHE_TTL_SECONDS = 300
 
 # Cabang yang punya aktivasi per client (keputusan Ten D13). Hanya cabang
 # priority Lapis B yang sudah punya agent, domain, dan tool.
-ACTIVATABLE_BRANCHES = ("sales", "finance", "accounting", "purchasing")
+ACTIVATABLE_BRANCHES = ("sales", "finance", "accounting", "purchasing", "marketing")
 
 # Site yang sudah ada sebelum fitur ini: default 4 cabang aktif (D4). Site baru
-# disemai kosong oleh after_install (D5).
-LEGACY_DEFAULT_BRANCHES = ACTIVATABLE_BRANCHES
+# disemai kosong oleh after_install (D5). Marketing tidak ikut default lama.
+LEGACY_DEFAULT_BRANCHES = ("sales", "finance", "accounting", "purchasing")
 
 
 def get_active_branches() -> frozenset[str]:

@@ -230,10 +230,20 @@ _READONLY_BRANCH_PLUGINS = frozenset(
 _LEGACY_UNTOUCHED_SCOPE_SETS = (
     frozenset({("branch", "finance", 1), ("branch", "sales", 1)}),
     frozenset({("branch", "finance", 1), ("branch", "sales", 1), ("branch", "accounting", 1)}),
+    frozenset(
+        {
+            ("branch", "finance", 1),
+            ("branch", "sales", 1),
+            ("branch", "accounting", 1),
+            ("branch", "purchasing", 1),
+        }
+    ),
 )
 
 
 def _default_branches_for_plugin(plugin_key: str) -> tuple[str, ...]:
+    if plugin_key == "web-market-research":
+        return (*_BASE_PLUGIN_BRANCHES, "accounting", "purchasing", "marketing")
     if plugin_key in _READONLY_BRANCH_PLUGINS:
         return (*_BASE_PLUGIN_BRANCHES, "accounting", "purchasing")
     return _BASE_PLUGIN_BRANCHES
