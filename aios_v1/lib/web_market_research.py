@@ -8,6 +8,7 @@ import ssl
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import certifi
+import frappe
 from urllib3 import HTTPConnectionPool, HTTPSConnectionPool, Timeout
 from urllib3.exceptions import HTTPError
 from urllib3.exceptions import TimeoutError as Urllib3Timeout
@@ -24,6 +25,21 @@ READ_CHUNK_BYTES = 64 * 1024
 ALLOWED_CONTENT_TYPES = frozenset({"text/html", "application/xhtml+xml", "application/json", "text/plain"})
 _REDIRECT_CODES = frozenset({301, 302, 303, 307, 308})
 _METADATA_IPS = frozenset({ipaddress.ip_address("169.254.169.254")})
+SUPPORTED_SEARCH_PROVIDERS = frozenset({"tavily", "serper", "brave"})
+
+
+def get_search_config() -> dict | None:
+	"""Read optional Web Search config from AIOS Setting; return None when unconfigured."""
+	try:
+		setting = frappe.get_single("AIOS Setting")
+		provider = str(setting.get("search_provider") or "").strip().lower()
+		api_key = str(setting.get_password("search_api_key", raise_exception=False) or "").strip()
+	except Exception as exc:
+		log_exception("AIOS Search Config", exc=exc)
+		return None
+	if not provider or not api_key or provider not in SUPPORTED_SEARCH_PROVIDERS:
+		return None
+	return {"provider": provider, "api_key": api_key}
 
 
 class _FetchFailure(Exception):
