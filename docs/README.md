@@ -19,7 +19,7 @@ Folder `docs/` ini memuat spesifikasi produk, arsitektur teknis, tata kelola *Si
 
 1. **[01 — Profil dan Visi Produk](./01-profil-dan-visi-produk.md)** — *spesifikasi normatif*
    - Esensi AIOS sebagai *Business AI Harness* (bukan chatbot tanya-jawab biasa dan bukan coding harness).
-   - Strategi *Depth over Breadth* & tujuan utama AI Agent (satu agent per bidang; modul Desk adalah tempat kerja agent): 4 bidang aktif (**Sales**, **Finance** dengan aksi tulis; **Accounting**, **Purchasing** baca-saja) + 7 bidang `planned`.
+   - Strategi *Depth over Breadth* & tujuan utama AI Agent (satu agent per bidang; modul Desk adalah tempat kerja agent): 5 cabang dapat diaktifkan (**Sales**, **Finance** dengan aksi tulis; **Accounting**, **Purchasing** baca-saja; **Marketing** untuk pembuatan poster/gambar produk di Ekasa Desk) + 7 bidang `planned`.
    - Struktur organisasi agen bisnis (Orchestrator / AI Manager & Sub-Agents spesialis) yang bekerja layaknya perusahaan mandiri.
    - Model SaaS **1 Client = 1 Site** dengan **Developer Control Plane** (site developer, role `AIOS Admin`) + **Ekasa Desk** (site klien, role `AIOS Client`, antarmuka desktop OS — `docs/08`).
 
@@ -44,7 +44,7 @@ Folder `docs/` ini memuat spesifikasi produk, arsitektur teknis, tata kelola *Si
    - **Alur 1:** *Self-Registration* calon klien (`Pending Provisioning`, `enabled = 0`, tanpa email reset password) & aktivasi `User` dari Developer Control Plane.
    - **Alur 2:** Pengelolaan Provider LLM, Model Routing per agen, Kuota Token `User`, dan Plugin/MCP oleh `AIOS Admin` — UI dan sumber kebenaran di control plane; konfigurasi disalin ke tiap site klien.
    - **Alur 3:** Autentikasi Frappe, guard 3 lapis `aios_status == "Active"`, bootstrap `csrf_token`, dan penentuan portal berbasis Role.
-   - **Alur 4:** Eksekusi tugas analitik, delegasi sub-agent (5 event SSE kanonik), konsultasi & *hand-off* Opsi B antar-cabang aktif (`Sales`, `Finance`, `Accounting`, `Purchasing`), dan pembuatan artefak sebagai berkas/jendela desktop.
+   - **Alur 4:** Eksekusi tugas analitik, delegasi sub-agent (5 event SSE kanonik), konsultasi & *hand-off* Opsi B antar-cabang aktif (`Sales`, `Finance`, `Accounting`, `Purchasing`, `Marketing`), pembuatan poster produk (`branch="marketing"`), dan pembuatan artefak sebagai berkas/jendela desktop.
    - **Alur 5:** Eskalasi aksi tulis ke **Pending Action Draft** (*Human-in-the-Loop Approval*) hingga eksekusi ke ERPNext; jenis aksi `CREATE` / `UPDATE_DRAFT` / `CANCEL_AND_AMEND` dan batas **draft vs submitted**.
    - **Alur 6:** Provisioning klien lintas site (termasuk tombol **Buat Site**), undangan sekali pakai, dan monitoring dari Developer Control Plane.
    - **Alur 7:** Membuka modul dan membaca data ERPNext dari desktop (baca saja, `company` dipaksa server).
@@ -87,12 +87,17 @@ Folder `docs/` ini memuat spesifikasi produk, arsitektur teknis, tata kelola *Si
 11. **[11 — Tugas: Tampilkan Semua Modul + Branding Finto OS](./11-tugas-tampil-semua-modul.md)** — *daftar tugas & status*
     - Checklist eksekusi per tugas (Lapis A selesai + push 18 Nov 16:34, Batch 1 Purchasing selesai 19 Nov — 17 modul, Branding B2 Finto OS/Fino selesai, Agent Purchasing Opsi A selesai `61f6139`, dan Tahap 1 Sales selesai `2749d89`–`bfcf34b`) beserta nomor commit dan hasil verifikasi.
 
-### Rencana Implementasi (Superpowers Plans)
+12. **[12 — Bidang Marketing AIOS — Poster/Gambar Produk + Posting](./12-bidang-marketing.md)** — *catatan riset, konsep, & status bidang*
+    - Latar, alur kerja 4 tahap terinspirasi `claude-animated-shorts`, hasil riset & uji banding provider gambar gratis (Agnes AI & Cloudflare `FLUX.2 klein-4B`), serta status implementasi Fase 1 (pembuatan poster produk di Ekasa Desk selesai `e8f7864`..`c3813eb`; auto-posting Instagram untuk Fase 2).
+
+### Rencana Implementasi (Superpowers Plans & Specs)
 
 - **[Plan Lapis A — Tampilkan 6 Modul di Ekasa Desk](./superpowers/plans/2026-11-16-lapis-a-tampil-semua-modul.md)** — *plan eksekusi*
   - Rincian langkah implementasi Task 1–6 (Delivery Note, Item Price, Journal Entry, GL Entry, Account, Company), nilai katalog yang dipin, pola tes, dan kriteria verifikasi live.
 - **[Plan Lapis B — Purchasing & Branding Finto OS/Fino](./superpowers/plans/2026-11-19-lapis-b-purchasing.md)** — *plan eksekusi*
   - Rincian Batch 1 (Purchase Order, Purchase Receipt, Supplier Quotation) dan Batch 2 (Branding Finto OS/Fino) + Agent Purchasing Opsi A.
+- **[Design Spec v1 — Bidang Marketing AIOS (Pembuatan Gambar Post)](./superpowers/specs/2026-12-07-marketing-poster-design.md)** & **[Plan Implementasi](./superpowers/plans/2026-12-07-marketing-poster-plan.md)** — *spesifikasi & plan eksekusi*
+  - Kontrak teknis Fase 1 (4 Section Break `AIOS Setting`, `image_client.py`, `marketing_vision.py`, `marketing_verifier.py`, `web_search`, UI `Studio Konten & Poster`), keputusan polish v1.1 (Opsi A + D), dan rencana Fase 1.5 (Opsi C HTML/CSS → PNG).
 
 ## Konvensi Pemisahan 6 Istilah
 
