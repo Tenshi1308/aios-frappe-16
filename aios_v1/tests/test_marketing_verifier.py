@@ -216,3 +216,41 @@ class TestMarketingVerifier(unittest.TestCase):
 		self.assertEqual(result["issues"], [])
 		self.assertIn("TANPA teks poster", captured["messages"][0]["content"])
 		self.assertIn("TANPA TEKS POSTER", captured["messages"][1]["content"][0]["text"])
+
+	def test_verify_poster_checks_objective_design_plan_directives_and_reports_mismatch(self):
+		from aios_v1.lib.marketing_verifier import verify_poster
+
+		captured = {}
+
+		def fake_completion(messages, **kwargs):
+			captured["messages"] = messages
+			return json.dumps(
+				{
+					"passed": False,
+					"product_match": True,
+					"label_readable": True,
+					"no_garbled_text": True,
+					"issues": ["Arah cahaya tidak datang dari kanan sesuai permintaan; badge promo belum tampak"],
+				}
+			)
+
+		with (
+			patch("aios_v1.lib.marketing_verifier.chat_completion", side_effect=fake_completion),
+			patch("aios_v1.lib.marketing_verifier.record_token_usage"),
+		):
+			result = verify_poster(
+				b"ref",
+				"image/png",
+				b"gen",
+				"image/png",
+				"Tema 12.12\nSubteks/Badge: Diskon 90%\nPencahayaan: satu arah dari kanan",
+				user="client@example.com",
+			)
+
+		sys_prompt = captured["messages"][0]["content"]
+		self.assertIn("kesesuaian arahan spesifik Design Plan", sys_prompt)
+		self.assertIn("toleransi variasi artistik minor", sys_prompt)
+		self.assertFalse(result["passed"])
+		self.assertTrue(result["product_match"])
+		self.assertEqual(len(result["issues"]), 1)
+		self.assertIn("kanan", result["issues"][0])

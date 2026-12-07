@@ -1265,12 +1265,18 @@ class BaseManager:
                 conv_images = []
             if conv_images:
                 img_lines = [
-                    "GAMBAR TERSEDIA DI PERCAKAPAN INI (maks 10 terbaru; gunakan `file_id` sebagai `reference_file_id`):"
+                    "GAMBAR TERSEDIA DI PERCAKAPAN INI (maks 10 terbaru; utamakan `file_id` bertanda FOTO PRODUK ASLI sebagai `reference_file_id` untuk poster baru maupun revisi):"
                 ]
                 analyzed_count = 0
                 for img in conv_images[:10]:
+                    source_kind = img.get("source", "upload")
+                    source_label = (
+                        "FOTO PRODUK ASLI - referensi utama"
+                        if source_kind == "upload"
+                        else "ARSIP HASIL SEBELUMNYA - hanya dipakai bila client eksplisit menunjuk file ini"
+                    )
                     line = (
-                        f"- {img.get('file_name', '')} ({img.get('format', '')}, sumber: {img.get('source', 'upload')}) "
+                        f"- {img.get('file_name', '')} ({img.get('format', '')}, {source_label}) "
                         f"-> file_id: {img.get('file_id', '')}"
                     )
                     if (

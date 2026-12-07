@@ -45,8 +45,13 @@ _VERIFIER_SYSTEM_PROMPT = (
 	"Jika Design Plan memilih mode foto produk estetik TANPA teks poster/headline, JANGAN menganggap ketiadaan "
 	"teks promosi tambahan sebagai kekurangan; cukup pastikan label asli kemasan tetap rapi dan tidak muncul teks "
 	"promosi acak yang tidak diminta.\n"
-	"4. passed: true HANYA jika seluruh syarat di atas terpenuhi dan poster sesuai Design Plan.\n"
-	"5. issues: daftar singkat kekurangan konkret jika ada (array kosong jika passed=true)."
+	"4. kesesuaian arahan spesifik Design Plan: periksa apakah instruksi objektif yang diminta (seperti arah "
+	"pencahayaan/bayangan yang jelas diminta, maupun kehadiran teks headline atau badge promo bila tercantum) "
+	"benar-benar tampak pada Foto 2. Fokus pada ketidaksesuaian yang jelas dan objektif; toleransi variasi artistik "
+	"minor selama maksud Design Plan terpenuhi.\n"
+	"5. passed: true HANYA jika seluruh syarat di atas terpenuhi; jika arahan spesifik Design Plan jelas terlewat "
+	"(mis. arah cahaya bertentangan atau elemen promo yang diminta hilang), set passed=false dan catat di issues.\n"
+	"6. issues: daftar singkat kekurangan konkret jika ada (array kosong jika passed=true)."
 )
 
 

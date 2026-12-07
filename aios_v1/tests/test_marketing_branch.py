@@ -427,19 +427,46 @@ class TestMarketingBranch(IntegrationTestCase):
 
 	def test_marketing_manager_prompt_includes_current_date_branch_key_and_hides_file_id(self):
 		from datetime import datetime
+		from pathlib import Path
 		from zoneinfo import ZoneInfo
 
 		mgr = get_manager("marketing")
+		persona = mgr.manager_persona()
 		prompt = mgr.build_system_prompt(None, user=self.USER)
 		today_str = datetime.now(ZoneInfo("Asia/Jakarta")).strftime("%Y-%m-%d")
 		self.assertIn(f"Tanggal server saat ini: {today_str}", prompt)
 		self.assertIn("kunci cabang: marketing", prompt)
-		self.assertIn("file_id", mgr.manager_persona())
-		self.assertIn("JANGAN", mgr.manager_persona())
-		self.assertIn("tanpa teks", mgr.manager_persona())
-		self.assertIn("verification_passed", mgr.manager_persona())
+		self.assertIn("file_id", persona)
+		self.assertIn("tanpa teks", persona)
+		self.assertIn("FOTO PRODUK ASLI", persona)
+		self.assertIn("Design Plan 6 butir secara utuh", persona)
+
 		designer_prompt = mgr.build_system_prompt(get_worker("marketing", "poster-designer"), user=self.USER)
 		self.assertIn("Commercial Art Director", designer_prompt)
+		self.assertIn("commercial advertising layout", designer_prompt)
+		self.assertIn("floating pill/ribbon badge", designer_prompt)
+
+		# Kalimat positif murni: hindari mengulang istilah terlarang di persona, definisi worker, & SOP marketing.
+		worker_def = get_worker("marketing", "poster-designer")
+		worker_text = "\n".join(
+			[
+				worker_def.get("description", ""),
+				worker_def.get("personality", ""),
+				*(worker_def.get("priorities") or []),
+				*(worker_def.get("answerStructure") or []),
+				*(worker_def.get("antiPatterns") or []),
+			]
+		)
+		skills_dir = Path(__file__).resolve().parents[1] / "skills" / "marketing"
+		manager_sop = (skills_dir / "marketing_manager" / "poster-campaign-workflow.md").read_text(encoding="utf-8")
+		designer_sop = (skills_dir / "poster_designer" / "poster-generation.md").read_text(encoding="utf-8")
+		for surface in (persona, worker_text, manager_sop, designer_sop):
+			lowered = surface.lower()
+			for forbidden in ("verification_passed", "verification_issues", "verification passed", "jangan"):
+				self.assertNotIn(forbidden, lowered)
+			self.assertNotRegex(lowered, r"\b(?:true|false)\b")
+		for forbidden in ("verification_passed", "verification_issues", "verification passed"):
+			self.assertNotIn(forbidden, designer_prompt.lower())
 
 	def test_handle_stream_auto_analyzes_max_2_uploads_only_and_fails_soft(self):
 		conv, _ = self._create_marketing_conv(with_prior_assistant=True)
@@ -503,6 +530,8 @@ class TestMarketingBranch(IntegrationTestCase):
 		sys_prompt = captured_messages[0]["content"]
 		self.assertIn("Analisis visual produk:", sys_prompt)
 		self.assertIn("Pouch snack", sys_prompt)
+		self.assertIn("FOTO PRODUK ASLI - referensi utama", sys_prompt)
+		self.assertIn("ARSIP HASIL SEBELUMNYA - hanya dipakai bila client eksplisit menunjuk file ini", sys_prompt)
 		self.assertIn("Siap disusun.", "".join(events))
 
 	def test_handle_stream_commits_before_yielding_file_artifact_created(self):
