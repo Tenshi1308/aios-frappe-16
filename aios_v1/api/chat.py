@@ -26,6 +26,7 @@ from werkzeug.wrappers import Response
 from aios_v1.lib.error_utils import log_exception
 from aios_v1.lib.workspace import (
     ATTACHMENT_EXTENSIONS,
+    IMAGE_EXTENSIONS,
     MAX_WORKSPACE_BYTES,
     WorkspaceError,
     _extension_of,
@@ -33,6 +34,7 @@ from aios_v1.lib.workspace import (
     sanitize_filename,
     save_private_file,
     validate_attachments,
+    validate_image_magic_bytes,
 )
 from aios_v1.managers import get_manager
 from aios_v1.managers.base_manager import (
@@ -214,8 +216,11 @@ def upload_file() -> dict:
                 f"Ukuran file melebihi batas {MAX_WORKSPACE_BYTES // (1024 * 1024)} MB.",
             )
 
-        sanitize_filename(uploaded.filename, ATTACHMENT_EXTENSIONS)
-        saved = save_private_file(uploaded.filename, file_bytes, conversation_id, user)
+        clean_name = sanitize_filename(uploaded.filename, ATTACHMENT_EXTENSIONS)
+        ext = _extension_of(clean_name)
+        if ext in IMAGE_EXTENSIONS:
+            validate_image_magic_bytes(file_bytes, ext)
+        saved = save_private_file(clean_name, file_bytes, conversation_id, user)
         # Tulisan dokumen ini sudah dicatat; commit eksplisit dipertahankan
         # agar Private File langsung konsisten (perilaku sama dengan lama).
         frappe.db.commit()
