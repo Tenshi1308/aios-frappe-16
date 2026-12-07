@@ -179,7 +179,7 @@ class TestDesktopDomains(IntegrationTestCase):
         catalog = get_domain_catalog()
         self.assertEqual([item["key"] for item in catalog], get_domain_keys())
         self.assertEqual(get_planned_domain_count(), 7)
-        self.assertEqual(len(_DOMAINS), 11)
+        self.assertEqual(len(_DOMAINS), 12)
         # D8: hanya domain yang cabangnya aktif untuk site ini yang tampil.
         from aios_v1.lib.branch_activation import get_active_branches
         from aios_v1.lib.desktop_domains import DOMAIN_BRANCH_MAP

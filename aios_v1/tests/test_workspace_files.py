@@ -106,7 +106,7 @@ class TestWorkspaceFiles(IntegrationTestCase):
         frappe.set_user(user)
         file_name = f"{marker}-{uuid.uuid4().hex[:8]}.csv"
         content_marker = f"PRIVATE-BODY-{uuid.uuid4().hex}"
-        content = f"name\n{content_marker}\n".encode("utf-8")
+        content = f"name\n{content_marker}\n".encode()
         saved = save_private_file(file_name, content, conversation.name, user)
         directory = frappe.get_site_path("private", "files")
         self._physical_files.extend(
@@ -215,6 +215,7 @@ class TestWorkspaceFiles(IntegrationTestCase):
                 "file_size",
                 "format",
                 "creation",
+                "message_role",
             },
         )
         self.assertTrue(files[0]["file_url"].startswith("/private/files/"))

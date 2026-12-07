@@ -163,7 +163,7 @@ def attach_private_files_to_message(file_ids, message_id, conversation_id, user:
         raise WorkspaceError(500, "FILE_BIND_FAILED", "File tidak dapat dikaitkan ke pesan.") from exc
 
 
-def _file_list_row(file_doc, conversation, conversation_id: str) -> dict:
+def _file_list_row(file_doc, conversation, conversation_id: str, message_role: str = "") -> dict:
     return {
         "file_id": str(file_doc.file_id),
         "conversation_id": str(conversation_id),
@@ -174,6 +174,7 @@ def _file_list_row(file_doc, conversation, conversation_id: str) -> dict:
         "file_size": int(file_doc.file_size or 0),
         "format": _extension_of(file_doc.file_name or "", file_doc.file_url or ""),
         "creation": file_doc.creation,
+        "message_role": message_role,
     }
 
 
@@ -210,11 +211,12 @@ def list_my_files(conversation_id: str | None = None) -> list[dict]:
         messages = frappe.get_all(
             MESSAGE_DOCTYPE,
             filters={"conversation": ["in", conversation_names]},
-            fields=["name", "conversation"],
+            fields=["name", "conversation", "role"],
             limit=0,
             ignore_permissions=True,
         )
         conversation_by_message = {str(row.name): str(row.conversation) for row in messages}
+        role_by_message = {str(row.name): str(row.get("role") or "") for row in messages}
 
         # Permission checks are bypassed only after scoping each File query by
         # owner, private status, and either an owned conversation or its messages.
@@ -253,10 +255,16 @@ def list_my_files(conversation_id: str | None = None) -> list[dict]:
             file_conversation_id = str(file_doc.attached_to_name)
             rows.append(_file_list_row(file_doc, conversations_by_id[file_conversation_id], file_conversation_id))
         for file_doc in message_files:
-            file_conversation_id = conversation_by_message.get(str(file_doc.attached_to_name))
+            msg_id = str(file_doc.attached_to_name)
+            file_conversation_id = conversation_by_message.get(msg_id)
             if file_conversation_id in conversations_by_id:
                 rows.append(
-                    _file_list_row(file_doc, conversations_by_id[file_conversation_id], file_conversation_id)
+                    _file_list_row(
+                        file_doc,
+                        conversations_by_id[file_conversation_id],
+                        file_conversation_id,
+                        message_role=role_by_message.get(msg_id, ""),
+                    )
                 )
 
         rows.sort(key=lambda row: str(row["creation"] or ""), reverse=True)

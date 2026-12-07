@@ -314,6 +314,15 @@ _DOMAINS = (
             },
         ),
     },
+    {
+        "key": "marketing",
+        "label": "Marketing",
+        "icon": "sparkle",
+        "color_token": "domain-marketing",
+        "status": "active",
+        "modules": (),
+        "cards": (),
+    },
 )
 
 
@@ -327,6 +336,7 @@ DOMAIN_BRANCH_MAP = {
     "finance": "finance",
     "accounting": "accounting",
     "purchasing": "purchasing",
+    "marketing": "marketing",
     "quality": "quality",
     "manufacturing": "manufacturing",
 }
