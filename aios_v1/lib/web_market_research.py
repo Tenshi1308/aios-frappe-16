@@ -9,11 +9,12 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import certifi
 import frappe
+import requests
 from urllib3 import HTTPConnectionPool, HTTPSConnectionPool, Timeout
 from urllib3.exceptions import HTTPError
 from urllib3.exceptions import TimeoutError as Urllib3Timeout
 
-from aios_v1.lib.error_utils import log_exception, safe_error
+from aios_v1.lib.error_utils import REDACTED, log_exception, safe_error, sanitize_text
 from aios_v1.lib.tool_registry import ai_tool, is_session_sensitive_tainted
 
 MAX_REDIRECTS = 3
@@ -26,6 +27,16 @@ ALLOWED_CONTENT_TYPES = frozenset({"text/html", "application/xhtml+xml", "applic
 _REDIRECT_CODES = frozenset({301, 302, 303, 307, 308})
 _METADATA_IPS = frozenset({ipaddress.ip_address("169.254.169.254")})
 SUPPORTED_SEARCH_PROVIDERS = frozenset({"tavily", "serper", "brave"})
+MAX_SEARCH_RESULTS = 8
+MAX_SEARCH_QUERY_CHARS = 300
+MAX_RESULT_TITLE_CHARS = 200
+MAX_RESULT_URL_CHARS = 300
+MAX_RESULT_SNIPPET_CHARS = 400
+_SEARCH_ENDPOINTS = {
+	"tavily": "https://api.tavily.com/search",
+	"serper": "https://google.serper.dev/search",
+	"brave": "https://api.search.brave.com/res/v1/web/search",
+}
 
 
 def get_search_config() -> dict | None:
@@ -329,17 +340,124 @@ def web_fetch(url):
 		return safe_error("Konten web tidak dapat diambil.", "FETCH_FAILED")
 
 
+def _bounded_search_item(title: str, url: str, snippet: str) -> dict:
+	clean_url = _redact_url(str(url or "").strip())[:MAX_RESULT_URL_CHARS]
+	clean_title = " ".join(str(title or "").split())[:MAX_RESULT_TITLE_CHARS]
+	clean_snippet = " ".join(str(snippet or "").split())[:MAX_RESULT_SNIPPET_CHARS]
+	return {"title": clean_title, "url": clean_url, "snippet": clean_snippet}
+
+
+def _mask_search_secret(text: str, api_key: str) -> str:
+	raw = str(text or "")
+	if api_key:
+		raw = raw.replace(api_key, REDACTED)
+	return sanitize_text(raw)
+
+
+def _execute_search_request(provider: str, api_key: str, query: str, count: int) -> list[dict]:
+	timeout = (CONNECT_TIMEOUT_SECONDS, READ_TIMEOUT_SECONDS)
+	endpoint = _SEARCH_ENDPOINTS[provider]
+	if provider == "tavily":
+		res = requests.post(
+			endpoint,
+			headers={"Content-Type": "application/json"},
+			json={"api_key": api_key, "query": query, "max_results": count},
+			timeout=timeout,
+		)
+	elif provider == "serper":
+		res = requests.post(
+			endpoint,
+			headers={"Content-Type": "application/json", "X-API-KEY": api_key},
+			json={"q": query, "num": count},
+			timeout=timeout,
+		)
+	elif provider == "brave":
+		res = requests.get(
+			endpoint,
+			headers={"Accept": "application/json", "X-Subscription-Token": api_key},
+			params={"q": query, "count": count},
+			timeout=timeout,
+		)
+	else:
+		raise _FetchFailure("SEARCH_PROVIDER_UNSUPPORTED", "Provider pencarian tidak didukung.")
+
+	if not res.ok:
+		raise _FetchFailure(
+			"SEARCH_FAILED",
+			_mask_search_secret(f"HTTP {res.status_code}: {res.text[:200]}", api_key),
+		)
+
+	data = res.json()
+	if not isinstance(data, dict):
+		raise _FetchFailure("SEARCH_FAILED", "Respons pencarian tidak valid.")
+
+	items: list[dict] = []
+	if provider == "tavily":
+		raw_rows = data.get("results") or []
+		for row in raw_rows[:count]:
+			if isinstance(row, dict):
+				items.append(_bounded_search_item(row.get("title", ""), row.get("url", ""), row.get("content", "")))
+	elif provider == "serper":
+		raw_rows = data.get("organic") or []
+		for row in raw_rows[:count]:
+			if isinstance(row, dict):
+				items.append(_bounded_search_item(row.get("title", ""), row.get("link", ""), row.get("snippet", "")))
+	elif provider == "brave":
+		raw_rows = (data.get("web") or {}).get("results") or []
+		for row in raw_rows[:count]:
+			if isinstance(row, dict):
+				items.append(_bounded_search_item(row.get("title", ""), row.get("url", ""), row.get("description", "")))
+	return items
+
+
 @ai_tool(
 	name="web_search",
-	description="Mencari informasi web; provider pencarian belum dikonfigurasi.",
+	description="Mencari informasi publik dan tren terkini di web bila provider pencarian dikonfigurasi.",
 	parameters={
 		"query": {"type": "string", "description": "Kata kunci pencarian"},
-		"limit": {"type": "integer", "description": "Jumlah hasil yang diminta", "required": False},
+		"limit": {"type": "integer", "description": "Jumlah hasil yang diminta (1-8)", "required": False},
 	},
-	branch=["finance", "sales", "accounting", "purchasing"],
+	branch=["finance", "sales", "accounting", "purchasing", "marketing"],
 	roles=[],
 	plugin_key="web-market-research",
 )
 def web_search(query, limit=None):
-	log_exception("AIOS Web Search", context="SEARCH_PROVIDER_NOT_CONFIGURED")
-	return safe_error("Provider pencarian belum dikonfigurasi.", "SEARCH_PROVIDER_NOT_CONFIGURED")
+	if is_session_sensitive_tainted():
+		log_exception("AIOS Web Search Taint Denied", context="WEB_SEARCH_TAINT_DENIED")
+		return safe_error(
+			"web_search dinonaktifkan setelah sesi membaca data internal untuk mencegah eksfiltrasi data.",
+			"WEB_SEARCH_TAINT_DENIED",
+		)
+	cfg = get_search_config()
+	if not cfg:
+		log_exception("AIOS Web Search", context="SEARCH_PROVIDER_NOT_CONFIGURED")
+		return safe_error("Provider pencarian belum dikonfigurasi.", "SEARCH_PROVIDER_NOT_CONFIGURED")
+
+	clean_query = " ".join(str(query or "").split())[:MAX_SEARCH_QUERY_CHARS]
+	if not clean_query:
+		return safe_error("Kata kunci pencarian wajib diisi.", "SEARCH_QUERY_REQUIRED")
+
+	count = 5
+	if limit is not None:
+		try:
+			count = max(1, min(int(limit), MAX_SEARCH_RESULTS))
+		except (TypeError, ValueError) as exc:
+			log_exception("AIOS Web Search Limit", exc=exc)
+			count = 5
+
+	api_key = cfg["api_key"]
+	try:
+		results = _execute_search_request(cfg["provider"], api_key, clean_query, count)
+		return {
+			"ok": True,
+			"provider": cfg["provider"],
+			"query": clean_query,
+			"results": results,
+		}
+	except _FetchFailure as exc:
+		log_exception("AIOS Web Search", context=_mask_search_secret(f"{exc.code}: {exc.message}", api_key))
+		return safe_error("Pencarian web tidak dapat diselesaikan.", exc.code)
+	except Exception as exc:
+		safe_err = Exception(_mask_search_secret(str(exc), api_key))
+		log_exception("AIOS Web Search", exc=safe_err, context="SEARCH_FAILED")
+		return safe_error("Pencarian web tidak dapat diselesaikan.", "SEARCH_FAILED")

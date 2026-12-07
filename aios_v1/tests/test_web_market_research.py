@@ -195,9 +195,97 @@ class TestWebFetch(unittest.TestCase):
 		self.assertTrue(result["truncated"])
 
 	def test_web_search_fails_explicitly_without_provider(self):
-		result = web.web_search("_Test query", limit=2)
+		with patch.object(web, "get_search_config", return_value=None):
+			result = web.web_search("_Test query", limit=2)
 		self.assertFalse(result["success"])
 		self.assertEqual(result["code"], "SEARCH_PROVIDER_NOT_CONFIGURED")
+
+	def test_web_search_taint_guard_blocks_before_http(self):
+		with (
+			patch.object(web, "is_session_sensitive_tainted", return_value=True),
+			patch.object(web, "get_search_config", return_value={"provider": "tavily", "api_key": "k-123"}),
+			patch.object(web.requests, "post") as mock_post,
+		):
+			result = web.web_search("tren lebaran 2026", limit=3)
+		self.assertFalse(result["success"])
+		self.assertEqual(result["code"], "WEB_SEARCH_TAINT_DENIED")
+		mock_post.assert_not_called()
+
+	def test_web_search_supports_tavily_serper_brave_with_bounded_results(self):
+		long_title = "T" * 300
+		long_snippet = "S" * 600
+
+		tavily_res = MagicMock(ok=True)
+		tavily_res.json.return_value = {
+			"results": [
+				{"title": long_title, "url": "https://example.com/a?utm=1", "content": long_snippet},
+			]
+		}
+		with (
+			patch.object(web, "is_session_sensitive_tainted", return_value=False),
+			patch.object(web, "get_search_config", return_value={"provider": "tavily", "api_key": "tvly-key-1"}),
+			patch.object(web.requests, "post", return_value=tavily_res) as mock_post,
+		):
+			out = web.web_search("promo natal", limit=10)
+		self.assertTrue(out["ok"])
+		self.assertEqual(out["provider"], "tavily")
+		self.assertEqual(mock_post.call_args.args[0], "https://api.tavily.com/search")
+		self.assertEqual(
+			mock_post.call_args.kwargs["timeout"],
+			(web.CONNECT_TIMEOUT_SECONDS, web.READ_TIMEOUT_SECONDS),
+		)
+		self.assertLessEqual(len(out["results"][0]["title"]), 200)
+		self.assertLessEqual(len(out["results"][0]["snippet"]), 400)
+		self.assertEqual(out["results"][0]["url"], "https://example.com/a")
+
+		serper_res = MagicMock(ok=True)
+		serper_res.json.return_value = {
+			"organic": [{"title": "Hari Ibu", "link": "https://example.com/b", "snippet": "Promo"}]
+		}
+		with (
+			patch.object(web, "is_session_sensitive_tainted", return_value=False),
+			patch.object(web, "get_search_config", return_value={"provider": "serper", "api_key": "srp-key-2"}),
+			patch.object(web.requests, "post", return_value=serper_res) as mock_post,
+		):
+			out_s = web.web_search("hari ibu", limit=2)
+		self.assertEqual(mock_post.call_args.args[0], "https://google.serper.dev/search")
+		self.assertEqual(mock_post.call_args.kwargs["headers"]["X-API-KEY"], "srp-key-2")
+		self.assertEqual(out_s["results"][0]["title"], "Hari Ibu")
+
+		brave_res = MagicMock(ok=True)
+		brave_res.json.return_value = {
+			"web": {"results": [{"title": "Tren Kopi", "url": "https://example.com/c", "description": "Matcha"}]}
+		}
+		with (
+			patch.object(web, "is_session_sensitive_tainted", return_value=False),
+			patch.object(web, "get_search_config", return_value={"provider": "brave", "api_key": "brv-key-3"}),
+			patch.object(web.requests, "get", return_value=brave_res) as mock_get,
+		):
+			out_b = web.web_search("tren kopi", limit=2)
+		self.assertEqual(mock_get.call_args.args[0], "https://api.search.brave.com/res/v1/web/search")
+		self.assertEqual(mock_get.call_args.kwargs["headers"]["X-Subscription-Token"], "brv-key-3")
+		self.assertEqual(out_b["results"][0]["snippet"], "Matcha")
+
+	def test_web_search_masks_api_key_on_http_error(self):
+		secret = "brave-secret-xyz-9988"
+		bad_res = MagicMock(ok=False, status_code=401, text=f"Invalid token {secret}")
+		logged = []
+		self.error_logger.stop()
+		try:
+			with (
+				patch.object(web, "is_session_sensitive_tainted", return_value=False),
+				patch.object(web, "get_search_config", return_value={"provider": "brave", "api_key": secret}),
+				patch.object(web.requests, "get", return_value=bad_res),
+				patch.object(web, "log_exception", side_effect=lambda *a, **kw: logged.append(f"{a} {kw}")),
+			):
+				result = web.web_search("promo akhir tahun")
+		finally:
+			self.error_logger.start()
+
+		self.assertFalse(result["success"])
+		self.assertEqual(result["code"], "SEARCH_FAILED")
+		self.assertNotIn(secret, json.dumps(result))
+		self.assertNotIn(secret, " ".join(logged))
 
 
 class TestWebMarketResearchPlugin(IntegrationTestCase):
