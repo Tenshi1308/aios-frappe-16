@@ -460,7 +460,7 @@ def get_tools_schema_for_worker(
     """
     _ensure_tools_loaded()
     schemas = []
-    from aios_v1.plugin_manager.registry import get_branches, is_branch_enabled
+    from aios_v1.plugin_manager.registry import get_branch, get_branches, is_branch_enabled
     requested_branches = [item.lower() for item in branch] if isinstance(branch, list) else [branch.lower()] if branch else []
     if any(not is_branch_enabled(item) for item in requested_branches):
         return []
@@ -517,6 +517,26 @@ def get_tools_schema_for_worker(
                 if other_active_branches:
                     to_branch_schema["enum"] = list(other_active_branches)
                 parameters["to_branch"] = to_branch_schema
+            if t_name == "orchestrator_delegate_to_subagent" and len(requested_branches) == 1:
+                active_branch_key = requested_branches[0]
+                if "branch" in parameters:
+                    branch_schema = dict(parameters["branch"])
+                    branch_schema["enum"] = [active_branch_key]
+                    branch_schema["description"] = (
+                        f"Kunci cabang divisi Anda saat ini (wajib: '{active_branch_key}')."
+                    )
+                    parameters["branch"] = branch_schema
+                if "worker_key" in parameters:
+                    branch_def = get_branch(active_branch_key) or {}
+                    enabled_workers = [
+                        str(w.get("key") or "").strip()
+                        for w in (branch_def.get("workers") or [])
+                        if isinstance(w, dict) and w.get("enabled") is not False and w.get("key")
+                    ]
+                    if enabled_workers:
+                        worker_schema = dict(parameters["worker_key"])
+                        worker_schema["enum"] = enabled_workers
+                        parameters["worker_key"] = worker_schema
             description = guest_descriptions.get(t_name, t_data["description"]) if is_guest else t_data["description"]
             schemas.append({
                 "type": "function",

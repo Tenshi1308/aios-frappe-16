@@ -336,3 +336,102 @@ class TestMarketingBranch(IntegrationTestCase):
 		self.assertIn("GAMBAR TERSEDIA DI PERCAKAPAN INI", sys_prompt)
 		injected_lines = [line for line in sys_prompt.splitlines() if "-> file_id:" in line]
 		self.assertLessEqual(len(injected_lines), 10)
+
+	def test_delegation_schema_locks_active_branch_and_workers_without_empty_enum(self):
+		mkt_schemas = get_tools_schema_for_worker("marketing", "manager", user=self.USER)
+		mkt_delegate = next(s for s in mkt_schemas if s["function"]["name"] == "orchestrator_delegate_to_subagent")
+		mkt_props = mkt_delegate["function"]["parameters"]["properties"]
+		self.assertEqual(mkt_props["branch"].get("enum"), ["marketing"])
+		self.assertEqual(mkt_props["worker_key"].get("enum"), ["poster-designer"])
+
+		self._set_active_branches(self._original_branches | {"accounting"})
+		acc_schemas = get_tools_schema_for_worker("accounting", "manager", user=self.USER)
+		acc_delegate = next(s for s in acc_schemas if s["function"]["name"] == "orchestrator_delegate_to_subagent")
+		acc_props = acc_delegate["function"]["parameters"]["properties"]
+		self.assertEqual(acc_props["branch"].get("enum"), ["accounting"])
+		self.assertEqual(acc_props["worker_key"].get("enum"), ["accounting-manager"])
+
+		with patch("aios_v1.plugin_manager.registry.get_branch", return_value={"key": "accounting", "workers": []}):
+			workerless_schemas = get_tools_schema_for_worker("accounting", "manager", user=self.USER)
+		wl_delegate = next(s for s in workerless_schemas if s["function"]["name"] == "orchestrator_delegate_to_subagent")
+		wl_props = wl_delegate["function"]["parameters"]["properties"]
+		self.assertEqual(wl_props["branch"].get("enum"), ["accounting"])
+		self.assertNotIn("enum", wl_props["worker_key"])
+
+	def test_handle_stream_delegation_accepts_case_variant_and_rejects_cross_branch(self):
+		conv, ref_id = self._create_marketing_conv(with_prior_assistant=True)
+		mgr = get_manager("marketing")
+
+		def run_case(branch_arg: str):
+			turns = []
+			snapshots = []
+
+			def fake_chat(messages, usage=None, tools=None, tool_calls=None):
+				snapshots.append(list(messages))
+				if usage is not None:
+					usage.update({"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7, "finish_reason": "stop"})
+				turns.append(1)
+				if len(turns) == 1:
+					tool_calls.append(
+						{
+							"id": "call_mkt_del",
+							"type": "function",
+							"function": {
+								"name": "orchestrator_delegate_to_subagent",
+								"arguments": json.dumps(
+									{
+										"branch": branch_arg,
+										"worker_key": "poster-designer",
+										"task_instruction": "Buat poster promo",
+										"context_data": {"reference_file_id": ref_id},
+									}
+								),
+							},
+						}
+					)
+					return iter(())
+				return iter(["Selesai"])
+
+			def fake_runner(worker_key_arg, instruction, context_data, user, usage_records, result_holder, **kwargs):
+				result_holder.append(json.dumps({"status": "success", "summary": "OK"}))
+				yield {"type": "trace_subagent_result", "agent": worker_key_arg, "status": "success"}
+
+			with (
+				patch("aios_v1.managers.base_manager.chat_stream", side_effect=fake_chat),
+				patch("aios_v1.managers.base_manager.log_exception") as mock_log,
+				patch.object(mgr, "_run_subagent", side_effect=fake_runner) as mock_run,
+			):
+				events = list(
+					mgr.handle_stream(
+						user_message="Sudah sesuai, lanjut",
+						conversation_id=int(conv.name),
+						user=self.USER,
+						attachments=[],
+					)
+				)
+			return events, mock_run, mock_log, snapshots
+
+		events_ok, run_ok, log_ok, _ = run_case("Marketing")
+		run_ok.assert_called_once()
+		self.assertEqual(run_ok.call_args.args[0], "poster-designer")
+		self.assertNotIn("DELEGATION_FORBIDDEN", "".join(events_ok))
+		log_ok.assert_not_called()
+
+		_events_bad, run_bad, log_bad, snaps_bad = run_case("sales")
+		run_bad.assert_not_called()
+		log_bad.assert_called_once()
+		tool_msgs = [m for m in snaps_bad[-1] if m.get("role") == "tool"]
+		self.assertTrue(tool_msgs)
+		self.assertIn("DELEGATION_FORBIDDEN", tool_msgs[0]["content"])
+
+	def test_marketing_manager_prompt_includes_current_date_branch_key_and_hides_file_id(self):
+		from datetime import datetime
+		from zoneinfo import ZoneInfo
+
+		mgr = get_manager("marketing")
+		prompt = mgr.build_system_prompt(None, user=self.USER)
+		today_str = datetime.now(ZoneInfo("Asia/Jakarta")).strftime("%Y-%m-%d")
+		self.assertIn(f"Tanggal server saat ini: {today_str}", prompt)
+		self.assertIn("kunci cabang: marketing", prompt)
+		self.assertIn("file_id", mgr.manager_persona())
+		self.assertIn("JANGAN", mgr.manager_persona())

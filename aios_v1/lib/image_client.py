@@ -122,31 +122,35 @@ def _decode_data_uri(uri: str) -> bytes:
 
 
 def _download_image_url(url: str, timeout: float, api_key: str) -> bytes:
-	from aios_v1.lib.web_market_research import _FetchFailure, _parse_url, _resolve_public_addresses
+	from aios_v1.lib.web_market_research import _FetchFailure, fetch_public_bytes
 
 	try:
-		parts, hostname, port = _parse_url(url.split("?", 1)[0])
-		_resolve_public_addresses(hostname, port or (443 if parts.scheme == "https" else 80))
-		res = requests.get(url, timeout=timeout, stream=True, allow_redirects=False)
+		return fetch_public_bytes(
+			url,
+			allow_query=True,
+			max_bytes=MAX_DOWNLOAD_IMAGE_BYTES,
+			read_timeout=timeout,
+		)
 	except _FetchFailure as exc:
 		_log_image_error("AIOS Image Download SSRF", exc=exc, context=exc.code, api_key=api_key)
-		raise ImageGenerationError("IMAGE_DOWNLOAD_DENIED", "URL hasil gambar tidak diizinkan.") from exc
+		if exc.code == "RESPONSE_TOO_LARGE":
+			raise ImageGenerationError("IMAGE_OUTPUT_TOO_LARGE", "Ukuran gambar hasil melebihi batas.") from exc
+		if exc.code in {
+			"PRIVATE_ADDRESS_DENIED",
+			"DNS_RESOLUTION_FAILED",
+			"URL_INVALID",
+			"URL_SCHEME_DENIED",
+			"URL_USERINFO_DENIED",
+			"URL_PORT_DENIED",
+			"URL_QUERY_DENIED",
+			"REDIRECT_DENIED",
+			"REDIRECT_LIMIT",
+		}:
+			raise ImageGenerationError("IMAGE_DOWNLOAD_DENIED", "URL hasil gambar tidak diizinkan.") from exc
+		raise ImageGenerationError("IMAGE_DOWNLOAD_FAILED", "Gagal mengunduh hasil gambar.") from exc
 	except Exception as exc:
 		_log_image_error("AIOS Image Download", exc=exc, api_key=api_key)
 		raise ImageGenerationError("IMAGE_DOWNLOAD_FAILED", "Gagal mengunduh hasil gambar.") from exc
-
-	if not res.ok:
-		_log_image_error("AIOS Image Download HTTP", context=f"status={res.status_code}", api_key=api_key)
-		raise ImageGenerationError("IMAGE_DOWNLOAD_FAILED", "Gagal mengunduh hasil gambar.")
-
-	buf = bytearray()
-	for chunk in res.iter_content(chunk_size=65536):
-		if not chunk:
-			continue
-		buf.extend(chunk)
-		if len(buf) > MAX_DOWNLOAD_IMAGE_BYTES:
-			raise ImageGenerationError("IMAGE_OUTPUT_TOO_LARGE", "Ukuran gambar hasil melebihi batas.")
-	return bytes(buf)
 
 
 def _extract_openai_image_bytes(payload: dict, timeout: float, api_key: str) -> tuple[bytes, str]:
@@ -186,7 +190,7 @@ def _downscale_for_cloudflare(raw_bytes: bytes) -> tuple[bytes, str]:
 						"Resolusi gambar referensi terlalu besar untuk diproses.",
 					)
 				if img.width <= CLOUDFLARE_MAX_EDGE and img.height <= CLOUDFLARE_MAX_EDGE:
-					return raw_bytes, "image/png"
+					return raw_bytes, _detect_image_mime(raw_bytes)
 				img_converted = img.convert("RGBA") if img.mode not in ("RGB", "RGBA") else img.copy()
 				img_converted.thumbnail((CLOUDFLARE_MAX_EDGE, CLOUDFLARE_MAX_EDGE), Image.Resampling.LANCZOS)
 				buf = BytesIO()

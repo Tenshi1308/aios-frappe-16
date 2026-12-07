@@ -2,6 +2,8 @@ import hashlib
 import hmac
 import json
 import re
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import frappe
 from frappe.utils import add_days, nowdate
@@ -770,7 +772,7 @@ class BaseManager:
             self.manager_persona(),
             BASE_PERSONA,
             f"IDENTITAS & FOKUS KEPEMIMPINAN:\n"
-            f"Anda adalah AI MANAGER (UMUM) yang memimpin bidang {self.branch['name']} di AIOS.\n"
+            f"Anda adalah AI MANAGER (UMUM) yang memimpin bidang {self.branch['name']} (kunci cabang: {self.branch['key']}) di AIOS.\n"
             f"Fokus tugas: Memimpin operasional, mengoordinasikan, dan mengarahkan seluruh spesialis/worker di bidang {self.branch['name']}.\n\n"
             f"{roster_block}\n\n"
             f"PENTING:\n"
@@ -825,7 +827,11 @@ class BaseManager:
                     role_labels.append(role_name)
         roles_text = ", ".join(role_labels) if role_labels else "Pengguna Internal"
 
-        context_lines = ["KONTEKS ORGANISASI DAN PENGGUNA:"]
+        today_wib = datetime.now(ZoneInfo("Asia/Jakarta")).strftime("%Y-%m-%d")
+        context_lines = [
+            "KONTEKS ORGANISASI DAN PENGGUNA:",
+            f"Tanggal server saat ini: {today_wib}",
+        ]
         if safe_company:
             context_lines.append(f"Perusahaan aktif: {safe_company}")
         if safe_persona_context:
@@ -1418,17 +1424,60 @@ class BaseManager:
                                 result = json.dumps(safe_error("Argumen delegasi tidak valid.", "DELEGATION_INVALID"))
                                 llm_messages.append({"role": "tool", "tool_call_id": call_id, "content": result})
                                 continue
-                            target_branch = args.get("branch")
+                            active_branch = str(self.branch.get("key") or "").strip().lower()
+                            raw_branch = args.get("branch")
+                            target_branch = str(raw_branch).strip().lower() if isinstance(raw_branch, str) else ""
                             target_worker = args.get("worker_key")
                             instruction = args.get("task_instruction")
-                            if (worker_def is not None or target_branch != self.branch.get("key")
-                                    or not isinstance(instruction, str) or not instruction.strip()
-                                    or not isinstance(args.get("context_data") or {}, dict)):
-                                result = json.dumps(safe_error("Delegasi tidak valid.", "DELEGATION_FORBIDDEN"))
-                            elif not is_branch_enabled(target_branch):
+                            raw_ctx = args.get("context_data")
+                            if raw_ctx is None or raw_ctx == "":
+                                parsed_ctx = {}
+                            elif isinstance(raw_ctx, dict):
+                                parsed_ctx = raw_ctx
+                            elif isinstance(raw_ctx, str) and raw_ctx.strip().startswith("{"):
+                                try:
+                                    parsed_ctx = json.loads(raw_ctx)
+                                except (TypeError, ValueError):
+                                    parsed_ctx = None
+                            else:
+                                parsed_ctx = None
+
+                            if worker_def is not None or target_branch != active_branch:
+                                log_exception(
+                                    "AIOS Delegation Forbidden",
+                                    context=(
+                                        f"active_branch={active_branch}; target_branch={target_branch or '<empty>'}; "
+                                        f"worker_def={bool(worker_def)}"
+                                    ),
+                                )
+                                deny_msg = (
+                                    "Delegasi tidak diizinkan dari sub-agent."
+                                    if worker_def is not None
+                                    else f"Delegasi ditolak: gunakan cabang aktif '{active_branch}'."
+                                )
+                                result = json.dumps(safe_error(deny_msg, "DELEGATION_FORBIDDEN"))
+                            elif (
+                                not isinstance(instruction, str)
+                                or not instruction.strip()
+                                or not isinstance(parsed_ctx, dict)
+                            ):
+                                log_exception(
+                                    "AIOS Delegation Invalid Arguments",
+                                    context=(
+                                        f"branch={active_branch}; has_instruction={bool(isinstance(instruction, str) and instruction.strip())}; "
+                                        f"context_type={type(raw_ctx).__name__}"
+                                    ),
+                                )
+                                result = json.dumps(
+                                    safe_error(
+                                        "Argumen delegasi tidak valid (wajib task_instruction teks & context_data object).",
+                                        "DELEGATION_INVALID",
+                                    )
+                                )
+                            elif not is_branch_enabled(active_branch):
                                 result = json.dumps(safe_error("Cabang ini belum tersedia.", "BRANCH_DISABLED"))
                             else:
-                                target_def = get_worker(target_branch, target_worker)
+                                target_def = get_worker(active_branch, target_worker)
                                 if not target_def:
                                     # Worker tidak dikenal: kembalikan daftar worker valid agar
                                     # model bisa mengoreksi key, tanpa menjalankan runner yang
@@ -1438,7 +1487,7 @@ class BaseManager:
                                     )
                                     log_exception(
                                         "AIOS Delegation Unknown Worker",
-                                        context=f"branch={target_branch}; worker={target_worker}",
+                                        context=f"branch={active_branch}; worker={target_worker}",
                                     )
                                     result = json.dumps(safe_error(
                                         f"Sub-agent '{target_worker}' tidak dikenal di cabang ini. "
@@ -1447,10 +1496,10 @@ class BaseManager:
                                     ))
                                 else:
                                     yield "data: " + json.dumps(trace_delegate_start(
-                                        target_branch, target_def["jobRole"], instruction[:500])) + "\n\n"
+                                        active_branch, target_def["jobRole"], instruction[:500])) + "\n\n"
                                     result_holder = []
                                     runner = self._run_subagent(
-                                        target_def["key"], instruction, args.get("context_data") or {}, user,
+                                        target_def["key"], instruction, parsed_ctx, user,
                                         usage_records, result_holder, conversation_id=conversation_id,
                                         created_file_ids=created_file_ids)
                                     for trace_event in runner:

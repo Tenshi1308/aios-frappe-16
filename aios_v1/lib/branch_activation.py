@@ -61,7 +61,9 @@ def clear_cache() -> None:
     # Frappe menyimpan cache lokal per request di frappe.local; bersihkan juga
     # agar nilai lama tidak bertahan di proses yang sama (mis. worker/tes).
     local_cache = getattr(frappe.local, "cache", None)
-    if local_cache is not None:
+    if isinstance(local_cache, dict):
+        local_cache.pop(CACHE_KEY, None)
+    elif hasattr(local_cache, "delete_value"):
         try:
             local_cache.delete_value(CACHE_KEY)
         except Exception as exc:

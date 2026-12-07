@@ -50,7 +50,8 @@ def _user_id_from_context() -> str:
         },
         "context_data": {
             "type": "object",
-            "description": "Data konteks tambahan pendukung pengerjaan tugas"
+            "description": "Data konteks tambahan pendukung pengerjaan tugas",
+            "required": False,
         }
     }
 )

@@ -155,3 +155,88 @@ class TestImageClientAdapters(unittest.TestCase):
 
 		self.assertNotIn(secret_key, str(ctx.exception))
 		self.assertNotIn(secret_key, " ".join(logged_messages))
+
+	def test_cloudflare_preserves_jpeg_mime_when_already_within_edge_limit(self):
+		from aios_v1.lib.image_client import generate_image
+
+		buf = BytesIO()
+		Image.new("RGB", (128, 128), color=(180, 90, 40)).save(buf, format="JPEG")
+		jpeg_ref = buf.getvalue()
+		out_bytes = _png_bytes(64, 64)
+
+		mock_res = MagicMock()
+		mock_res.ok = True
+		mock_res.headers = {"Content-Type": "image/png"}
+		mock_res.content = out_bytes
+
+		setting = _fake_setting(
+			image_provider="cloudflare_workers_ai",
+			image_base_url="https://api.cloudflare.com/client/v4",
+			image_model="@cf/black-forest-labs/flux-2-klein-4b",
+			image_api_key="cf-secret-token-xyz",
+			image_account_id="acct-12345",
+		)
+		with (
+			patch("aios_v1.lib.image_client.frappe.get_single", return_value=setting),
+			patch("aios_v1.lib.image_client.requests.post", return_value=mock_res) as mock_post,
+		):
+			generate_image(
+				prompt="Poster makanan",
+				reference_images=[{"bytes": jpeg_ref, "mime": "image/jpeg", "file_name": "produk.jpg"}],
+			)
+
+		files_sent = mock_post.call_args.kwargs["files"]
+		self.assertEqual(files_sent["input_image_0"][2], "image/jpeg")
+
+	def test_download_image_url_uses_ip_pinned_fetch_and_closes_resources(self):
+		from aios_v1.lib.image_client import ImageGenerationError, generate_image
+
+		out_bytes = _png_bytes(24, 24)
+		mock_post_res = MagicMock()
+		mock_post_res.ok = True
+		mock_post_res.json.return_value = {
+			"data": [{"url": "https://cdn.example.invalid/poster.png?sig=abc123"}]
+		}
+
+		mock_pool = MagicMock()
+		mock_resp = MagicMock()
+		mock_resp.status = 200
+		mock_resp.headers = {"Content-Length": str(len(out_bytes))}
+		mock_resp.stream.return_value = iter([out_bytes])
+
+		setting = _fake_setting(
+			image_provider="openai_compatible",
+			image_base_url="https://oai.example.invalid/v1",
+			image_model="gpt-image-1",
+			image_api_key="oai-key-001",
+		)
+		with (
+			patch("aios_v1.lib.image_client.frappe.get_single", return_value=setting),
+			patch("aios_v1.lib.image_client.requests.post", return_value=mock_post_res),
+			patch("aios_v1.lib.web_market_research._resolve_public_addresses") as mock_dns,
+			patch("aios_v1.lib.web_market_research._request_once", return_value=(mock_pool, mock_resp)) as mock_req,
+		):
+			import ipaddress
+
+			mock_dns.return_value = [ipaddress.ip_address("93.184.216.34")]
+			result = generate_image(prompt="Poster promo")
+
+		self.assertEqual(result["bytes"], out_bytes)
+		mock_req.assert_called_once()
+		self.assertTrue(mock_req.call_args.kwargs.get("include_query"))
+		mock_resp.close.assert_called_once()
+		mock_pool.close.assert_called_once()
+
+		with (
+			patch("aios_v1.lib.image_client.frappe.get_single", return_value=setting),
+			patch(
+				"aios_v1.lib.image_client.requests.post",
+				return_value=MagicMock(
+					ok=True,
+					json=MagicMock(return_value={"data": [{"url": "http://127.0.0.1/secret.png"}]}),
+				),
+			),
+		):
+			with self.assertRaises(ImageGenerationError) as err_ctx:
+				generate_image(prompt="Poster promo")
+			self.assertEqual(err_ctx.exception.code, "IMAGE_DOWNLOAD_DENIED")

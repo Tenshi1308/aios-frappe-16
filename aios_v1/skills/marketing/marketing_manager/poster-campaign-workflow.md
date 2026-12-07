@@ -27,7 +27,7 @@ Ikuti alur 4 tahap berikut secara berurutan tanpa melompati gerbang persetujuan:
 
 2. **Tahap 2 — Foto Produk & Design Plan (WAJIB STOP)**
    - Minta client mengunggah foto produk lewat tombol lampiran chat (`png`, `jpg`, `jpeg`, `webp`).
-   - Pastikan `file_id` foto produk tercatat pada konteks lampiran atau daftar gambar percakapan.
+   - Pakai `file_id` foto produk **secara internal saja** untuk delegasi ke sub-agent — **JANGAN pernah menyebut istilah `file_id` atau kode `ID referensi` kepada client di chat**.
    - Susun **Design Plan** ringkas yang mencakup:
      - Tema & momen utama
      - Komposisi & latar belakang yang tetap menonjolkan bentuk/warna/label produk asli

@@ -114,7 +114,7 @@ def _public_ip(value):
 	return address
 
 
-def _parse_url(url):
+def _parse_url(url, *, allow_query: bool = False):
 	if not isinstance(url, str) or not url or any(ord(char) < 32 for char in url):
 		raise _FetchFailure("URL_INVALID", "URL tidak valid.")
 	try:
@@ -128,7 +128,7 @@ def _parse_url(url):
 		raise _FetchFailure("URL_USERINFO_DENIED", "URL dengan userinfo tidak diizinkan.")
 	if not parts.hostname:
 		raise _FetchFailure("URL_INVALID", "URL tidak valid.")
-	if parts.query or "?" in url:
+	if not allow_query and (parts.query or "?" in url):
 		raise _FetchFailure("URL_QUERY_DENIED", "URL dengan query string tidak diizinkan.")
 	if port is not None and port not in {80, 443}:
 		raise _FetchFailure("URL_PORT_DENIED", "Port URL tidak diizinkan.")
@@ -175,21 +175,32 @@ def _resolve_public_addresses(hostname, port):
 	return addresses
 
 
-def _request_once(url_parts, hostname, port, address):
+def _request_once(
+	url_parts,
+	hostname,
+	port,
+	address,
+	*,
+	include_query: bool = False,
+	read_timeout: float | None = None,
+	accept: str = "text/html, application/xhtml+xml, application/json, text/plain",
+):
 	scheme = url_parts.scheme
 	port_number = port or (443 if scheme == "https" else 80)
-	path = url_parts.path or "/"
+	base_path = url_parts.path or "/"
+	path = f"{base_path}?{url_parts.query}" if include_query and url_parts.query else base_path
+	effective_read_timeout = READ_TIMEOUT_SECONDS if read_timeout is None else read_timeout
 	headers = {
 		"Host": _netloc(hostname, port, scheme),
 		"User-Agent": "AIOS-Web-Market-Research/1.0",
-		"Accept": "text/html, application/xhtml+xml, application/json, text/plain",
+		"Accept": accept,
 		"Accept-Encoding": "gzip, deflate",
 		"Connection": "close",
 	}
 	pool_options = {
 		"host": address.compressed,
 		"port": port_number,
-		"timeout": Timeout(connect=CONNECT_TIMEOUT_SECONDS, read=READ_TIMEOUT_SECONDS),
+		"timeout": Timeout(connect=CONNECT_TIMEOUT_SECONDS, read=effective_read_timeout),
 		"retries": False,
 		"headers": headers,
 		"maxsize": 1,
@@ -213,11 +224,12 @@ def _request_once(url_parts, hostname, port, address):
 		raise
 
 
-def _read_body(response):
+def _read_body(response, *, max_bytes: int | None = None):
+	limit = MAX_BODY_BYTES if max_bytes is None else max_bytes
 	length = response.headers.get("Content-Length")
 	if length:
 		try:
-			if int(length) > MAX_BODY_BYTES:
+			if int(length) > limit:
 				raise _FetchFailure("RESPONSE_TOO_LARGE", "Respons melewati batas ukuran.")
 		except ValueError as exc:
 			raise _FetchFailure("FETCH_FAILED", "Server memberi ukuran respons yang tidak valid.") from exc
@@ -226,7 +238,7 @@ def _read_body(response):
 		if not chunk:
 			continue
 		body.extend(chunk)
-		if len(body) > MAX_BODY_BYTES:
+		if len(body) > limit:
 			raise _FetchFailure("RESPONSE_TOO_LARGE", "Respons melewati batas ukuran.")
 	return bytes(body)
 
@@ -308,6 +320,47 @@ def _fetch(url):
 				response.close()
 			if pool is not None:
 				pool.close()
+
+
+def fetch_public_bytes(
+	url: str,
+	*,
+	allow_query: bool = True,
+	max_bytes: int = 10 * 1024 * 1024,
+	read_timeout: float = READ_TIMEOUT_SECONDS,
+	accept: str = "image/png, image/jpeg, image/webp, */*",
+) -> bytes:
+	"""Download binary content from a public URL using DNS validation and IP-pinned connections."""
+	parts, hostname, port = _parse_url(url, allow_query=allow_query)
+	addresses = _resolve_public_addresses(hostname, port or (443 if parts.scheme == "https" else 80))
+	pool = None
+	response = None
+	try:
+		pool, response = _request_once(
+			parts,
+			hostname,
+			port,
+			addresses[0],
+			include_query=allow_query,
+			read_timeout=read_timeout,
+			accept=accept,
+		)
+		if response.status in _REDIRECT_CODES:
+			raise _FetchFailure("REDIRECT_DENIED", "Redirect URL hasil tidak diizinkan.")
+		if response.status < 200 or response.status >= 300:
+			raise _FetchFailure("FETCH_FAILED", "Server tidak dapat memenuhi permintaan.")
+		return _read_body(response, max_bytes=max_bytes)
+	except _FetchFailure:
+		raise
+	except (Urllib3Timeout, TimeoutError) as exc:
+		raise _FetchFailure("FETCH_TIMEOUT", "Permintaan melewati batas waktu.") from exc
+	except (HTTPError, OSError, ssl.SSLError) as exc:
+		raise _FetchFailure("FETCH_FAILED", "Konten tidak dapat diambil.") from exc
+	finally:
+		if response is not None:
+			response.close()
+		if pool is not None:
+			pool.close()
 
 
 def _redact_url(url):

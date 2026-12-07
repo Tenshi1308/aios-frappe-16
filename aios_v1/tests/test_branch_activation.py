@@ -361,3 +361,17 @@ class TestConversationHistoryGating(ActivationTestCase):
             frappe.db.get_value("AIOS Conversation", self.conversation.name, "title"),
             "Riwayat Sales",
         )
+
+
+class TestBranchActivationCache(ActivationTestCase):
+    def test_clear_cache_handles_dict_local_cache_without_error(self):
+        orig_cache = getattr(frappe.local, "cache", None)
+        local_dict = {branch_activation.CACHE_KEY: ["sales"]}
+        frappe.local.cache = local_dict
+        try:
+            with patch("aios_v1.lib.error_utils.log_exception") as mock_log:
+                branch_activation.clear_cache()
+            self.assertNotIn(branch_activation.CACHE_KEY, local_dict)
+            mock_log.assert_not_called()
+        finally:
+            frappe.local.cache = orig_cache
