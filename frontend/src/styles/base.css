@@ -2435,7 +2435,7 @@ textarea {
 .msg-artifact:hover {
   background: var(--hover);
 }
-.msg-artifact-image {
+.msg-artifacts .msg-artifact.msg-artifact-image {
   display: inline-flex;
   flex-direction: column;
   align-items: stretch;
@@ -2451,6 +2451,15 @@ textarea {
   object-fit: cover;
   border-radius: var(--radius-5);
   background: var(--surface);
+}
+.msg-artifact-thumb-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 72px;
+  border-radius: var(--radius-5);
+  background: var(--surface);
+  color: var(--muted);
 }
 .msg-artifact-caption {
   font-size: var(--fs-11);

@@ -181,3 +181,38 @@ class TestMarketingVerifier(unittest.TestCase):
 		self.assertEqual(out, '{"passed": true}')
 		sent_msgs = mock_post.call_args.kwargs["json"]["messages"]
 		self.assertEqual(sent_msgs[0]["content"][1]["type"], "image_url")
+
+	def test_verify_poster_no_text_mode_adds_qa_guidance_and_passes_clean_photo(self):
+		from aios_v1.lib.marketing_verifier import verify_poster
+
+		captured = {}
+
+		def fake_completion(messages, **kwargs):
+			captured["messages"] = messages
+			return json.dumps(
+				{
+					"passed": True,
+					"product_match": True,
+					"label_readable": True,
+					"no_garbled_text": True,
+					"issues": [],
+				}
+			)
+
+		with (
+			patch("aios_v1.lib.marketing_verifier.chat_completion", side_effect=fake_completion),
+			patch("aios_v1.lib.marketing_verifier.record_token_usage"),
+		):
+			result = verify_poster(
+				b"ref",
+				"image/png",
+				b"gen",
+				"image/png",
+				"Tema: Minimalis Studio\nHeadline Utama: Tanpa teks\nRasio Aspek: 4:5",
+				user="client@example.com",
+			)
+
+		self.assertTrue(result["passed"])
+		self.assertEqual(result["issues"], [])
+		self.assertIn("TANPA teks poster", captured["messages"][0]["content"])
+		self.assertIn("TANPA TEKS POSTER", captured["messages"][1]["content"][0]["text"])

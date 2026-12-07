@@ -230,6 +230,9 @@ class TestWebFetch(unittest.TestCase):
 		self.assertTrue(out["ok"])
 		self.assertEqual(out["provider"], "tavily")
 		self.assertEqual(mock_post.call_args.args[0], "https://api.tavily.com/search")
+		self.assertEqual(mock_post.call_args.kwargs["headers"]["Authorization"], "Bearer tvly-key-1")
+		self.assertNotIn("api_key", mock_post.call_args.kwargs["json"])
+		self.assertEqual(mock_post.call_args.kwargs["json"], {"query": "promo natal", "max_results": 8})
 		self.assertEqual(
 			mock_post.call_args.kwargs["timeout"],
 			(web.CONNECT_TIMEOUT_SECONDS, web.READ_TIMEOUT_SECONDS),
@@ -267,25 +270,29 @@ class TestWebFetch(unittest.TestCase):
 		self.assertEqual(out_b["results"][0]["snippet"], "Matcha")
 
 	def test_web_search_masks_api_key_on_http_error(self):
-		secret = "brave-secret-xyz-9988"
-		bad_res = MagicMock(ok=False, status_code=401, text=f"Invalid token {secret}")
-		logged = []
-		self.error_logger.stop()
-		try:
-			with (
-				patch.object(web, "is_session_sensitive_tainted", return_value=False),
-				patch.object(web, "get_search_config", return_value={"provider": "brave", "api_key": secret}),
-				patch.object(web.requests, "get", return_value=bad_res),
-				patch.object(web, "log_exception", side_effect=lambda *a, **kw: logged.append(f"{a} {kw}")),
-			):
-				result = web.web_search("promo akhir tahun")
-		finally:
-			self.error_logger.start()
+		for provider, method_name, secret in (
+			("tavily", "post", "tvly-secret-xyz-1122"),
+			("brave", "get", "brave-secret-xyz-9988"),
+		):
+			bad_res = MagicMock(ok=False, status_code=401, text=f"Invalid token {secret}")
+			logged = []
+			self.error_logger.stop()
+			try:
+				with (
+					self.subTest(provider=provider),
+					patch.object(web, "is_session_sensitive_tainted", return_value=False),
+					patch.object(web, "get_search_config", return_value={"provider": provider, "api_key": secret}),
+					patch.object(web.requests, method_name, return_value=bad_res),
+					patch.object(web, "log_exception", side_effect=lambda *a, **kw: logged.append(f"{a} {kw}")),
+				):
+					result = web.web_search("promo akhir tahun")
+			finally:
+				self.error_logger.start()
 
-		self.assertFalse(result["success"])
-		self.assertEqual(result["code"], "SEARCH_FAILED")
-		self.assertNotIn(secret, json.dumps(result))
-		self.assertNotIn(secret, " ".join(logged))
+			self.assertFalse(result["success"])
+			self.assertEqual(result["code"], "SEARCH_FAILED")
+			self.assertNotIn(secret, json.dumps(result))
+			self.assertNotIn(secret, " ".join(logged))
 
 
 class TestWebMarketResearchPlugin(IntegrationTestCase):

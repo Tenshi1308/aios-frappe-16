@@ -413,8 +413,8 @@ def _execute_search_request(provider: str, api_key: str, query: str, count: int)
 	if provider == "tavily":
 		res = requests.post(
 			endpoint,
-			headers={"Content-Type": "application/json"},
-			json={"api_key": api_key, "query": query, "max_results": count},
+			headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
+			json={"query": query, "max_results": count},
 			timeout=timeout,
 		)
 	elif provider == "serper":

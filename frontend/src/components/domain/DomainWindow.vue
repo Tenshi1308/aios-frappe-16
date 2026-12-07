@@ -217,7 +217,7 @@ onMounted(() => {
         </span>
         <div>
           <h4>{{ meta?.label || props.domainKey }}</h4>
-          <small>Bidang · Baca saja</small>
+          <small>{{ isMarketingDomain ? 'Studio Konten & Poster' : 'Bidang · Baca saja' }}</small>
         </div>
       </div>
       <button

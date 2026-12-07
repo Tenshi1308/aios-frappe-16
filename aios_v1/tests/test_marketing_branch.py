@@ -246,6 +246,7 @@ class TestMarketingBranch(IntegrationTestCase):
 		self.assertEqual(res["verification_issues"], [])
 		self.assertEqual(res["attempts"], 2)
 		self.assertEqual(len(gen_prompts), 2)
+		self.assertIn("Mandatory visual corrections from previous QA check:", gen_prompts[1])
 		self.assertIn("Label merek kurang jelas", gen_prompts[1])
 		self.assertEqual(mock_verify.call_count, 2)
 		self.assertEqual(len(created_ids), 1)
@@ -435,3 +436,152 @@ class TestMarketingBranch(IntegrationTestCase):
 		self.assertIn("kunci cabang: marketing", prompt)
 		self.assertIn("file_id", mgr.manager_persona())
 		self.assertIn("JANGAN", mgr.manager_persona())
+		self.assertIn("tanpa teks", mgr.manager_persona())
+		self.assertIn("verification_passed", mgr.manager_persona())
+		designer_prompt = mgr.build_system_prompt(get_worker("marketing", "poster-designer"), user=self.USER)
+		self.assertIn("Commercial Art Director", designer_prompt)
+
+	def test_handle_stream_auto_analyzes_max_2_uploads_only_and_fails_soft(self):
+		conv, _ = self._create_marketing_conv(with_prior_assistant=True)
+		for idx in range(3):
+			saved_up = save_private_file(f"upload_{idx}_{uuid.uuid4().hex[:4]}.png", _png_bytes(), conv.name, self.USER)
+			self._track_url(saved_up["file_url"], saved_up["file_name"])
+
+		asst_msg = frappe.get_doc(
+			{
+				"doctype": "AIOS Message",
+				"conversation": str(conv.name),
+				"role": "manager",
+				"worker_key": "manager",
+				"content": "Poster sebelumnya",
+			}
+		).insert(ignore_permissions=True)
+		gen_saved = save_private_file(f"generated_{uuid.uuid4().hex[:4]}.png", _png_bytes(), conv.name, self.USER)
+		self._track_url(gen_saved["file_url"], gen_saved["file_name"])
+		gen_doc = frappe.get_doc("File", gen_saved["file_id"])
+		gen_doc.attached_to_doctype = "AIOS Message"
+		gen_doc.attached_to_name = str(asst_msg.name)
+		gen_doc.save(ignore_permissions=True)
+
+		captured_messages = []
+		analyzed_calls = []
+
+		def fake_analyze(file_id, conversation_id, user, branch="marketing"):
+			analyzed_calls.append(file_id)
+			if len(analyzed_calls) == 1:
+				return {
+					"product_type": "Pouch snack",
+					"dominant_colors": ["kuning", "merah"],
+					"brand_or_text": "RenyaH",
+					"recommended_palette": ["hijau zamrud", "krem"],
+					"visual_summary": "Kemasan cerah kuning-merah.",
+				}
+			return None
+
+		def fake_stream(messages, usage=None, tools=None, tool_calls=None):
+			captured_messages.extend(messages)
+			if usage is not None:
+				usage.update({"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15, "finish_reason": "stop"})
+			yield "Siap disusun."
+
+		mgr = get_manager("marketing")
+		with (
+			patch("aios_v1.managers.base_manager.get_or_analyze_product_image", side_effect=fake_analyze),
+			patch("aios_v1.managers.base_manager.chat_stream", side_effect=fake_stream),
+		):
+			events = list(
+				mgr.handle_stream(
+					user_message="Tolong buatkan konsepnya",
+					conversation_id=int(conv.name),
+					user=self.USER,
+					attachments=[],
+				)
+			)
+
+		self.assertEqual(len(analyzed_calls), 2)
+		self.assertNotIn(gen_saved["file_id"], analyzed_calls)
+		sys_prompt = captured_messages[0]["content"]
+		self.assertIn("Analisis visual produk:", sys_prompt)
+		self.assertIn("Pouch snack", sys_prompt)
+		self.assertIn("Siap disusun.", "".join(events))
+
+	def test_handle_stream_commits_before_yielding_file_artifact_created(self):
+		conv, ref_id = self._create_marketing_conv(with_prior_assistant=True)
+		mgr = get_manager("marketing")
+		order = []
+		call_idx = {"n": 0}
+
+		def tracked_commit(*args, **kwargs):
+			order.append("commit")
+
+		def dispatch_stream(messages, usage=None, tools=None, tool_calls=None):
+			call_idx["n"] += 1
+			n = call_idx["n"]
+			if usage is not None:
+				usage.update({"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7, "finish_reason": "stop"})
+			if n == 1:
+				tool_calls.append(
+					{
+						"id": "call_mkt_sub",
+						"type": "function",
+						"function": {
+							"name": "orchestrator_delegate_to_subagent",
+							"arguments": json.dumps(
+								{
+									"branch": "marketing",
+									"worker_key": "poster-designer",
+									"task_instruction": "Buat poster promo",
+									"context_data": {"reference_file_id": ref_id},
+								}
+							),
+						},
+					}
+				)
+				return iter(())
+			if n == 2:
+				tool_calls.append(
+					{
+						"id": "call_gen_poster",
+						"type": "function",
+						"function": {
+							"name": "generate_marketing_poster",
+							"arguments": json.dumps(
+								{
+									"reference_file_id": ref_id,
+									"design_plan_summary": "Tema promo tanpa teks",
+									"prompt": "Studio product shot on stone podium",
+									"approved_by_user": True,
+								}
+							),
+						},
+					}
+				)
+				return iter(())
+			if n == 3:
+				return iter(["Sub-agent selesai."])
+			return iter(["Poster sudah siap ditinjau."])
+
+		with (
+			patch("aios_v1.managers.base_manager.chat_stream", side_effect=dispatch_stream),
+			patch("aios_v1.lib.marketing_poster_tool.generate_image", return_value={"bytes": _png_bytes((20, 120, 80)), "mime": "image/png", "provider": "agnes_ai", "model": "m1"}),
+			patch(
+				"aios_v1.lib.marketing_poster_tool.verify_poster",
+				return_value={"passed": True, "product_match": True, "label_readable": True, "no_garbled_text": True, "issues": []},
+			),
+			patch.object(frappe.db, "commit", side_effect=tracked_commit),
+		):
+			for ev in mgr.handle_stream(
+				user_message="Setuju buat posternya",
+				conversation_id=int(conv.name),
+				user=self.USER,
+				attachments=[],
+			):
+				if '"artifact_created"' in ev:
+					order.append("artifact_created")
+					payload = json.loads(ev.split("data: ", 1)[1])
+					self._track_url(payload["artifact"]["file_url"], payload["artifact"]["file_name"])
+
+		self.assertIn("artifact_created", order)
+		idx_art = order.index("artifact_created")
+		self.assertGreater(idx_art, 0)
+		self.assertEqual(order[idx_art - 1], "commit")

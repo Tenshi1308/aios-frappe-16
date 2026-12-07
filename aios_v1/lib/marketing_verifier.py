@@ -7,6 +7,7 @@ import json
 
 from aios_v1.lib.error_utils import log_exception
 from aios_v1.lib.llm_client import chat_completion
+from aios_v1.lib.marketing_vision import record_marketing_llm_usage
 from aios_v1.services.usage import record_token_usage
 
 VERIFIER_AGENT_KEY = "marketing-verifier"
@@ -39,11 +40,22 @@ _VERIFIER_SYSTEM_PROMPT = (
 	"Bandingkan Foto 1 (foto produk asli) dengan Foto 2 (poster hasil generate) terhadap Design Plan yang diberikan. "
 	"Periksa secara ketat:\n"
 	"1. product_match: apakah bentuk, warna, kemasan, dan identitas produk di poster konsisten dengan Foto 1.\n"
-	"2. label_readable: apakah merek/label utama produk tetap terbaca wajar tanpa rusak parah.\n"
-	"3. no_garbled_text: apakah teks poster bersih dari huruf kacau/AI slop.\n"
+	"2. label_readable: apakah merek/label utama pada kemasan produk asli tetap terbaca wajar tanpa rusak parah.\n"
+	"3. no_garbled_text: apakah poster bebas dari huruf kacau/AI slop. "
+	"Jika Design Plan memilih mode foto produk estetik TANPA teks poster/headline, JANGAN menganggap ketiadaan "
+	"teks promosi tambahan sebagai kekurangan; cukup pastikan label asli kemasan tetap rapi dan tidak muncul teks "
+	"promosi acak yang tidak diminta.\n"
 	"4. passed: true HANYA jika seluruh syarat di atas terpenuhi dan poster sesuai Design Plan.\n"
 	"5. issues: daftar singkat kekurangan konkret jika ada (array kosong jika passed=true)."
 )
+
+
+def _is_no_text_design_plan(design_plan: str) -> bool:
+	lowered = " ".join(str(design_plan or "").lower().split())
+	return any(
+		cue in lowered
+		for cue in ("tanpa teks", "tanpa headline", "no text", "no-text", "text-free")
+	)
 
 
 def _failsafe_result(issue: str) -> dict:
@@ -57,26 +69,7 @@ def _failsafe_result(issue: str) -> dict:
 
 
 def _record_verifier_usage(user: str, branch: str, usage: dict) -> None:
-	if not user or user == "Guest":
-		return
-	input_tokens = int(usage.get("prompt_tokens") or 0)
-	output_tokens = int(usage.get("completion_tokens") or 0)
-	total_tokens = int(usage.get("total_tokens") or (input_tokens + output_tokens))
-	if total_tokens <= 0 and input_tokens <= 0 and output_tokens <= 0:
-		return
-	try:
-		record_token_usage(
-			user=user,
-			provider=str(usage.get("provider") or ""),
-			model=str(usage.get("model") or ""),
-			branch=branch or "marketing",
-			agent=VERIFIER_AGENT_KEY,
-			input_tokens=input_tokens,
-			output_tokens=output_tokens,
-			total_tokens=total_tokens,
-		)
-	except Exception as exc:
-		log_exception("AIOS Marketing Verifier Usage", exc=exc)
+	record_marketing_llm_usage(user, branch, VERIFIER_AGENT_KEY, usage, record_fn=record_token_usage)
 
 
 def _parse_verifier_response(raw_text: str) -> dict | None:
@@ -138,6 +131,12 @@ def verify_poster(
 	gen_b64 = base64.b64encode(bytes(generated_bytes)).decode("ascii")
 	safe_plan = str(design_plan or "").strip()[:3000]
 
+	no_text_note = (
+		"\nCatatan mode: Design Plan memilih mode TANPA TEKS POSTER. Jangan gagalkan poster hanya karena tidak ada teks promosi atau headline tambahan."
+		if _is_no_text_design_plan(safe_plan)
+		else ""
+	)
+
 	messages = [
 		{"role": "system", "content": _VERIFIER_SYSTEM_PROMPT},
 		{
@@ -149,6 +148,7 @@ def verify_poster(
 						f"Design Plan:\n{safe_plan}\n\n"
 						"Foto 1 adalah foto produk asli. Foto 2 adalah poster hasil generate. "
 						"Evaluasi Foto 2 terhadap Foto 1 dan Design Plan."
+						f"{no_text_note}"
 					),
 				},
 				{

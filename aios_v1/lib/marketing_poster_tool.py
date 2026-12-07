@@ -151,7 +151,7 @@ def generate_marketing_poster(
 		attempt_prompt = clean_prompt
 		if correction_notes:
 			attempt_prompt = (
-				f"{clean_prompt}\n\nPerbaikan wajib dari pemeriksaan visual sebelumnya: "
+				f"{clean_prompt}\n\nMandatory visual corrections from previous QA check: "
 				+ "; ".join(correction_notes[:5])
 			)
 

@@ -16,7 +16,7 @@ import {
 } from '../../api/chat';
 import { useWindowManager } from '../../composables/useWindowManager';
 import { formatDurationMs, formatTokenCount } from '../../utils/format';
-import type { ArtifactEvent, ChatMessage, ConversationItem, FileEntry } from '../../types';
+import type { ArtifactEvent, ChatMessage, ConversationItem, FileArtifact, FileEntry } from '../../types';
 import AgentStep from './AgentStep.vue';
 import AccordionTransition from '../base/AccordionTransition.vue';
 import AgentAvatar from '../base/AgentAvatar.vue';
@@ -434,6 +434,20 @@ function confirmHandoff(m: ChatMessage) {
   if (!m.handoff || m.handoffAccepted || !branchKey.value) return;
   void chat.executeHandoff(branchKey.value, m.id, m.handoff);
 }
+
+const brokenThumbs = ref<Record<string, boolean>>({});
+
+function onThumbError(artifact: FileArtifact) {
+  const key = artifact.file_id || artifact.file_url;
+  if (!key || brokenThumbs.value[key]) return;
+  brokenThumbs.value = { ...brokenThumbs.value, [key]: true };
+}
+
+watch(streaming, (isStreaming, wasStreaming) => {
+  if (wasStreaming && !isStreaming && Object.keys(brokenThumbs.value).length) {
+    brokenThumbs.value = {};
+  }
+});
 
 function openArtifactChip(artifact: ArtifactEvent) {
   if (artifact.type === 'APPROVAL_CARD') {
@@ -941,10 +955,20 @@ async function onFilesPicked(e: Event) {
                   class="msg-artifact"
                   :class="{ 'msg-artifact-image': a.type === 'FILE' && isImageFormat(a.format) }"
                   type="button"
+                  :aria-label="a.type === 'FILE' ? `Buka ${a.file_name}` : `Persetujuan ${a.action_type}`"
                   @click="openArtifactChip(a)"
                 >
                   <template v-if="a.type === 'FILE' && isImageFormat(a.format)">
-                    <img :src="a.file_url" :alt="a.file_name" class="msg-artifact-thumb" loading="lazy" />
+                    <img
+                      v-if="!brokenThumbs[a.file_id || a.file_url]"
+                      :src="a.file_url"
+                      alt=""
+                      class="msg-artifact-thumb"
+                      @error="onThumbError(a)"
+                    />
+                    <span v-else class="msg-artifact-thumb-fallback" aria-hidden="true">
+                      <AppIcon name="file" :size="16" />
+                    </span>
                     <span class="msg-artifact-caption">{{ a.file_name }}</span>
                   </template>
                   <template v-else-if="a.type === 'FILE'">

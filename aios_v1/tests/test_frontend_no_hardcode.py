@@ -600,6 +600,23 @@ class TestFrontendNoHardcode(unittest.TestCase):
         self.assertNotIn("AgentAvatar", desk_src)
         self.assertNotIn("<AgentAvatar", desk_src)
 
+    def test_marketing_ui_polish_v1_1_contracts(self):
+        """Polish v1.1: spesifisitas thumbnail bubble, fallback error, header Studio Konten & Poster, dan file_id userArtifacts."""
+        base_src = BASE_CSS.read_text(encoding="utf-8")
+        self.assertIn(".msg-artifacts .msg-artifact.msg-artifact-image", base_src)
+        self.assertIn(".msg-artifact-thumb-fallback", base_src)
+
+        ap_src = AGENT_PANEL.read_text(encoding="utf-8")
+        self.assertIn('alt=""', ap_src)
+        self.assertIn("@error", ap_src)
+        self.assertIn("onThumbError", ap_src)
+
+        domain_src = DOMAIN_WINDOW.read_text(encoding="utf-8")
+        self.assertIn("Studio Konten & Poster", domain_src)
+
+        chat_store_src = CHAT_STORE.read_text(encoding="utf-8")
+        self.assertIn("file_id: file.file_id", chat_store_src)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -23,6 +23,11 @@ from aios_v1.lib.desktop_modules import get_module_definition
 from aios_v1.lib.document_intelligence import summarize_attachment_for_handoff
 from aios_v1.lib.error_utils import log_exception, safe_error
 from aios_v1.lib.llm_client import chat_stream
+from aios_v1.lib.marketing_vision import (
+    MAX_AUTO_ANALYZE_IMAGES,
+    format_product_vision_summary,
+    get_or_analyze_product_image,
+)
 from aios_v1.lib.tool_registry import (
     MAX_DELEGATION_DEPTH,
     ToolContextError,
@@ -989,6 +994,7 @@ class BaseManager:
                     tool_progress = True
                     artifact_event = _workspace_artifact_event(name, result)
                     if artifact_event is not None:
+                        frappe.db.commit()
                         yield artifact_event
                     card_event = _approval_card_event(name, result, branch)
                     if card_event is not None:
@@ -1261,11 +1267,29 @@ class BaseManager:
                 img_lines = [
                     "GAMBAR TERSEDIA DI PERCAKAPAN INI (maks 10 terbaru; gunakan `file_id` sebagai `reference_file_id`):"
                 ]
+                analyzed_count = 0
                 for img in conv_images[:10]:
-                    img_lines.append(
+                    line = (
                         f"- {img.get('file_name', '')} ({img.get('format', '')}, sumber: {img.get('source', 'upload')}) "
                         f"-> file_id: {img.get('file_id', '')}"
                     )
+                    if (
+                        worker_def is None
+                        and img.get("source") == "upload"
+                        and img.get("file_id")
+                        and analyzed_count < MAX_AUTO_ANALYZE_IMAGES
+                    ):
+                        analyzed_count += 1
+                        vision = get_or_analyze_product_image(
+                            str(img["file_id"]),
+                            str(conversation_id),
+                            user,
+                            branch="marketing",
+                        )
+                        summary = format_product_vision_summary(vision) if vision else ""
+                        if summary:
+                            line += f"\n  Analisis visual produk: {summary}"
+                    img_lines.append(line)
                 system_sections.append("\n".join(img_lines))
 
         consolidated_system_prompt = "\n\n".join(s for s in system_sections if s)
@@ -1594,6 +1618,7 @@ class BaseManager:
                                 yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
                             file_event = _workspace_artifact_event(tool_name, result)
                             if file_event is not None:
+                                frappe.db.commit()
                                 yield "data: " + json.dumps(file_event, ensure_ascii=False) + "\n\n"
                     except ToolContextError as exc:
                         log_exception("AIOS Tool Context", exc=exc)

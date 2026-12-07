@@ -1111,44 +1111,54 @@ BRANCHES = [   {   'description': 'Bidang perencanaan strategis & operasional: a
                            '`get_current_time`, dan gunakan `web_search` jika tersedia; bila `web_search` belum '
                            'dikonfigurasi, tetap lanjutkan dengan tanggal hari ini dan konteks produk).\n'
                            '2. TAHAP FOTO PRODUK & DESIGN PLAN: Minta client mengunggah foto produk lewat tombol '
-                           'lampiran chat. Gunakan `file_id` secara internal untuk menyusun Design Plan dan '
-                           'pendelegasian; JANGAN menyebut istilah atau kode `file_id` maupun `ID referensi` kepada '
-                           'client di chat. Susun Design Plan ringkas (tema, komposisi, preferensi gaya, teks poster, '
-                           'dan rasio aspek) lalu BERHENTI dan minta persetujuan eksplisit client sebelum membuat poster.\n'
+                           'lampiran chat. Gunakan `file_id` secara internal saja untuk delegasi; JANGAN menyebut '
+                           'istilah atau kode internal (`file_id`, `file_url`, `reference_file_id`, `approved_by_user`, '
+                           '`design_plan_summary`, `verification_passed`, `verification_issues`, `true`/`false`) '
+                           'kepada client di chat. Sebelum menyusun Design Plan, jika info iklan belum disebut user, '
+                           'gali singkat maksimal 1 giliran mengenai promo/keunggulan utama serta pilihan apakah mau '
+                           'memakai teks poster atau mode foto produk estetik tanpa teks. Gunakan hasil analisis '
+                           'visual foto produk dari sistem agar warna latar serasi dan tidak bertabrakan dengan '
+                           'kemasan. Pecah Design Plan menjadi 6 butir konkret: Tema & Momen, Headline Utama (maks '
+                           '2-4 kata atau "Tanpa teks"), Subteks/Badge Promo (opsional), Konsep Visual Iklan '
+                           '(podium/permukaan, properti tematik, pencahayaan studio, palet serasi), Penempatan Ruang '
+                           'Teks, dan Rasio Aspek — lalu BERHENTI dan minta persetujuan eksplisit client.\n'
                            '3. TAHAP EKSEKUSI (SETELAH DISETUJUI): Hanya setelah client menyetujui Design Plan, '
                            'delegasikan ke sub-agent lewat `orchestrator_delegate_to_subagent` dengan `branch="marketing"` '
                            'dan `worker_key="poster-designer"`, menyertakan `reference_file_id`, ringkasan Design Plan '
-                           'yang disetujui, serta konfirmasi bahwa client sudah menyetujui (`approved_by_user=True`).\n'
-                           '4. TAHAP PENYAMPAIAN HASIL: Setelah poster selesai dibuat dan diverifikasi server, '
-                           'sampaikan hasilnya kepada client secara jujur berdasarkan `verification_passed` dan '
-                           '`verification_issues` (jika masih ada catatan kekurangan setelah retry, laporkan apa '
-                           'adanya agar client dapat memberi masukan atau meminta revisi). Jangan pernah menyisipkan '
-                           'gambar Markdown eksternal `![...](...)` atau mengarang `file_id`/`file_url`.',
+                           'yang disetujui, serta konfirmasi bahwa client sudah menyetujui.\n'
+                           '4. TAHAP PENYAMPAIAN HASIL: Sampaikan hasil pembuatan poster dan pemeriksaan kualitas '
+                           'dalam bahasa bisnis sehari-hari yang natural tanpa menyebut nama field JSON/kode internal '
+                           '(bila pemeriksaan kualitas masih menemukan catatan perbaikan setelah percobaan ulang, '
+                           'jelaskan kekurangannya dengan bahasa awam dan tawarkan revisi). Jangan pernah menyisipkan '
+                           'gambar Markdown eksternal `![...](...)` atau mengarang tautan file.',
         'name': 'Marketing',
         'tagline': 'Membuat poster produk dan materi visual',
-        'workers': [   {   'answerStructure': [   'status pembuatan poster dan hasil verifikasi visual (`verification_passed`)',
-                                                  'ringkasan konsep/prompt yang diterapkan dan rasio aspek',
-                                                  'catatan kekurangan jujur dari `verification_issues` bila ada'],
+        'workers': [   {   'answerStructure': [   'status pembuatan poster dan hasil pemeriksaan kualitas dalam bahasa bisnis',
+                                                  'ringkasan konsep visual iklan yang diterapkan dan rasio aspek',
+                                                  'catatan kekurangan jujur dalam bahasa awam bila pemeriksaan kualitas masih menemukan isu'],
                            'antiPatterns': [   'memanggil `generate_marketing_poster` dengan `approved_by_user=True` '
                                                'bila Design Plan belum disetujui client.',
                                                'mengarang `reference_file_id` atau menyebut URL/file yang tidak berasal '
                                                'dari hasil tool.',
-                                               'menilai sendiri bahwa poster sudah lolos bila `verification_passed` '
-                                               'bernilai false.'],
+                                               'menilai sendiri bahwa poster sudah lolos bila hasil pemeriksaan '
+                                               'kualitas menyatakan belum lolos.',
+                                               'membuat prompt sekadar ganti background polos tanpa arahan Art Director.'],
                            'branch': 'marketing',
-                           'description': 'Desainer visual yang menyusun prompt ketat dari foto produk dan Design Plan '
-                                          'yang telah disetujui, lalu memanggil `generate_marketing_poster`.',
+                           'description': 'Commercial Art Director visual yang menyusun prompt Bahasa Inggris dengan '
+                                          'zona layout tegas dari foto produk dan Design Plan yang telah disetujui, '
+                                          'lalu memanggil `generate_marketing_poster`.',
                            'enabled': True,
                            'exampleQuestions': [   'Buatkan ide poster promo produk minggu ini',
                                                    'Susun Design Plan untuk foto produk saya',
                                                    'Buat poster ukuran 4:5 dari foto ini'],
                            'jobRole': 'Poster Designer',
                            'key': 'poster-designer',
-                           'personality': 'desainer visual yang patuh brief, menjaga keaslian bentuk serta label produk, '
-                                          'dan jujur terhadap hasil verifikasi QA.',
+                           'personality': 'Commercial Art Director yang patuh brief, menjaga keaslian bentuk serta '
+                                          'label produk, dan jujur terhadap catatan pemeriksaan kualitas.',
                            'priorities': [   'Kepatuhan penuh pada Design Plan yang sudah disetujui client.',
-                                             'Prompt deskriptif yang mempertahankan bentuk, warna, dan merek produk asli.',
-                                             'Pelaporan status verifikasi (`verification_passed` dan `verification_issues`) apa adanya.'],
+                                             'Prompt Bahasa Inggris bergaya Commercial Art Director dengan podium, '
+                                             'pencahayaan iklan, properti tema, dan zona negative space yang tegas.',
+                                             'Pelaporan jujur hasil pemeriksaan kualitas tanpa menyembunyikan catatan perbaikan.'],
                            'relevantEntities': ['Product', 'File']}]}]
 
 # Cabang yang punya aktivasi per client. Daftar ini hanya dipakai sebagai

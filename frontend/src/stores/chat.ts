@@ -581,6 +581,7 @@ export const useChatStore = defineStore('chat', {
         .filter((file) => !!file.file_url)
         .map((file) => ({
           type: 'FILE',
+          file_id: file.file_id,
           file_name: file.file_name,
           file_url: file.file_url,
           format: file.format,
