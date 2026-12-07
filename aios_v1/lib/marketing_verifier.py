@@ -1,0 +1,188 @@
+"""Multimodal Vision Verifier for marketing posters against reference product photo and design plan."""
+
+from __future__ import annotations
+
+import base64
+import json
+
+from aios_v1.lib.error_utils import log_exception
+from aios_v1.lib.llm_client import chat_completion
+from aios_v1.services.usage import record_token_usage
+
+VERIFIER_AGENT_KEY = "marketing-verifier"
+
+VERIFIER_JSON_SCHEMA = {
+	"type": "json_schema",
+	"json_schema": {
+		"name": "marketing_poster_verification",
+		"strict": True,
+		"schema": {
+			"type": "object",
+			"additionalProperties": False,
+			"required": ["passed", "product_match", "label_readable", "no_garbled_text", "issues"],
+			"properties": {
+				"passed": {"type": "boolean"},
+				"product_match": {"type": "boolean"},
+				"label_readable": {"type": "boolean"},
+				"no_garbled_text": {"type": "boolean"},
+				"issues": {
+					"type": "array",
+					"items": {"type": "string"},
+				},
+			},
+		},
+	},
+}
+
+_VERIFIER_SYSTEM_PROMPT = (
+	"Anda adalah Quality Assurance visual independen untuk poster pemasaran produk. "
+	"Bandingkan Foto 1 (foto produk asli) dengan Foto 2 (poster hasil generate) terhadap Design Plan yang diberikan. "
+	"Periksa secara ketat:\n"
+	"1. product_match: apakah bentuk, warna, kemasan, dan identitas produk di poster konsisten dengan Foto 1.\n"
+	"2. label_readable: apakah merek/label utama produk tetap terbaca wajar tanpa rusak parah.\n"
+	"3. no_garbled_text: apakah teks poster bersih dari huruf kacau/AI slop.\n"
+	"4. passed: true HANYA jika seluruh syarat di atas terpenuhi dan poster sesuai Design Plan.\n"
+	"5. issues: daftar singkat kekurangan konkret jika ada (array kosong jika passed=true)."
+)
+
+
+def _failsafe_result(issue: str) -> dict:
+	return {
+		"passed": False,
+		"product_match": False,
+		"label_readable": False,
+		"no_garbled_text": False,
+		"issues": [issue],
+	}
+
+
+def _record_verifier_usage(user: str, branch: str, usage: dict) -> None:
+	if not user or user == "Guest":
+		return
+	input_tokens = int(usage.get("prompt_tokens") or 0)
+	output_tokens = int(usage.get("completion_tokens") or 0)
+	total_tokens = int(usage.get("total_tokens") or (input_tokens + output_tokens))
+	if total_tokens <= 0 and input_tokens <= 0 and output_tokens <= 0:
+		return
+	try:
+		record_token_usage(
+			user=user,
+			provider=str(usage.get("provider") or ""),
+			model=str(usage.get("model") or ""),
+			branch=branch or "marketing",
+			agent=VERIFIER_AGENT_KEY,
+			input_tokens=input_tokens,
+			output_tokens=output_tokens,
+			total_tokens=total_tokens,
+		)
+	except Exception as exc:
+		log_exception("AIOS Marketing Verifier Usage", exc=exc)
+
+
+def _parse_verifier_response(raw_text: str) -> dict | None:
+	cleaned = str(raw_text or "").strip()
+	if not cleaned:
+		return None
+	try:
+		parsed = json.loads(cleaned)
+	except (TypeError, ValueError) as exc:
+		log_exception("AIOS Marketing Verifier Parse", exc=exc)
+		return None
+	if not isinstance(parsed, dict):
+		log_exception("AIOS Marketing Verifier Parse", context="respons verifier bukan JSON object")
+		return None
+
+	bool_keys = ("passed", "product_match", "label_readable", "no_garbled_text")
+	for key in bool_keys:
+		if not isinstance(parsed.get(key), bool):
+			log_exception("AIOS Marketing Verifier Parse", context=f"field {key} bukan boolean")
+			return None
+
+	raw_issues = parsed.get("issues")
+	if not isinstance(raw_issues, list):
+		log_exception("AIOS Marketing Verifier Parse", context="field issues bukan list")
+		return None
+	issues = [str(item).strip() for item in raw_issues if str(item or "").strip()][:10]
+
+	product_match = parsed["product_match"]
+	label_readable = parsed["label_readable"]
+	no_garbled_text = parsed["no_garbled_text"]
+	passed = bool(parsed["passed"] and product_match and label_readable and no_garbled_text)
+	if not passed and not issues:
+		issues = ["Poster belum memenuhi standar konsistensi visual atau keterbacaan teks."]
+
+	return {
+		"passed": passed,
+		"product_match": product_match,
+		"label_readable": label_readable,
+		"no_garbled_text": no_garbled_text,
+		"issues": issues,
+	}
+
+
+def verify_poster(
+	reference_bytes: bytes,
+	reference_mime: str,
+	generated_bytes: bytes,
+	generated_mime: str,
+	design_plan: str,
+	user: str,
+	branch: str = "marketing",
+) -> dict:
+	"""Verify generated poster against reference product photo and Design Plan via multimodal LLM."""
+	if not reference_bytes or not generated_bytes:
+		log_exception("AIOS Marketing Verifier Input", context="bytes gambar kosong")
+		return _failsafe_result("Gambar referensi atau hasil poster kosong untuk diverifikasi.")
+
+	ref_b64 = base64.b64encode(bytes(reference_bytes)).decode("ascii")
+	gen_b64 = base64.b64encode(bytes(generated_bytes)).decode("ascii")
+	safe_plan = str(design_plan or "").strip()[:3000]
+
+	messages = [
+		{"role": "system", "content": _VERIFIER_SYSTEM_PROMPT},
+		{
+			"role": "user",
+			"content": [
+				{
+					"type": "text",
+					"text": (
+						f"Design Plan:\n{safe_plan}\n\n"
+						"Foto 1 adalah foto produk asli. Foto 2 adalah poster hasil generate. "
+						"Evaluasi Foto 2 terhadap Foto 1 dan Design Plan."
+					),
+				},
+				{
+					"type": "image_url",
+					"image_url": {"url": f"data:{reference_mime};base64,{ref_b64}"},
+				},
+				{
+					"type": "image_url",
+					"image_url": {"url": f"data:{generated_mime};base64,{gen_b64}"},
+				},
+			],
+		},
+	]
+
+	usage: dict = {}
+	try:
+		raw_reply = chat_completion(
+			messages=messages,
+			max_tokens=512,
+			temperature=0.0,
+			response_format=VERIFIER_JSON_SCHEMA,
+			usage=usage,
+		)
+	except Exception as exc:
+		log_exception("AIOS Marketing Verifier Call", exc=exc)
+		_record_verifier_usage(user, branch, usage)
+		return _failsafe_result("Verifikasi visual gagal dijalankan.")
+
+	_record_verifier_usage(user, branch, usage)
+	if usage.get("failed"):
+		log_exception("AIOS Marketing Verifier Failed", context="chat_completion menandai usage.failed=True")
+		return _failsafe_result("Layanan verifikasi visual tidak merespons.")
+
+	parsed = _parse_verifier_response(raw_reply)
+	if parsed is None:
+		return _failsafe_result("Hasil verifikasi visual tidak dapat diparse.")
+	return parsed
