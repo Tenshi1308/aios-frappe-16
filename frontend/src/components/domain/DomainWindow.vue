@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, watch } from 'vue';
+import { isImageFormat } from '../../api/chat';
 import { useBranchesStore } from '../../stores/branches';
 import { useChatStore } from '../../stores/chat';
 import { useModulesStore } from '../../stores/modules';
 import { useUiStore } from '../../stores/ui';
 import { useWindowManager } from '../../composables/useWindowManager';
-import type { DomainCard } from '../../types';
-import { formatCurrency, formatNumber } from '../../utils/format';
+import type { DomainCard, FileEntry } from '../../types';
+import { formatBytes, formatCurrency, formatNumber } from '../../utils/format';
 import { currentBrand } from '../../utils/theme';
 import fintoAnalyzeDataImg from '../../assets/branding/finto-analyze-data-transparent.png';
 import AgentAvatar from '../base/AgentAvatar.vue';
@@ -30,6 +31,17 @@ const loading = computed(() => modules.isDomainLoadingKey(props.domainKey));
 const error = computed(() => modules.domainErrorFor(props.domainKey));
 
 const hasCommandCenter = computed(() => props.domainKey === 'sales');
+const isMarketingDomain = computed(() => props.domainKey === 'marketing');
+const marketingPosters = computed<FileEntry[]>(() => {
+  if (!isMarketingDomain.value) return [];
+  return chat.myFiles.filter(
+    (file) =>
+      file.branch === 'marketing' &&
+      isImageFormat(file.format) &&
+      !!file.message_role &&
+      file.message_role !== 'user',
+  );
+});
 const domainWindow = computed(
   () => wm.windows.find((w) => w.id === `domain:${props.domainKey}`) ?? null,
 );
@@ -50,7 +62,9 @@ const commandCenterLoading = computed(() =>
 const commandCenterError = computed(() =>
   hasCommandCenter.value ? modules.salesCommandCenterError : '',
 );
-const isRefreshing = computed(() => loading.value || commandCenterLoading.value);
+const isRefreshing = computed(
+  () => loading.value || commandCenterLoading.value || (isMarketingDomain.value && chat.myFilesLoading),
+);
 
 const cards = computed<DomainCard[]>(() => entry.value?.cards ?? []);
 const domainModules = computed(() => entry.value?.modules ?? []);
@@ -112,6 +126,9 @@ function loadDomain(key: string) {
   if (!modules.domainDataFor(key) && !modules.isDomainLoadingKey(key)) {
     void modules.refreshDomain(key);
   }
+  if (key === 'marketing' && !chat.myFilesLoading) {
+    void chat.loadMyFiles();
+  }
   if (hasCommandCenter.value) {
     if (!modules.salesCommandCenter && !modules.salesCommandCenterLoading) {
       void modules.refreshSalesCommandCenter();
@@ -122,11 +139,33 @@ function loadDomain(key: string) {
 
 async function onRefresh() {
   const tasks: Promise<unknown>[] = [modules.refreshDomain(props.domainKey)];
+  if (isMarketingDomain.value) {
+    tasks.push(chat.loadMyFiles());
+  }
   if (hasCommandCenter.value) {
     tasks.push(modules.refreshSalesCommandCenter(true));
     void chat.clearProactiveUnread();
   }
   await Promise.all(tasks);
+}
+
+function openPosterArtifact(poster: FileEntry) {
+  chat.openArtifact({
+    type: 'FILE',
+    file_id: poster.file_id,
+    file_name: poster.file_name,
+    file_url: poster.file_url,
+    format: poster.format,
+    size: poster.file_size,
+    conversation_id: poster.conversation_id,
+  });
+}
+
+function fmtPosterDate(value: string): string {
+  if (!value) return '';
+  const d = new Date(value.replace(' ', 'T'));
+  if (Number.isNaN(d.getTime())) return value;
+  return d.toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 function onRetryCommandCenter() {
@@ -205,6 +244,60 @@ onMounted(() => {
     <div v-else-if="loading && !entry" class="desk-state is-loading">Memuat data bidang…</div>
 
     <template v-else-if="entry">
+      <template v-if="isMarketingDomain">
+        <div class="domain-ask mkt-hero">
+          <AgentAvatar :branch-key="branch?.key ?? props.domainKey" :name="branchName" />
+          <div class="domain-ask-text">
+            <b>Studio Poster Marketing</b>
+            <div class="mkt-hero-sub">
+              Susun ide konten, unggah foto produk, setujui Design Plan, lalu buat poster bersama agent Marketing.
+            </div>
+          </div>
+          <button class="btn agent" type="button" @click="onAsk()">
+            <AppIcon name="sparkle" :size="14" />
+            <span>Buat Poster Baru</span>
+          </button>
+        </div>
+
+        <h3 class="sec">Galeri Poster</h3>
+        <div v-if="chat.myFilesLoading && !marketingPosters.length" class="desk-state is-loading">
+          Memuat galeri poster…
+        </div>
+        <div v-else-if="chat.myFilesError" class="desk-error">{{ chat.myFilesError }}</div>
+        <div v-else-if="marketingPosters.length" class="mkt-gallery">
+          <article
+            v-for="poster in marketingPosters"
+            :key="poster.file_id || poster.file_url"
+            class="mkt-poster-card"
+          >
+            <button
+              type="button"
+              class="mkt-poster-preview"
+              :title="`Buka ${poster.file_name}`"
+              @click="openPosterArtifact(poster)"
+            >
+              <img :src="poster.file_url" :alt="poster.file_name" class="mkt-poster-thumb" loading="lazy" />
+            </button>
+            <div class="mkt-poster-meta">
+              <b class="mkt-poster-name" :title="poster.file_name">{{ poster.file_name }}</b>
+              <small class="mkt-poster-sub">
+                {{ formatBytes(poster.file_size) }}
+                <template v-if="poster.creation"> · {{ fmtPosterDate(poster.creation) }}</template>
+              </small>
+            </div>
+            <div class="mkt-poster-actions">
+              <button type="button" class="btn ghost" @click="openPosterArtifact(poster)">Pratinjau</button>
+              <a class="btn ghost" :href="poster.file_url" :download="poster.file_name">Unduh</a>
+            </div>
+          </article>
+        </div>
+        <div v-else class="empty-note">
+          <img v-if="isFintoBrand" class="empty-mascot-sm" :src="fintoAnalyzeDataImg" alt="Fino" />
+          <div>Belum ada poster yang dibuat. Klik "Buat Poster Baru" untuk memulai.</div>
+        </div>
+      </template>
+
+      <template v-else>
       <section v-if="cards.length" class="domain-cards" aria-label="Ringkasan bidang">
         <template v-for="card in cards" :key="card.key">
           <button
@@ -349,6 +442,7 @@ onMounted(() => {
         :error="commandCenterError"
         @retry="onRetryCommandCenter"
       />
+      </template>
     </template>
   </div>
 </template>

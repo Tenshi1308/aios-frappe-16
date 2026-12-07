@@ -47,10 +47,12 @@
   --agent-accent-sales: var(--accent);
   --agent-accent-accounting: var(--domain-accounting);
   --agent-accent-purchasing: var(--domain-purchasing);
+  --agent-accent-marketing: var(--domain-marketing);
 
   --domain-sales: #d9772b;
   --domain-finance: #1f8a70;
   --domain-purchasing: #3d7bd9;
+  --domain-marketing: #b84d8a;
   --domain-inventory: #7c5cc4;
   --domain-manufacturing: #5e6b7d;
   --domain-projects: #c2457a;
@@ -199,6 +201,10 @@
   --agent-accent: var(--agent-accent-purchasing);
 }
 
+[data-branch='marketing'] {
+  --agent-accent: var(--agent-accent-marketing);
+}
+
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
     --wall-base: #0b131b;
@@ -243,6 +249,7 @@
     --domain-sales: #f0944d;
     --domain-finance: #3bc4a2;
     --domain-purchasing: #6ba3f5;
+    --domain-marketing: #e07bb4;
     --domain-inventory: #a68af0;
     --domain-manufacturing: #8fa0b5;
     --domain-projects: #e873a4;
@@ -298,6 +305,7 @@
   --domain-sales: #f0944d;
   --domain-finance: #3bc4a2;
   --domain-purchasing: #6ba3f5;
+  --domain-marketing: #e07bb4;
   --domain-inventory: #a68af0;
   --domain-manufacturing: #8fa0b5;
   --domain-projects: #e873a4;
@@ -320,6 +328,7 @@
   --domain-sales: #d9772b;
   --domain-finance: #1f8a70;
   --domain-purchasing: #3d7bd9;
+  --domain-marketing: #b84d8a;
   --domain-inventory: #7c5cc4;
   --domain-manufacturing: #5e6b7d;
   --domain-projects: #c2457a;

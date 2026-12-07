@@ -23,6 +23,17 @@ const CHAT_API = '/api/method/aios_v1.api.chat';
  *  sumber kebenaran tetap divalidasi server. */
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 export const UPLOAD_EXTENSIONS = ['csv', 'pdf', 'xlsx'];
+export const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp'];
+
+export function isImageFormat(format: string | undefined | null): boolean {
+  return IMAGE_EXTENSIONS.includes((format ?? '').trim().toLowerCase());
+}
+
+export function uploadExtensionsForBranch(branchKey: string | undefined | null): string[] {
+  return (branchKey ?? '').trim().toLowerCase() === 'marketing'
+    ? [...UPLOAD_EXTENSIONS, ...IMAGE_EXTENSIONS]
+    : UPLOAD_EXTENSIONS;
+}
 
 export interface StreamHandlers {
   onMeta?: (conversationId: string) => void;
@@ -68,6 +79,7 @@ interface RawFileEntry {
   file_size?: unknown;
   format?: unknown;
   creation?: unknown;
+  message_role?: unknown;
 }
 
 export async function fetchConversations(
@@ -182,6 +194,7 @@ function toFileEntry(row: RawFileEntry): FileEntry | null {
     file_size: typeof row.file_size === 'number' ? row.file_size : Number(row.file_size) || 0,
     format: typeof row.format === 'string' ? row.format : '',
     creation: typeof row.creation === 'string' ? row.creation : '',
+    message_role: typeof row.message_role === 'string' ? row.message_role : '',
   };
 }
 

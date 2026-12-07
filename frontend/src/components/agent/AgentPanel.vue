@@ -9,7 +9,11 @@ import {
   AGENT_PANEL_MIN_W,
   useUiStore,
 } from '../../stores/ui';
-import { MAX_UPLOAD_BYTES, UPLOAD_EXTENSIONS } from '../../api/chat';
+import {
+  MAX_UPLOAD_BYTES,
+  isImageFormat,
+  uploadExtensionsForBranch,
+} from '../../api/chat';
 import { useWindowManager } from '../../composables/useWindowManager';
 import { formatDurationMs, formatTokenCount } from '../../utils/format';
 import type { ArtifactEvent, ChatMessage, ConversationItem, FileEntry } from '../../types';
@@ -96,6 +100,7 @@ void modules.loadConversationSettings();
 
 const branch = computed(() => branches.selected);
 const branchKey = computed(() => branch.value?.key ?? '');
+const allowedUploadExtensions = computed(() => uploadExtensionsForBranch(branchKey.value));
 const messages = computed(() => chat.threadFor(branchKey.value));
 const referral = computed(() => chat.referralFor(branchKey.value));
 const streaming = computed(() => chat.isStreaming(branchKey.value));
@@ -501,11 +506,12 @@ async function onFilesPicked(e: Event) {
   const list = Array.from(input.files ?? []);
   input.value = '';
   if (!list.length || !branchKey.value) return;
+  const allowed = allowedUploadExtensions.value;
   const rejected = list.find(
-    (f) => !UPLOAD_EXTENSIONS.includes((f.name.split('.').pop() ?? '').toLowerCase()),
+    (f) => !allowed.includes((f.name.split('.').pop() ?? '').toLowerCase()),
   );
   if (rejected) {
-    ui.toast(`Format ${rejected.name} tidak didukung. Gunakan ${UPLOAD_EXTENSIONS.join(', ')}.`);
+    ui.toast(`Format ${rejected.name} tidak didukung. Gunakan ${allowed.join(', ')}.`);
     return;
   }
   const oversize = list.find((f) => f.size > MAX_UPLOAD_BYTES);
@@ -933,10 +939,15 @@ async function onFilesPicked(e: Event) {
                   v-for="a in m.artifacts"
                   :key="a.type === 'FILE' ? (a.file_id || a.file_url) : a.draft_id"
                   class="msg-artifact"
+                  :class="{ 'msg-artifact-image': a.type === 'FILE' && isImageFormat(a.format) }"
                   type="button"
                   @click="openArtifactChip(a)"
                 >
-                  <template v-if="a.type === 'FILE'">
+                  <template v-if="a.type === 'FILE' && isImageFormat(a.format)">
+                    <img :src="a.file_url" :alt="a.file_name" class="msg-artifact-thumb" loading="lazy" />
+                    <span class="msg-artifact-caption">{{ a.file_name }}</span>
+                  </template>
+                  <template v-else-if="a.type === 'FILE'">
                     <AppIcon name="file" :size="12" />
                     <span>{{ a.file_name }}</span>
                   </template>
@@ -1026,7 +1037,7 @@ async function onFilesPicked(e: Event) {
             <input
               ref="fileInput"
               type="file"
-              :accept="UPLOAD_EXTENSIONS.map((e) => '.' + e).join(',')"
+              :accept="allowedUploadExtensions.map((e) => '.' + e).join(',')"
               multiple
               hidden
               aria-hidden="true"

@@ -2415,6 +2415,7 @@ textarea {
 }
 .msg-artifacts {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-6);
   margin-top: var(--space-2);
   font-size: var(--fs-11);
@@ -2433,6 +2434,30 @@ textarea {
 }
 .msg-artifact:hover {
   background: var(--hover);
+}
+.msg-artifact-image {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-4);
+  padding: var(--space-6);
+  max-width: 220px;
+  border-radius: var(--radius-8);
+}
+.msg-artifact-thumb {
+  display: block;
+  width: 100%;
+  max-height: 160px;
+  object-fit: cover;
+  border-radius: var(--radius-5);
+  background: var(--surface);
+}
+.msg-artifact-caption {
+  font-size: var(--fs-11);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ap-referral-banner {
   display: flex;
@@ -3178,6 +3203,68 @@ textarea {
   gap: var(--space-6);
   flex-wrap: wrap;
   align-items: center;
+}
+.mkt-hero-sub {
+  margin-top: var(--space-3);
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.mkt-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--space-12);
+}
+.mkt-poster-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding: var(--space-8);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-10);
+  background: var(--surface);
+}
+.mkt-poster-preview {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-6);
+  background: var(--surface-2);
+  cursor: pointer;
+  overflow: hidden;
+}
+.mkt-poster-thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+}
+.mkt-poster-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.mkt-poster-name {
+  font-size: var(--fs-12);
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mkt-poster-sub {
+  font-size: var(--fs-11);
+  color: var(--muted);
+}
+.mkt-poster-actions {
+  display: flex;
+  gap: var(--space-6);
+}
+.mkt-poster-actions .btn {
+  flex: 1;
+  justify-content: center;
+  text-decoration: none;
+  font-size: var(--fs-11-5);
 }
 .sales-chart-wrap {
   position: relative;

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import Papa from 'papaparse';
-import { fetchXlsxPreview } from '../../api/chat';
+import { MAX_UPLOAD_BYTES, fetchXlsxPreview, isImageFormat } from '../../api/chat';
 import { useChatStore } from '../../stores/chat';
 import type { FileArtifact } from '../../types';
 import { formatBytes } from '../../utils/format';
@@ -25,9 +25,12 @@ const mdHtml = ref('');
 const sheetRows = ref<string[][]>([]);
 const sheetTruncated = ref(false);
 
-const mode = computed<'csv' | 'md' | 'pdf' | 'xlsx' | 'meta' | 'too-large' | 'unknown'>(() => {
+const mode = computed<'csv' | 'md' | 'pdf' | 'xlsx' | 'image' | 'meta' | 'too-large' | 'unknown'>(() => {
   const a = artifact.value;
   if (!a) return 'unknown';
+  if (isImageFormat(a.format)) {
+    return a.size > MAX_UPLOAD_BYTES ? 'too-large' : 'image';
+  }
   if (a.size > PREVIEW_MAX_BYTES) return 'too-large';
   if (a.format === 'csv') return 'csv';
   if (a.format === 'md') return 'md';
@@ -112,6 +115,9 @@ onMounted(loadPreview);
         :title="artifact.file_name"
         class="aw-frame"
       />
+      <div v-else-if="mode === 'image'" class="aw-image-wrap">
+        <img :src="props.fileUrl" :alt="artifact.file_name" class="aw-image" />
+      </div>
       <div v-else-if="mode === 'xlsx' && sheetRows.length" class="doc-table-wrap">
         <div v-if="sheetTruncated" class="desk-state">
           Pratinjau dibatasi 200 baris pertama — unduh berkas untuk melihat seluruh isi.
@@ -193,6 +199,24 @@ onMounted(loadPreview);
   border-radius: var(--radius-6);
   background: var(--surface);
   animation: rise2 var(--dur-20) ease-out;
+}
+.aw-image-wrap {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 260px;
+  padding: var(--space-10);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-6);
+  background: var(--surface-2);
+}
+.aw-image {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--radius-6);
 }
 .aw-download {
   display: inline-flex;

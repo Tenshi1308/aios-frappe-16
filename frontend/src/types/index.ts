@@ -53,6 +53,7 @@ export interface FileEntry {
   file_size: number;
   format: string;
   creation: string;
+  message_role?: string;
 }
 
 export type HandoffMode = 'confirm' | 'auto';
