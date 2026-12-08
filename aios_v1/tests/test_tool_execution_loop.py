@@ -955,12 +955,16 @@ class TestMultiModelToolLoopCompatibility(IntegrationTestCase):
                 ],
             ]
 
-        # 1. handle_stream
+        # 1. handle_stream: thinking masuk ke event 'thinking' terpisah, tidak ke 'delta' maupun DB
         events, handle_payloads = self._run_real_stream_handle(make_rounds())
         self.assertEqual(len(handle_payloads), 2)
         h_asst = next(m for m in handle_payloads[1]["messages"] if m.get("role") == "assistant")
         self.assertEqual(h_asst.get("reasoning_content"), "Analisis internal rahasia")
-        self.assertFalse(any("Analisis internal rahasia" in ev for ev in events))
+        parsed_events = [json.loads(ev.replace("data: ", "").strip()) for ev in events if ev.startswith("data: ")]
+        delta_payload = "".join(ev.get("text", "") for ev in parsed_events if ev.get("type") == "delta")
+        thinking_payload = "".join(ev.get("text", "") for ev in parsed_events if ev.get("type") == "thinking")
+        self.assertNotIn("Analisis internal rahasia", delta_payload)
+        self.assertEqual(thinking_payload, "Analisis internal rahasia")
         self.assertNotIn("Analisis internal rahasia", str(self.doc.content or ""))
 
         # 2. _run_subagent & 3. consult_readonly
@@ -1011,3 +1015,50 @@ class TestMultiModelToolLoopCompatibility(IntegrationTestCase):
         self.assertNotIn("reasoning_content", asst_msg)
         self.assertEqual(set(asst_msg["tool_calls"][0].keys()), {"id", "type", "function"})
         self.assertNotIn("extra_content", asst_msg["tool_calls"][0])
+
+    def test_handle_stream_separates_inline_thought_into_sse_thinking_without_saving_to_db_or_history(self):
+        rounds = [
+            [
+                'data: {"choices":[{"delta":{"content":"<thought>cek stok dulu</thought>","tool_calls":[{"index":0,"id":"call_t1","type":"function","function":{"name":"erpnext_doc_list","arguments":"{}"}}]}}]}',
+                "data: [DONE]",
+            ],
+            [
+                'data: {"choices":[{"delta":{"content":"<thought>oke lengkap</thought>Stok tersedia 5 unit."}}]}',
+                "data: [DONE]",
+            ],
+        ]
+
+        events, payloads = self._run_real_stream_handle(rounds)
+        parsed = [json.loads(ev.replace("data: ", "").strip()) for ev in events if ev.startswith("data: ")]
+        thinking_text = "".join(ev["text"] for ev in parsed if ev.get("type") == "thinking")
+        delta_text = "".join(ev["text"] for ev in parsed if ev.get("type") == "delta")
+
+        self.assertEqual(delta_text, "Stok tersedia 5 unit.")
+        self.assertIn("cek stok dulu", thinking_text)
+        self.assertIn("oke lengkap", thinking_text)
+        self.assertEqual(self.doc.content, "Stok tersedia 5 unit.")
+        self.assertNotIn("<thought>", str(self.doc.content or ""))
+        self.assertNotIn("cek stok dulu", json.dumps(payloads[1]["messages"]))
+
+    @patch("aios_v1.lib.llm_client.frappe.log_error")
+    def test_handle_stream_mid_thought_cutoff_keeps_thinking_events_and_returns_safe_fallback(
+        self, mock_log_error
+    ):
+        rounds = [
+            [
+                'data: {"choices":[{"delta":{"content":"<thought>mulai analisis"}}]}',
+                'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+                "data: [DONE]",
+            ]
+        ]
+
+        events, _payloads = self._run_real_stream_handle(rounds)
+        parsed = [json.loads(ev.replace("data: ", "").strip()) for ev in events if ev.startswith("data: ")]
+        thinking_text = "".join(ev["text"] for ev in parsed if ev.get("type") == "thinking")
+        delta_text = "".join(ev["text"] for ev in parsed if ev.get("type") == "delta")
+
+        self.assertEqual(thinking_text, "mulai analisis")
+        self.assertIn("Mohon maaf", delta_text)
+        self.assertNotIn("mulai analisis", delta_text)
+        self.assertNotIn("mulai analisis", str(self.doc.content or ""))
+        mock_log_error.assert_called()

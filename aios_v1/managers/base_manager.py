@@ -1346,7 +1346,7 @@ class BaseManager:
 
         def stream_llm_turn(use_tools: bool = True):
             nonlocal full_reply, failed, stopped, last_finish_reason, last_reasoning_content
-            turn_usage = {}
+            turn_usage = {"_emit_thinking_events": True}
             turn_tool_calls = []
             buffer_full = _is_prompt_probe(user_message)
             holdback = max(48, max(len(m) for m in _INTERNAL_PROMPT_LEAK_MARKERS) + 8)
@@ -1356,10 +1356,21 @@ class BaseManager:
             is_guest_stream = (user == "Guest")
 
             active_tools = tool_schemas if use_tools else None
-            for delta in chat_stream(llm_messages, usage=turn_usage, tools=active_tools, tool_calls=turn_tool_calls):
+            for item in chat_stream(llm_messages, usage=turn_usage, tools=active_tools, tool_calls=turn_tool_calls):
                 if _is_stopped():
                     stopped = True
                     break
+                if isinstance(item, tuple) and len(item) == 2:
+                    event_kind, chunk = item
+                    if event_kind == "thinking":
+                        if chunk and not is_guest_stream:
+                            yield f"data: {json.dumps({'type': 'thinking', 'text': chunk})}\n\n"
+                        continue
+                    delta = chunk
+                else:
+                    delta = item
+                if not delta:
+                    continue
                 turn_buf += delta
                 if _contains_prompt_leak(turn_buf, user_message):
                     leak_blocked = True
@@ -1374,6 +1385,8 @@ class BaseManager:
                     pending_buf = pending_buf[-holdback:]
                     full_reply += safe_chunk
                     yield f"data: {json.dumps({'type': 'delta', 'text': safe_chunk})}\n\n"
+
+            turn_usage.pop("_emit_thinking_events", None)
 
             if not stopped:
                 if leak_blocked or _contains_prompt_leak(turn_buf, user_message):

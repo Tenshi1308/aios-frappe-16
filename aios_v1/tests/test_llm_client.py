@@ -589,3 +589,156 @@ class TestLLMClient(unittest.TestCase):
         self.assertTrue(usage.get("failed"))
         self.assertEqual(usage.get("provider"), "generativelanguage.googleapis.com")
         self.assertEqual(usage.get("model"), "gemini-3.5-flash-lite")
+
+    @patch("aios_v1.lib.llm_client.requests.post")
+    @patch("aios_v1.lib.llm_client.get_llm_config")
+    def test_chat_stream_strips_split_thought_and_think_tags_and_routes_to_thinking_events(
+        self, mock_get_config, mock_post
+    ):
+        mock_get_config.return_value = {
+            "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+            "api_key": "mock_key",
+            "model": "gemma-4-31b-it",
+            "temperature": 0.2,
+            "default_max_tokens": 8192,
+            "timeout": 10,
+        }
+        mock_response = MagicMock()
+        mock_response.ok = True
+        mock_response.iter_lines.return_value = iter(
+            [
+                'data: {"choices":[{"delta":{"content":"<tho"}}]}',
+                'data: {"choices":[{"delta":{"content":"ught>analisis rahasia"}}]}',
+                'data: {"choices":[{"delta":{"content":"</tho"}}]}',
+                'data: {"choices":[{"delta":{"content":"ught>Jawaban A "}}]}',
+                'data: {"choices":[{"delta":{"content":"<think>langkah 2</think>Jawaban B"}}]}',
+                "data: [DONE]",
+            ]
+        )
+        mock_post.return_value = mock_response
+
+        usage = {"_emit_thinking_events": True}
+        events = list(chat_stream([{"role": "user", "content": "Halo"}], usage=usage))
+        thinking_text = "".join(chunk for kind, chunk in events if kind == "thinking")
+        visible_text = "".join(chunk for kind, chunk in events if kind == "delta")
+
+        self.assertEqual(visible_text, "Jawaban A Jawaban B")
+        self.assertIn("analisis rahasia", thinking_text)
+        self.assertIn("langkah 2", thinking_text)
+        self.assertNotIn("_emit_thinking_events", usage)
+
+    @patch("aios_v1.lib.llm_client.frappe.log_error")
+    @patch("aios_v1.lib.llm_client.requests.post")
+    @patch("aios_v1.lib.llm_client.get_llm_config")
+    def test_chat_stream_handles_unclosed_thought_tag_and_logs_incomplete(
+        self, mock_get_config, mock_post, mock_log_error
+    ):
+        mock_get_config.return_value = {
+            "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+            "api_key": "mock_key",
+            "model": "gemma-4-31b-it",
+            "temperature": 0.2,
+            "default_max_tokens": 8192,
+            "timeout": 10,
+        }
+        mock_response = MagicMock()
+        mock_response.ok = True
+        mock_response.iter_lines.return_value = iter(
+            [
+                'data: {"choices":[{"delta":{"content":"<thought>masih berpikir terputus"}}]}',
+                'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+                "data: [DONE]",
+            ]
+        )
+        mock_post.return_value = mock_response
+
+        usage = {"_emit_thinking_events": True}
+        events = list(chat_stream([{"role": "user", "content": "Halo"}], usage=usage))
+        thinking_text = "".join(chunk for kind, chunk in events if kind == "thinking")
+        visible_text = "".join(chunk for kind, chunk in events if kind == "delta")
+
+        self.assertEqual(visible_text, "")
+        self.assertEqual(thinking_text, "masih berpikir terputus")
+        self.assertTrue(usage.get("unclosed_thinking"))
+        mock_log_error.assert_called()
+
+    @patch("aios_v1.lib.llm_client.frappe.log_error")
+    @patch("aios_v1.lib.llm_client.requests.post")
+    @patch("aios_v1.lib.llm_client.get_llm_config")
+    def test_chat_stream_captures_gateway_reasoning_field_and_logs_sse_error_chunk(
+        self, mock_get_config, mock_post, mock_log_error
+    ):
+        mock_get_config.return_value = {
+            "base_url": "https://openrouter.ai/api/v1",
+            "api_key": "mock_key",
+            "model": "qwen/qwen3-32b",
+            "temperature": 0.2,
+            "default_max_tokens": 8192,
+            "timeout": 10,
+        }
+        mock_response = MagicMock()
+        mock_response.ok = True
+        mock_response.iter_lines.return_value = iter(
+            [
+                'data: {"choices":[{"delta":{"reasoning":"R1 "}}]}',
+                'data: {"choices":[],"error":{"code":503,"message":"overload"}}',
+                'data: {"choices":[{"delta":{"content":"OK"}}]}',
+                "data: [DONE]",
+            ]
+        )
+        mock_post.return_value = mock_response
+
+        usage = {"_emit_thinking_events": True}
+        events = list(chat_stream([{"role": "user", "content": "Halo"}], usage=usage))
+        thinking_text = "".join(chunk for kind, chunk in events if kind == "thinking")
+        visible_text = "".join(chunk for kind, chunk in events if kind == "delta")
+
+        self.assertEqual(visible_text, "OK")
+        self.assertEqual(thinking_text, "R1 ")
+        self.assertEqual(usage.get("reasoning"), "R1 ")
+        self.assertTrue(usage.get("stream_error"))
+        self.assertNotIn("overload", visible_text)
+        mock_log_error.assert_called()
+
+    @patch("aios_v1.lib.llm_client.requests.post")
+    @patch("aios_v1.lib.llm_client.get_llm_config")
+    def test_chat_completion_strips_thinking_tags_and_retries_once_on_length_truncation(
+        self, mock_get_config, mock_post
+    ):
+        mock_get_config.return_value = {
+            "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+            "api_key": "mock_key",
+            "model": "gemma-4-31b-it",
+            "temperature": 0.0,
+            "default_max_tokens": 4096,
+            "timeout": 10,
+        }
+        resp1 = MagicMock()
+        resp1.ok = True
+        resp1.json.return_value = {
+            "choices": [{"message": {"content": "<thought>berpikir panjang"}, "finish_reason": "length"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 0, "total_tokens": 394},
+        }
+        resp2 = MagicMock()
+        resp2.ok = True
+        resp2.json.return_value = {
+            "choices": [
+                {"message": {"content": '<thought>selesai</thought>{"ok":true}'}, "finish_reason": "stop"}
+            ],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 30},
+        }
+        mock_post.side_effect = [resp1, resp2]
+
+        usage = {}
+        result = chat_completion(
+            [{"role": "user", "content": "Ekstrak"}],
+            max_tokens=384,
+            temperature=0.0,
+            usage=usage,
+        )
+
+        self.assertEqual(result, '{"ok":true}')
+        self.assertEqual(mock_post.call_count, 2)
+        self.assertEqual(mock_post.call_args_list[0].kwargs["json"]["max_tokens"], 384)
+        self.assertEqual(mock_post.call_args_list[1].kwargs["json"]["max_tokens"], 4096)
+        self.assertEqual(usage["total_tokens"], 424)

@@ -37,6 +37,7 @@ export function uploadExtensionsForBranch(branchKey: string | undefined | null):
 
 export interface StreamHandlers {
   onMeta?: (conversationId: string) => void;
+  onThinking?: (text: string) => void;
   onDelta?: (text: string) => void;
   onTrace?: (event: TraceEvent) => void;
   onArtifact?: (artifact: ArtifactEvent) => void;
@@ -438,6 +439,8 @@ export async function streamChat(
         }
         if (event.type === 'meta' && typeof event.conversationId !== 'undefined') {
           handlers.onMeta?.(String(event.conversationId));
+        } else if (event.type === 'thinking' && typeof event.text === 'string') {
+          handlers.onThinking?.(event.text);
         } else if (event.type === 'delta' && typeof event.text === 'string') {
           handlers.onDelta?.(event.text);
         } else if (typeof event.type === 'string' && event.type.startsWith('trace_')) {

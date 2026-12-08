@@ -616,15 +616,44 @@ export const useChatStore = defineStore('chat', {
         outcomeRecorded = true;
         this.recordTurnOutcome(branch, outcome);
       };
+      const finalizeThinkingDuration = (m: ChatMessage): number | undefined =>
+        m.thinkingDurationMs ??
+        (m.thinkingStartedAt ? Math.round(performance.now() - m.thinkingStartedAt) : undefined);
+      let thinkingPaused = false;
+      const appendThinking = (chunk: string) => {
+        if (!chunk) return;
+        const list = this.threads[threadKey];
+        if (!list || !list[index]) return;
+        const msg = list[index];
+        const prev = msg.thinking ?? '';
+        const sep = thinkingPaused && prev && !prev.endsWith('\n') ? '\n\n' : '';
+        thinkingPaused = false;
+        list[index] = {
+          ...msg,
+          thinking: prev + sep + chunk,
+          thinkingStartedAt: msg.thinkingStartedAt ?? performance.now(),
+        };
+      };
       const appendDelta = (chunk: string) => {
         const list = this.threads[threadKey];
         if (!list || !list[index]) return;
-        list[index] = { ...list[index], text: list[index].text + chunk };
+        const msg = list[index];
+        if (chunk) thinkingPaused = true;
+        const nextThinkingDuration =
+          chunk && msg.thinkingStartedAt && msg.thinkingDurationMs === undefined
+            ? Math.round(performance.now() - msg.thinkingStartedAt)
+            : msg.thinkingDurationMs;
+        list[index] = {
+          ...msg,
+          text: msg.text + chunk,
+          thinkingDurationMs: nextThinkingDuration,
+        };
       };
       const appendTrace = (event: TraceEvent) => {
         const list = this.threads[threadKey];
         if (!list || !list[index]) return;
         const msg = list[index];
+        thinkingPaused = true;
         // Timing klien untuk durasi per item activity feed.
         list[index] = {
           ...msg,
@@ -699,6 +728,7 @@ export const useChatStore = defineStore('chat', {
               // Sesi baru sudah materialize; flag tidak perlu dibawa lagi.
               this.pendingNew[branch] = false;
             },
+            onThinking: appendThinking,
             onDelta: appendDelta,
             onTrace: appendTrace,
             onArtifact: appendArtifact,
@@ -748,6 +778,7 @@ export const useChatStore = defineStore('chat', {
                 live: false,
                 error: isFallbackError || msg.error,
                 stepTimes,
+                thinkingDurationMs: finalizeThinkingDuration(msg),
                 tokens: tokens ?? msg.tokens,
                 durationMs: Math.round(performance.now() - startedAt),
               };
@@ -778,14 +809,27 @@ export const useChatStore = defineStore('chat', {
           wasStopped = true;
           const list = this.threads[threadKey];
           if (list && list[index]) {
-            list[index] = { ...list[index], live: false, stopped: true };
+            const msg = list[index];
+            list[index] = {
+              ...msg,
+              live: false,
+              stopped: true,
+              thinkingDurationMs: finalizeThinkingDuration(msg),
+            };
           }
           markOutcome('stopped');
         } else {
           const message = err instanceof Error ? err.message : 'Pesan gagal terkirim.';
           const list = this.threads[threadKey];
           if (list && list[index] && !list[index].text) {
-            list[index] = { ...list[index], live: false, error: true, text: message };
+            const msg = list[index];
+            list[index] = {
+              ...msg,
+              live: false,
+              error: true,
+              text: message,
+              thinkingDurationMs: finalizeThinkingDuration(msg),
+            };
           } else {
             this.threads[threadKey] = [
               ...(list ?? []),
@@ -802,14 +846,16 @@ export const useChatStore = defineStore('chat', {
         const list = this.threads[threadKey];
         const finalHandoff = handoffHolder.event;
         if (list && list[index] && !list[index].text && !wasStopped) {
+          const msg = list[index];
           const fallbackText = finalHandoff
             ? `Permintaan dialihkan ke ${finalHandoff.to_branch_name || finalHandoff.to_branch}.`
             : 'Jawaban tidak dapat ditampilkan. Silakan coba lagi.';
           list[index] = {
-            ...list[index],
+            ...msg,
             live: false,
             error: !finalHandoff,
             text: fallbackText,
+            thinkingDurationMs: finalizeThinkingDuration(msg),
           };
           if (!finalHandoff) {
             markOutcome('error');

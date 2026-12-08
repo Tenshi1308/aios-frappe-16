@@ -63,6 +63,9 @@ const panelEl = ref<HTMLElement | null>(null);
 const uploading = ref(false);
 const resizing = ref(false);
 const traceOpenId = ref<string | null>(null);
+const traceDismissedId = ref<string | null>(null);
+const thinkingOpenId = ref<string | null>(null);
+const thinkingDismissedId = ref<string | null>(null);
 const contextOpen = ref(false);
 const headerMenuOpen = ref(false);
 
@@ -179,9 +182,53 @@ const greeting = computed(() => {
 });
 const showGreeting = computed(() => messages.value.length === 0);
 const showTyping = computed(
-  () => streaming.value && messages.value.length > 0 && messages.value[messages.value.length - 1].text === '',
+  () =>
+    streaming.value &&
+    messages.value.length > 0 &&
+    messages.value[messages.value.length - 1].text === '' &&
+    !messages.value[messages.value.length - 1].thinking,
 );
 const canSend = computed(() => !!draft.value.trim() && !streaming.value);
+
+function isThinkingLive(m: ChatMessage): boolean {
+  return !!m.live && !!m.thinking && !m.text;
+}
+
+function isThinkingOpen(m: ChatMessage): boolean {
+  if (isThinkingLive(m)) return thinkingDismissedId.value !== m.id;
+  return thinkingOpenId.value === m.id;
+}
+
+function toggleThinking(m: ChatMessage) {
+  if (isThinkingLive(m)) {
+    thinkingDismissedId.value = thinkingDismissedId.value === m.id ? null : m.id;
+    return;
+  }
+  thinkingOpenId.value = thinkingOpenId.value === m.id ? null : m.id;
+}
+
+function thinkingDurationText(m: ChatMessage): string {
+  if (isThinkingLive(m)) {
+    void tick.value;
+    if (!m.thinkingStartedAt) return '';
+    return formatDurationMs(Math.max(0, performance.now() - m.thinkingStartedAt));
+  }
+  if (m.thinkingDurationMs === undefined) return '';
+  return formatDurationMs(m.thinkingDurationMs);
+}
+
+function isTraceOpen(m: ChatMessage): boolean {
+  if (m.live) return traceDismissedId.value !== m.id;
+  return traceOpenId.value === m.id;
+}
+
+function toggleTrace(m: ChatMessage) {
+  if (m.live) {
+    traceDismissedId.value = traceDismissedId.value === m.id ? null : m.id;
+    return;
+  }
+  traceOpenId.value = traceOpenId.value === m.id ? null : m.id;
+}
 
 function shortName(name: string) {
   return name.split(/\s+/)[0] ?? name;
@@ -479,6 +526,7 @@ function fmtDate(value: string) {
 watch(
   () => [
     messages.value.length,
+    messages.value[messages.value.length - 1]?.thinking,
     messages.value[messages.value.length - 1]?.text,
     messages.value[messages.value.length - 1]?.steps?.length,
     messages.value[messages.value.length - 1]?.artifacts?.length,
@@ -904,18 +952,46 @@ async function onFilesPicked(e: Event) {
                 <AgentAvatar v-if="branch" :branch-key="branch.key" :name="branch.name" size="xs" />
                 {{ branch?.name ?? 'Agent' }}
               </div>
+              <div v-if="m.role === 'agent' && m.thinking" class="trace-block thinking-block" :class="{ live: isThinkingLive(m) }">
+                <button
+                  type="button"
+                  class="trace-head"
+                  :aria-expanded="isThinkingOpen(m)"
+                  @click="toggleThinking(m)"
+                >
+                  <span class="trace-chev" :class="{ open: isThinkingOpen(m) }" aria-hidden="true">
+                    <AppIcon name="chevron-down" :size="13" />
+                  </span>
+                  <span v-if="isThinkingLive(m)" class="trace-live-dot" aria-hidden="true" />
+                  <b v-if="isThinkingLive(m)">Sedang berpikir…</b>
+                  <b v-else>Proses berpikir</b>
+                  <span v-if="thinkingDurationText(m)" class="trace-meta">{{ thinkingDurationText(m) }}</span>
+                </button>
+                <AccordionTransition>
+                  <div v-if="isThinkingOpen(m)" class="thinking-body">
+                    <pre class="thinking-text">{{ m.thinking }}</pre>
+                  </div>
+                </AccordionTransition>
+              </div>
               <div v-if="m.role === 'agent' && m.steps?.length" class="trace-block" :class="{ live: m.live }">
-                <button class="trace-head" @click="traceOpenId = traceOpenId === m.id ? null : m.id">
+                <button
+                  type="button"
+                  class="trace-head"
+                  :aria-expanded="isTraceOpen(m)"
+                  @click="toggleTrace(m)"
+                >
+                  <span class="trace-chev" :class="{ open: isTraceOpen(m) }" aria-hidden="true">
+                    <AppIcon name="chevron-down" :size="13" />
+                  </span>
                   <span v-if="m.live" class="trace-live-dot" aria-hidden="true" />
                   <b v-if="m.live">{{ workingText(m) }}</b>
                   <template v-else>
                     <b>Langkah agent · {{ m.steps.length }}</b>
                     <span class="trace-summary">{{ summaryText(m) }}</span>
                   </template>
-                  <span class="trace-toggle">{{ traceOpenId === m.id ? 'Sembunyikan' : 'Lihat detail' }}</span>
                 </button>
                 <AccordionTransition>
-                  <div v-if="traceOpenId === m.id || m.live" class="trace-steps">
+                  <div v-if="isTraceOpen(m)" class="trace-steps">
                     <AgentStep
                       v-for="(step, si) in m.steps"
                       :key="si"

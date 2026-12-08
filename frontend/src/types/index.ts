@@ -103,6 +103,12 @@ export interface ChatMessage {
   id: string;
   role: 'user' | 'agent';
   text: string;
+  /** Monolog berpikir model (sesi-only, tidak disimpan ke AIOS Message). */
+  thinking?: string;
+  /** performance.now() saat blok berpikir pertama kali mulai masuk. */
+  thinkingStartedAt?: number;
+  /** Durasi fase berpikir (ms) untuk metadata header disclosure. */
+  thinkingDurationMs?: number;
   /** True saat jawaban masih di-stream; blok trace tampil live di atas bubble. */
   live?: boolean;
   /** True saat jawaban dihentikan oleh pengguna sebelum selesai. */

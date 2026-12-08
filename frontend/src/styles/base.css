@@ -2395,13 +2395,47 @@ textarea {
 .trace-live-label {
   color: var(--ok);
 }
+.trace-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  flex-shrink: 0;
+  transform: rotate(-90deg);
+  transition: transform var(--dur-15) ease;
+}
+.trace-chev.open {
+  transform: rotate(0deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .trace-chev {
+    transition: none;
+  }
+}
 .trace-summary {
   color: var(--muted);
 }
-.trace-toggle {
+.trace-meta {
   margin-left: auto;
-  color: var(--accent);
-  text-decoration: underline;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.thinking-body {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-6);
+  background: var(--surface);
+  padding: var(--space-8) var(--space-9);
+  max-height: 220px;
+  overflow-y: auto;
+}
+.thinking-text {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  line-height: 1.5;
+  color: var(--muted);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 .trace-steps {
   display: flex;
