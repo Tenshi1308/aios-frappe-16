@@ -42,6 +42,9 @@ _VERIFIER_SYSTEM_PROMPT = (
 	"1. product_match: apakah bentuk, warna, kemasan, dan identitas produk di poster konsisten dengan Foto 1.\n"
 	"2. label_readable: apakah merek/label utama pada kemasan produk asli tetap terbaca wajar tanpa rusak parah.\n"
 	"3. no_garbled_text: apakah poster bebas dari huruf kacau/AI slop. "
+	"Periksa ejaan headline utama dan teks promosi yang diminta secara ketat: bila terdapat typo mencolok, "
+	"huruf kacau/hilang, atau teks terpotong pada headline utama maupun teks promo wajib, wajib set "
+	"no_garbled_text=false dan passed=false serta catat kesalahannya di issues. "
 	"Jika Design Plan memilih mode foto produk estetik TANPA teks poster/headline, JANGAN menganggap ketiadaan "
 	"teks promosi tambahan sebagai kekurangan; cukup pastikan label asli kemasan tetap rapi dan tidak muncul teks "
 	"promosi acak yang tidak diminta.\n"
@@ -49,8 +52,9 @@ _VERIFIER_SYSTEM_PROMPT = (
 	"pencahayaan/bayangan yang jelas diminta, maupun kehadiran teks headline atau badge promo bila tercantum) "
 	"benar-benar tampak pada Foto 2. Fokus pada ketidaksesuaian yang jelas dan objektif; toleransi variasi artistik "
 	"minor selama maksud Design Plan terpenuhi.\n"
-	"5. passed: true HANYA jika seluruh syarat di atas terpenuhi; jika arahan spesifik Design Plan jelas terlewat "
-	"(mis. arah cahaya bertentangan atau elemen promo yang diminta hilang), set passed=false dan catat di issues.\n"
+	"5. passed: true HANYA jika seluruh syarat di atas terpenuhi; jika headline utama salah eja/kacau "
+	"(no_garbled_text=false) atau arahan spesifik Design Plan jelas terlewat (mis. arah cahaya bertentangan atau "
+	"elemen promo yang diminta hilang), set passed=false dan catat di issues.\n"
 	"6. issues: daftar singkat kekurangan konkret jika ada (array kosong jika passed=true)."
 )
 

@@ -240,3 +240,48 @@ class TestImageClientAdapters(unittest.TestCase):
 			with self.assertRaises(ImageGenerationError) as err_ctx:
 				generate_image(prompt="Poster promo")
 			self.assertEqual(err_ctx.exception.code, "IMAGE_DOWNLOAD_DENIED")
+
+	def test_cloudflare_always_sends_multipart_with_width_and_height_even_without_refs(self):
+		from aios_v1.lib.image_client import generate_image
+
+		out_bytes = _png_bytes(64, 64)
+		mock_res = MagicMock()
+		mock_res.ok = True
+		mock_res.headers = {"Content-Type": "image/png"}
+		mock_res.content = out_bytes
+
+		setting = _fake_setting(
+			image_provider="cloudflare_workers_ai",
+			image_base_url="https://api.cloudflare.com/client/v4",
+			image_model="@cf/black-forest-labs/flux-2-klein-4b",
+			image_api_key="cf-secret-token-xyz",
+			image_account_id="acct-12345",
+		)
+		with (
+			patch("aios_v1.lib.image_client.frappe.get_single", return_value=setting),
+			patch("aios_v1.lib.image_client.requests.post", return_value=mock_res) as mock_post,
+		):
+			result = generate_image(prompt="Clean studio stage", reference_images=[], aspect_ratio="4:5")
+
+		self.assertEqual(result["bytes"], out_bytes)
+		self.assertIsNone(mock_post.call_args.kwargs.get("data"))
+		files_sent = mock_post.call_args.kwargs["files"]
+		self.assertEqual(files_sent["prompt"], (None, "Clean studio stage"))
+		self.assertEqual(files_sent["width"], (None, "1024"))
+		self.assertEqual(files_sent["height"], (None, "1280"))
+
+	def test_cloudflare_rejects_invalid_dimensions(self):
+		from aios_v1.lib.image_client import ImageGenerationError, generate_image
+
+		setting = _fake_setting(
+			image_provider="cloudflare_workers_ai",
+			image_base_url="https://api.cloudflare.com/client/v4",
+			image_model="@cf/black-forest-labs/flux-2-klein-4b",
+			image_api_key="cf-secret-token-xyz",
+			image_account_id="acct-12345",
+		)
+		for bad_size in ("1000x1000", "128x1024", "2048x1024", "abc"):
+			with patch("aios_v1.lib.image_client.frappe.get_single", return_value=setting):
+				with self.assertRaises(ImageGenerationError) as err_ctx:
+					generate_image(prompt="Poster", size=bad_size)
+				self.assertEqual(err_ctx.exception.code, "INVALID_IMAGE_SIZE")

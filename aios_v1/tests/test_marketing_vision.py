@@ -37,6 +37,7 @@ class TestMarketingVision(unittest.TestCase):
 					"dominant_colors": ["cokelat tua", "krem", "emas"],
 					"brand_or_text": "Kopi Nusantara",
 					"recommended_palette": ["krem hangat", "terakota lembut", "hijau zaitun"],
+					"recommended_styles": ["luxury-premium", "minimalist-clean"],
 					"visual_summary": "Kemasan pouch berdiri berwarna cokelat tua dengan aksen emas.",
 				}
 			)
@@ -51,6 +52,7 @@ class TestMarketingVision(unittest.TestCase):
 		self.assertEqual(out["product_type"], "Pouch kopi bubuk 250g")
 		self.assertEqual(out["brand_or_text"], "Kopi Nusantara")
 		self.assertEqual(out["dominant_colors"], ["cokelat tua", "krem", "emas"])
+		self.assertEqual(out["recommended_styles"], ["luxury-premium", "minimalist-clean"])
 		self.assertEqual(captured["temperature"], 0.0)
 		self.assertEqual(captured["response_format"], PRODUCT_VISION_JSON_SCHEMA)
 		self.assertEqual(captured["messages"][1]["content"][1]["type"], "image_url")
@@ -103,6 +105,7 @@ class TestMarketingVision(unittest.TestCase):
 			"dominant_colors": ["merah", "putih"],
 			"brand_or_text": "Sirup Segar",
 			"recommended_palette": ["putih gading", "hijau mint"],
+			"recommended_styles": ["promotional-pop", "lifestyle-ambient"],
 			"visual_summary": "Botol kaca bening berisi sirup merah.",
 		}
 
@@ -118,7 +121,7 @@ class TestMarketingVision(unittest.TestCase):
 		self.assertEqual(second, sample_analysis)
 		self.assertEqual(mock_read.call_count, 2)
 		mock_analyze.assert_called_once()
-		self.assertIn("aios:marketing:vision:owner@example.com:file-123", cache_store)
+		self.assertIn("aios:marketing:vision:v2:owner@example.com:file-123", cache_store)
 
 		# Ownership failure must deny before reading cache even if cache is populated.
 		with (
@@ -131,3 +134,49 @@ class TestMarketingVision(unittest.TestCase):
 		):
 			denied = get_or_analyze_product_image("file-123", "501", "other@example.com")
 		self.assertIsNone(denied)
+
+	def test_product_vision_schema_uses_dynamic_enum_and_filters_invalid_styles(self):
+		from aios_v1.lib.marketing_vision import (
+			_build_product_vision_schema,
+			_parse_product_vision_response,
+			format_product_vision_summary,
+		)
+
+		schema = _build_product_vision_schema()
+		items_schema = schema["json_schema"]["schema"]["properties"]["recommended_styles"]["items"]
+		self.assertEqual(len(items_schema["enum"]), 7)
+		self.assertIn("minimalist-clean", items_schema["enum"])
+
+		with patch("aios_v1.lib.marketing_vision.list_poster_style_keys", return_value=[]):
+			no_enum_schema = _build_product_vision_schema()
+		self.assertNotIn("enum", no_enum_schema["json_schema"]["schema"]["properties"]["recommended_styles"]["items"])
+
+		from aios_v1.lib.workspace import WorkspaceError
+
+		with (
+			patch(
+				"aios_v1.lib.marketing_vision.list_poster_style_keys",
+				side_effect=WorkspaceError(500, "STYLES_CATALOG_UNAVAILABLE", "Rusak"),
+			),
+			patch("aios_v1.lib.marketing_vision.log_exception") as mock_log_schema,
+		):
+			fallback_schema = _build_product_vision_schema()
+		self.assertNotIn("enum", fallback_schema["json_schema"]["schema"]["properties"]["recommended_styles"]["items"])
+		mock_log_schema.assert_called_once()
+
+		parsed = _parse_product_vision_response(
+			json.dumps(
+				{
+					"product_type": "Botol serum",
+					"dominant_colors": ["amber"],
+					"brand_or_text": "Glow",
+					"recommended_palette": ["krem"],
+					"recommended_styles": ["luxury-premium", "gaya-ngasal", "minimalist-clean", "vintage-retro", "futuristic-tech"],
+					"visual_summary": "Botol kaca amber.",
+				}
+			)
+		)
+		self.assertEqual(parsed["recommended_styles"], ["luxury-premium", "minimalist-clean", "vintage-retro"])
+		summary = format_product_vision_summary(parsed)
+		self.assertIn("luxury-premium", summary)
+		self.assertIn("minimalist-clean", summary)

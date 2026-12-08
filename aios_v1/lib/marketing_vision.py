@@ -9,6 +9,7 @@ import frappe
 
 from aios_v1.lib.error_utils import log_exception
 from aios_v1.lib.llm_client import chat_completion
+from aios_v1.lib.marketing_styles import list_poster_style_keys, list_poster_styles
 from aios_v1.lib.workspace import WorkspaceError, read_private_file_bytes
 from aios_v1.services.usage import record_token_usage
 
@@ -16,31 +17,46 @@ VISION_AGENT_KEY = "marketing-vision"
 VISION_CACHE_TTL_SECONDS = 86400
 MAX_AUTO_ANALYZE_IMAGES = 2
 
-PRODUCT_VISION_JSON_SCHEMA = {
-	"type": "json_schema",
-	"json_schema": {
-		"name": "marketing_product_vision",
-		"strict": True,
-		"schema": {
-			"type": "object",
-			"additionalProperties": False,
-			"required": [
-				"product_type",
-				"dominant_colors",
-				"brand_or_text",
-				"recommended_palette",
-				"visual_summary",
-			],
-			"properties": {
-				"product_type": {"type": "string"},
-				"dominant_colors": {"type": "array", "items": {"type": "string"}},
-				"brand_or_text": {"type": "string"},
-				"recommended_palette": {"type": "array", "items": {"type": "string"}},
-				"visual_summary": {"type": "string"},
+
+def _build_product_vision_schema() -> dict:
+	try:
+		style_keys = list_poster_style_keys()
+	except WorkspaceError as exc:
+		log_exception("AIOS Marketing Vision Schema Styles", exc=exc, context=exc.code)
+		style_keys = []
+	style_item_schema: dict = {"type": "string"}
+	if style_keys:
+		style_item_schema["enum"] = style_keys
+	return {
+		"type": "json_schema",
+		"json_schema": {
+			"name": "marketing_product_vision",
+			"strict": True,
+			"schema": {
+				"type": "object",
+				"additionalProperties": False,
+				"required": [
+					"product_type",
+					"dominant_colors",
+					"brand_or_text",
+					"recommended_palette",
+					"recommended_styles",
+					"visual_summary",
+				],
+				"properties": {
+					"product_type": {"type": "string"},
+					"dominant_colors": {"type": "array", "items": {"type": "string"}},
+					"brand_or_text": {"type": "string"},
+					"recommended_palette": {"type": "array", "items": {"type": "string"}},
+					"recommended_styles": {"type": "array", "items": style_item_schema},
+					"visual_summary": {"type": "string"},
+				},
 			},
 		},
-	},
-}
+	}
+
+
+PRODUCT_VISION_JSON_SCHEMA = _build_product_vision_schema()
 
 _VISION_SYSTEM_PROMPT = (
 	"Anda adalah Art Director visual produk komersial. Analisis foto produk yang diberikan secara ringkas dan akurat "
@@ -50,8 +66,19 @@ _VISION_SYSTEM_PROMPT = (
 	"- dominant_colors: 2-4 warna dominan kemasan/produk.\n"
 	"- brand_or_text: merek atau teks utama yang terbaca pada kemasan (isi 'Tidak terbaca jelas' bila tidak ada).\n"
 	"- recommended_palette: 2-4 warna latar/aksen yang serasi dan kontras dengan kemasan agar produk tetap menonjol.\n"
+	"- recommended_styles: 2-3 kunci gaya poster yang paling serasi dengan karakter visual kemasan dan jenis produk.\n"
 	"- visual_summary: ringkasan singkat (1-2 kalimat) tentang karakter visual produk dan ide suasana foto yang cocok."
 )
+
+
+def _build_vision_system_prompt() -> str:
+	try:
+		styles = list_poster_styles()
+	except WorkspaceError as exc:
+		log_exception("AIOS Marketing Vision Styles", exc=exc, context=exc.code)
+		return _VISION_SYSTEM_PROMPT
+	catalog_lines = [f"- {s['key']}: {s['goal']} (cocok: {s['best_for']})" for s in styles]
+	return f"{_VISION_SYSTEM_PROMPT}\nPilihan gaya tersedia:\n" + "\n".join(catalog_lines)
 
 
 def record_marketing_llm_usage(
@@ -114,6 +141,19 @@ def _parse_product_vision_response(raw_text: str) -> dict | None:
 	visual_summary = _clean_text(parsed.get("visual_summary"), 280)
 	dominant_colors = _clean_str_list(parsed.get("dominant_colors"))
 	recommended_palette = _clean_str_list(parsed.get("recommended_palette"))
+	try:
+		valid_style_keys = set(list_poster_style_keys())
+	except WorkspaceError as exc:
+		log_exception("AIOS Marketing Vision Style Keys", exc=exc, context=exc.code)
+		valid_style_keys = set()
+	raw_styles = _clean_str_list(parsed.get("recommended_styles"), max_items=6)
+	recommended_styles: list[str] = []
+	for item in raw_styles:
+		normalized_item = item.lower()
+		if normalized_item in valid_style_keys and normalized_item not in recommended_styles:
+			recommended_styles.append(normalized_item)
+		if len(recommended_styles) >= 3:
+			break
 	if not product_type and not visual_summary:
 		log_exception("AIOS Marketing Vision Parse", context="hasil analisis visual kosong")
 		return None
@@ -122,6 +162,7 @@ def _parse_product_vision_response(raw_text: str) -> dict | None:
 		"dominant_colors": dominant_colors,
 		"brand_or_text": brand_or_text or "Tidak terbaca jelas",
 		"recommended_palette": recommended_palette,
+		"recommended_styles": recommended_styles,
 		"visual_summary": visual_summary,
 	}
 
@@ -139,13 +180,13 @@ def analyze_product_image(
 
 	img_b64 = base64.b64encode(bytes(image_bytes)).decode("ascii")
 	messages = [
-		{"role": "system", "content": _VISION_SYSTEM_PROMPT},
+		{"role": "system", "content": _build_vision_system_prompt()},
 		{
 			"role": "user",
 			"content": [
 				{
 					"type": "text",
-					"text": "Identifikasi jenis produk, warna dominan kemasan, merek/teks utama, dan palet warna yang serasi.",
+					"text": "Identifikasi jenis produk, warna dominan kemasan, merek/teks utama, palet warna serasi, dan 2-3 gaya poster paling pas.",
 				},
 				{
 					"type": "image_url",
@@ -158,9 +199,9 @@ def analyze_product_image(
 	try:
 		raw_reply = chat_completion(
 			messages=messages,
-			max_tokens=384,
+			max_tokens=448,
 			temperature=0.0,
-			response_format=PRODUCT_VISION_JSON_SCHEMA,
+			response_format=_build_product_vision_schema(),
 			usage=usage,
 		)
 	except Exception as exc:
@@ -177,7 +218,7 @@ def analyze_product_image(
 
 
 def _vision_cache_key(user: str, file_id: str) -> str:
-	return f"aios:marketing:vision:{user}:{file_id}"
+	return f"aios:marketing:vision:v2:{user}:{file_id}"
 
 
 def get_or_analyze_product_image(
@@ -241,6 +282,8 @@ def format_product_vision_summary(vision: dict) -> str:
 		parts.append(f"merek/teks: {vision['brand_or_text']}")
 	if vision.get("recommended_palette"):
 		parts.append(f"palet serasi: {', '.join(vision['recommended_palette'])}")
+	if vision.get("recommended_styles"):
+		parts.append(f"gaya disarankan: {', '.join(vision['recommended_styles'])}")
 	if vision.get("visual_summary"):
 		parts.append(f"catatan: {vision['visual_summary']}")
 	return " | ".join(parts)

@@ -254,3 +254,26 @@ class TestMarketingVerifier(unittest.TestCase):
 		self.assertTrue(result["product_match"])
 		self.assertEqual(len(result["issues"]), 1)
 		self.assertIn("kanan", result["issues"][0])
+
+	def test_verifier_prompt_strictly_fails_prominent_headline_typo(self):
+		from aios_v1.lib.marketing_verifier import _VERIFIER_SYSTEM_PROMPT, _parse_verifier_response
+
+		lowered = _VERIFIER_SYSTEM_PROMPT.lower()
+		self.assertIn("headline utama", lowered)
+		self.assertIn("no_garbled_text=false", lowered)
+		self.assertIn("passed=false", lowered)
+
+		parsed = _parse_verifier_response(
+			json.dumps(
+				{
+					"passed": True,
+					"product_match": True,
+					"label_readable": True,
+					"no_garbled_text": False,
+					"issues": ["Typo mencolok pada headline utama"],
+				}
+			)
+		)
+		self.assertIsNotNone(parsed)
+		self.assertFalse(parsed["passed"])
+		self.assertFalse(parsed["no_garbled_text"])

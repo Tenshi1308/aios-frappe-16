@@ -537,6 +537,21 @@ def get_tools_schema_for_worker(
                         worker_schema = dict(parameters["worker_key"])
                         worker_schema["enum"] = enabled_workers
                         parameters["worker_key"] = worker_schema
+            if t_name == "generate_marketing_poster" and "style_key" in parameters:
+                from aios_v1.lib.marketing_styles import list_poster_style_keys
+                from aios_v1.lib.workspace import WorkspaceError
+
+                try:
+                    style_keys = list_poster_style_keys()
+                except WorkspaceError as exc:
+                    log_exception("AIOS Marketing Tool Schema Styles", exc=exc, context=exc.code)
+                    style_keys = []
+                style_schema = dict(parameters["style_key"])
+                if style_keys:
+                    style_schema["enum"] = list(style_keys)
+                else:
+                    style_schema.pop("enum", None)
+                parameters["style_key"] = style_schema
             description = guest_descriptions.get(t_name, t_data["description"]) if is_guest else t_data["description"]
             schemas.append({
                 "type": "function",

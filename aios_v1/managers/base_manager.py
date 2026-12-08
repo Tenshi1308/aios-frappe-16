@@ -23,6 +23,7 @@ from aios_v1.lib.desktop_modules import get_module_definition
 from aios_v1.lib.document_intelligence import summarize_attachment_for_handoff
 from aios_v1.lib.error_utils import log_exception, safe_error
 from aios_v1.lib.llm_client import chat_stream
+from aios_v1.lib.marketing_styles import format_poster_styles_prompt
 from aios_v1.lib.marketing_vision import (
     MAX_AUTO_ANALYZE_IMAGES,
     format_product_vision_summary,
@@ -1257,6 +1258,16 @@ class BaseManager:
                 if attachment_context:
                     system_sections.append(attachment_context)
 
+        if self.branch.get("key") == "marketing":
+            if worker_def is None:
+                try:
+                    styles_prompt = format_poster_styles_prompt()
+                except WorkspaceError as exc:
+                    log_exception("AIOS Marketing Styles Prompt", exc=exc, context=exc.code)
+                    styles_prompt = ""
+                if styles_prompt:
+                    system_sections.append(styles_prompt)
+
         if self.branch.get("key") == "marketing" and conversation_id:
             try:
                 conv_images = list_conversation_image_files(str(conversation_id), user, limit=10)
@@ -1264,8 +1275,17 @@ class BaseManager:
                 log_exception("AIOS Marketing Conversation Images", exc=exc, context=exc.code)
                 conv_images = []
             if conv_images:
+                upload_count = sum(1 for item in conv_images[:10] if item.get("source", "upload") == "upload")
+                multi_upload_note = (
+                    " Saat ada >1 foto unggahan, baca maksud pesan client untuk membedakan foto produk (`reference_file_id`) "
+                    "vs foto inspirasi gaya (`style_reference_file_id`)."
+                    if upload_count > 1
+                    else " Jika client juga mengunggah foto inspirasi gaya terpisah, teruskan sebagai `style_reference_file_id`."
+                )
                 img_lines = [
-                    "GAMBAR TERSEDIA DI PERCAKAPAN INI (maks 10 terbaru; utamakan `file_id` bertanda FOTO PRODUK ASLI sebagai `reference_file_id` untuk poster baru maupun revisi):"
+                    "GAMBAR TERSEDIA DI PERCAKAPAN INI (maks 10 terbaru; utamakan `file_id` bertanda FOTO PRODUK ASLI sebagai `reference_file_id` untuk poster baru maupun revisi."
+                    + multi_upload_note
+                    + "):"
                 ]
                 analyzed_count = 0
                 for img in conv_images[:10]:

@@ -16,6 +16,9 @@ from aios_v1.lib.workspace import IMAGE_MIME_BY_EXTENSION, WorkspaceError, valid
 SUPPORTED_IMAGE_PROVIDERS = frozenset({"agnes_ai", "cloudflare_workers_ai", "openai_compatible"})
 DEFAULT_IMAGE_TIMEOUT_SECONDS = 90.0
 CLOUDFLARE_MAX_EDGE = 511
+CLOUDFLARE_MIN_DIM = 256
+CLOUDFLARE_MAX_DIM = 1920
+CLOUDFLARE_DIM_STEP = 16
 MAX_DOWNSCALE_PIXELS = 25_000_000
 MAX_DOWNLOAD_IMAGE_BYTES = 10 * 1024 * 1024
 
@@ -256,9 +259,33 @@ def _call_agnes_ai(cfg: dict, prompt: str, refs: list[dict], aspect_ratio: str, 
 	return _extract_openai_image_bytes(payload, cfg["timeout"], cfg["api_key"])
 
 
-def _call_cloudflare(cfg: dict, prompt: str, refs: list[dict]) -> tuple[bytes, str]:
+def _parse_cloudflare_dimensions(size: str) -> tuple[int, int]:
+	raw = str(size or "").strip().lower()
+	parts = raw.split("x")
+	if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
+		raise ImageGenerationError(
+			"INVALID_IMAGE_SIZE",
+			"Ukuran gambar Cloudflare harus berformat WxH yang valid (256-1920, kelipatan 16).",
+		)
+	width, height = int(parts[0]), int(parts[1])
+	for dim in (width, height):
+		if dim < CLOUDFLARE_MIN_DIM or dim > CLOUDFLARE_MAX_DIM or dim % CLOUDFLARE_DIM_STEP != 0:
+			raise ImageGenerationError(
+				"INVALID_IMAGE_SIZE",
+				"Dimensi gambar Cloudflare harus antara 256-1920 piksel dan kelipatan 16.",
+			)
+	return width, height
+
+
+def _call_cloudflare(cfg: dict, prompt: str, refs: list[dict], size: str = "1024x1024") -> tuple[bytes, str]:
+	width, height = _parse_cloudflare_dimensions(size)
 	endpoint = f"{cfg['base_url']}/accounts/{cfg['account_id']}/ai/run/{cfg['model']}"
-	files_payload: dict = {}
+	# Always use multipart/form-data even when refs is empty (FLUX.2 klein 4B requirement).
+	files_payload: dict = {
+		"prompt": (None, prompt),
+		"width": (None, str(width)),
+		"height": (None, str(height)),
+	}
 	for idx, item in enumerate(refs[:4]):
 		if not isinstance(item, dict) or not item.get("bytes"):
 			continue
@@ -271,7 +298,6 @@ def _call_cloudflare(cfg: dict, prompt: str, refs: list[dict]) -> tuple[bytes, s
 		res = requests.post(
 			endpoint,
 			headers=headers,
-			data={"prompt": prompt},
 			files=files_payload,
 			timeout=cfg["timeout"],
 		)
@@ -386,7 +412,7 @@ def generate_image(
 	if provider == "agnes_ai":
 		img_bytes, mime = _call_agnes_ai(cfg, clean_prompt, refs, resolved_ratio, resolved_size)
 	elif provider == "cloudflare_workers_ai":
-		img_bytes, mime = _call_cloudflare(cfg, clean_prompt, refs)
+		img_bytes, mime = _call_cloudflare(cfg, clean_prompt, refs, resolved_size)
 	elif provider == "openai_compatible":
 		img_bytes, mime = _call_openai_compatible(cfg, clean_prompt, refs, resolved_size)
 	else:

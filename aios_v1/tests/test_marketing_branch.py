@@ -444,7 +444,8 @@ class TestMarketingBranch(IntegrationTestCase):
 		designer_prompt = mgr.build_system_prompt(get_worker("marketing", "poster-designer"), user=self.USER)
 		self.assertIn("Commercial Art Director", designer_prompt)
 		self.assertIn("commercial advertising layout", designer_prompt)
-		self.assertIn("floating pill/ribbon badge", designer_prompt)
+		self.assertIn("flat editorial typography", designer_prompt)
+		self.assertNotIn("floating pill", designer_prompt.lower())
 
 		# Kalimat positif murni: hindari mengulang istilah terlarang di persona, definisi worker, & SOP marketing.
 		worker_def = get_worker("marketing", "poster-designer")
@@ -614,3 +615,356 @@ class TestMarketingBranch(IntegrationTestCase):
 		idx_art = order.index("artifact_created")
 		self.assertGreater(idx_art, 0)
 		self.assertEqual(order[idx_art - 1], "commit")
+
+	def test_generate_marketing_poster_schema_injects_dynamic_style_enum_without_empty_enum(self):
+		from aios_v1.lib.marketing_styles import list_poster_style_keys
+
+		schemas = get_tools_schema_for_worker("marketing", "poster-designer", user=self.USER)
+		poster_tool = next(s for s in schemas if s["function"]["name"] == "generate_marketing_poster")
+		props = poster_tool["function"]["parameters"]["properties"]
+		self.assertIn("style_key", props)
+		self.assertIn("style_reference_file_id", props)
+		self.assertEqual(props["style_key"].get("enum"), list_poster_style_keys())
+		self.assertEqual(len(props["style_key"]["enum"]), 7)
+
+		with patch("aios_v1.lib.marketing_styles.list_poster_style_keys", return_value=[]):
+			empty_schemas = get_tools_schema_for_worker("marketing", "poster-designer", user=self.USER)
+		empty_poster = next(s for s in empty_schemas if s["function"]["name"] == "generate_marketing_poster")
+		self.assertNotIn("enum", empty_poster["function"]["parameters"]["properties"]["style_key"])
+
+		from aios_v1.lib.workspace import WorkspaceError
+
+		with (
+			patch(
+				"aios_v1.lib.marketing_styles.list_poster_style_keys",
+				side_effect=WorkspaceError(500, "STYLES_CATALOG_UNAVAILABLE", "Rusak"),
+			),
+			patch("aios_v1.lib.tool_registry.log_exception") as mock_log_schema,
+		):
+			err_schemas = get_tools_schema_for_worker("marketing", "poster-designer", user=self.USER)
+		err_poster = next(s for s in err_schemas if s["function"]["name"] == "generate_marketing_poster")
+		self.assertNotIn("enum", err_poster["function"]["parameters"]["properties"]["style_key"])
+		mock_log_schema.assert_called_once()
+
+	def test_generate_marketing_poster_rejects_unknown_style_and_duplicate_reference(self):
+		conv, ref_id = self._create_marketing_conv(with_prior_assistant=True)
+		ctx = {
+			"user": self.USER,
+			"allowed_company": "_Test Company",
+			"branch": "marketing",
+			"worker_key": "poster-designer",
+			"conversation_id": str(conv.name),
+		}
+		bad_style = json.loads(
+			execute_tool(
+				"generate_marketing_poster",
+				json.dumps(
+					{
+						"reference_file_id": ref_id,
+						"design_plan_summary": "Tema promo",
+						"prompt": "Poster promo",
+						"approved_by_user": True,
+						"style_key": "gaya-fiktif",
+					}
+				),
+				context=ctx,
+			)
+		)
+		self.assertEqual(bad_style["code"], "STYLE_NOT_FOUND")
+		self.assertIn("minimalist-clean", bad_style["error"])
+
+		dup_ref = json.loads(
+			execute_tool(
+				"generate_marketing_poster",
+				json.dumps(
+					{
+						"reference_file_id": ref_id,
+						"style_reference_file_id": ref_id,
+						"design_plan_summary": "Tema promo",
+						"prompt": "Poster promo",
+						"approved_by_user": True,
+					}
+				),
+				context=ctx,
+			)
+		)
+		self.assertEqual(dup_ref["code"], "DUPLICATE_REFERENCE_IMAGE")
+
+	def test_generate_marketing_poster_style_key_uses_single_product_ref_and_blueprint_without_duplicating_retries(self):
+		conv, ref_id = self._create_marketing_conv(with_prior_assistant=True)
+		captured_calls = []
+
+		def fake_generate(prompt, reference_images=None, aspect_ratio="1:1", size=None):
+			captured_calls.append({"prompt": prompt, "refs": list(reference_images or []), "aspect_ratio": aspect_ratio})
+			return {"bytes": _png_bytes((20, 120, 80)), "mime": "image/png", "provider": "cloudflare_workers_ai", "model": "flux-2-klein-4b"}
+
+		verify_seq = [
+			{"passed": False, "product_match": True, "label_readable": False, "no_garbled_text": True, "issues": ["Label sedikit buram"]},
+			{"passed": True, "product_match": True, "label_readable": True, "no_garbled_text": True, "issues": []},
+		]
+		ctx = {
+			"user": self.USER,
+			"allowed_company": "_Test Company",
+			"branch": "marketing",
+			"worker_key": "poster-designer",
+			"conversation_id": str(conv.name),
+		}
+		with (
+			patch("aios_v1.lib.marketing_poster_tool.get_image_config") as mock_img_cfg,
+			patch("aios_v1.lib.marketing_poster_tool.generate_image", side_effect=fake_generate),
+			patch("aios_v1.lib.marketing_poster_tool.verify_poster", side_effect=verify_seq),
+		):
+			raw = execute_tool(
+				"generate_marketing_poster",
+				json.dumps(
+					{
+						"reference_file_id": ref_id,
+						"style_key": "luxury-premium",
+						"design_plan_summary": "Tema: Malam Eksklusif\nHeadline Utama: \"LUXE EDITION\"\nRasio Aspek: 4:5",
+						"prompt": "Dark luxury product advertisement with warm golden rim light",
+						"approved_by_user": True,
+						"aspect_ratio": "4:5",
+					}
+				),
+				context=ctx,
+			)
+		mock_img_cfg.assert_not_called()
+		res = json.loads(raw)
+		self.assertEqual(res["status"], "created")
+		self.assertEqual(len(captured_calls), 2)
+		self.assertEqual(len(captured_calls[0]["refs"]), 1)
+		self.assertNotIn("image 1", captured_calls[0]["prompt"])
+		self.assertNotIn("second image", captured_calls[0]["prompt"])
+		self.assertIn("4:5", captured_calls[0]["prompt"])
+		self.assertIn("Layout Pattern:", captured_calls[0]["prompt"])
+		self.assertIn("Typography Zone:", captured_calls[0]["prompt"])
+		# Retry must not duplicate the opening preservation block.
+		self.assertEqual(
+			captured_calls[1]["prompt"].count("Layout Pattern:"),
+			captured_calls[0]["prompt"].count("Layout Pattern:"),
+		)
+		self.assertIn("Mandatory visual corrections from previous QA check:", captured_calls[1]["prompt"])
+		self._track_url(res["artifact"]["file_url"], res["artifact"]["file_name"])
+
+		# No-text design plan omits Typography Zone & Badge Placement while still sending 1 product ref.
+		captured_calls.clear()
+		with (
+			patch("aios_v1.lib.marketing_poster_tool.get_image_config") as mock_img_cfg_notext,
+			patch("aios_v1.lib.marketing_poster_tool.generate_image", side_effect=fake_generate),
+			patch(
+				"aios_v1.lib.marketing_poster_tool.verify_poster",
+				return_value={"passed": True, "product_match": True, "label_readable": True, "no_garbled_text": True, "issues": []},
+			),
+		):
+			raw_notext = execute_tool(
+				"generate_marketing_poster",
+				json.dumps(
+					{
+						"reference_file_id": ref_id,
+						"style_key": "promotional-pop",
+						"design_plan_summary": "Tema: Promo Tanpa Teks\nHeadline Utama: Tanpa teks\nRasio Aspek: 1:1",
+						"prompt": "Vibrant studio product composition without text",
+						"approved_by_user": True,
+					}
+				),
+				context=ctx,
+			)
+		mock_img_cfg_notext.assert_not_called()
+		res_notext = json.loads(raw_notext)
+		self.assertEqual(res_notext["status"], "created")
+		self.assertEqual(len(captured_calls[0]["refs"]), 1)
+		self.assertIn("Layout Pattern:", captured_calls[0]["prompt"])
+		self.assertNotIn("Typography Zone:", captured_calls[0]["prompt"])
+		self.assertNotIn("Badge Placement:", captured_calls[0]["prompt"])
+		self._track_url(res_notext["artifact"]["file_url"], res_notext["artifact"]["file_name"])
+
+	def test_generate_marketing_poster_isolates_style_reference_file_id_and_prioritizes_over_style_key(self):
+		conv, ref_id = self._create_marketing_conv(with_prior_assistant=True)
+		style_saved = save_private_file(f"insp_{uuid.uuid4().hex[:6]}.png", _png_bytes((10, 20, 30)), conv.name, self.USER)
+		self._track_url(style_saved["file_url"], style_saved["file_name"])
+
+		other_user = "_test.marketing.other@example.com"
+		frappe.set_user("Administrator")
+		if not frappe.db.exists("User", other_user):
+			frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": other_user,
+					"first_name": "_Test Other Mkt",
+					"enabled": 1,
+					"send_welcome_email": 0,
+					"user_type": "Website User",
+					"aios_status": "Active",
+					"roles": [{"role": "AIOS Client"}],
+				}
+			).insert(ignore_permissions=True)
+		other_conv = frappe.get_doc(
+			{"doctype": "AIOS Conversation", "user": other_user, "branch": "marketing", "title": "Other"}
+		).insert(ignore_permissions=True)
+		frappe.set_user(other_user)
+		other_style = save_private_file(f"other_{uuid.uuid4().hex[:6]}.png", _png_bytes((200, 10, 10)), other_conv.name, other_user)
+		self._track_url(other_style["file_url"], other_style["file_name"])
+
+		try:
+			frappe.set_user(self.USER)
+			ctx = {
+				"user": self.USER,
+				"allowed_company": "_Test Company",
+				"branch": "marketing",
+				"worker_key": "poster-designer",
+				"conversation_id": str(conv.name),
+			}
+			denied = json.loads(
+				execute_tool(
+					"generate_marketing_poster",
+					json.dumps(
+						{
+							"reference_file_id": ref_id,
+							"style_reference_file_id": other_style["file_id"],
+							"design_plan_summary": "Tema custom",
+							"prompt": "Custom style",
+							"approved_by_user": True,
+						}
+					),
+					context=ctx,
+				)
+			)
+			self.assertEqual(denied["code"], "FILE_FORBIDDEN")
+
+			captured = {}
+
+			def fake_gen(prompt, reference_images=None, aspect_ratio="1:1", size=None):
+				captured["prompt"] = prompt
+				captured["refs"] = list(reference_images or [])
+				return {"bytes": _png_bytes((50, 150, 90)), "mime": "image/png", "provider": "agnes_ai", "model": "m1"}
+
+			with (
+				patch("aios_v1.lib.marketing_poster_tool.get_image_config", return_value={"provider": "agnes_ai"}),
+				patch("aios_v1.lib.marketing_poster_tool.generate_image", side_effect=fake_gen),
+				patch(
+					"aios_v1.lib.marketing_poster_tool.verify_poster",
+					return_value={"passed": True, "product_match": True, "label_readable": True, "no_garbled_text": True, "issues": []},
+				),
+			):
+				ok = json.loads(
+					execute_tool(
+						"generate_marketing_poster",
+						json.dumps(
+							{
+								"reference_file_id": ref_id,
+								"style_reference_file_id": style_saved["file_id"],
+								"style_key": "",
+								"design_plan_summary": "Tema custom inspirasi",
+								"prompt": "Poster inspired by user photo",
+								"approved_by_user": True,
+							}
+						),
+						context=ctx,
+					)
+				)
+			self.assertEqual(ok["status"], "created")
+			self.assertEqual(len(captured["refs"]), 2)
+			self.assertEqual(captured["refs"][1]["file_name"], style_saved["file_name"])
+			self.assertIn("first image", captured["prompt"])
+			self.assertIn("second image", captured["prompt"])
+			self.assertNotIn("Layout Pattern:", captured["prompt"])
+			self._track_url(ok["artifact"]["file_url"], ok["artifact"]["file_name"])
+
+			with (
+				patch("aios_v1.lib.marketing_poster_tool.get_image_config", return_value={"provider": "cloudflare_workers_ai"}),
+				patch("aios_v1.lib.marketing_poster_tool.generate_image", side_effect=fake_gen),
+				patch(
+					"aios_v1.lib.marketing_poster_tool.verify_poster",
+					return_value={"passed": True, "product_match": True, "label_readable": True, "no_garbled_text": True, "issues": []},
+				),
+			):
+				ok_cf = json.loads(
+					execute_tool(
+						"generate_marketing_poster",
+						json.dumps(
+							{
+								"reference_file_id": ref_id,
+								"style_reference_file_id": style_saved["file_id"],
+								"design_plan_summary": "Tema custom inspirasi CF",
+								"prompt": "Poster inspired by user photo on CF",
+								"approved_by_user": True,
+							}
+						),
+						context=ctx,
+					)
+				)
+			self.assertEqual(ok_cf["status"], "created")
+			self.assertEqual(len(captured["refs"]), 2)
+			self.assertIn("image 0", captured["prompt"])
+			self.assertIn("image 1", captured["prompt"])
+			self._track_url(ok_cf["artifact"]["file_url"], ok_cf["artifact"]["file_name"])
+
+			with (
+				patch(
+					"aios_v1.lib.marketing_poster_tool.get_image_config",
+					side_effect=frappe.ValidationError("Image Provider belum diisi di AIOS Setting."),
+				),
+				patch("aios_v1.lib.marketing_poster_tool.log_exception") as mock_log_cfg,
+			):
+				cfg_err = json.loads(
+					execute_tool(
+						"generate_marketing_poster",
+						json.dumps(
+							{
+								"reference_file_id": ref_id,
+								"style_reference_file_id": style_saved["file_id"],
+								"design_plan_summary": "Tema custom inspirasi",
+								"prompt": "Poster inspired by user photo",
+								"approved_by_user": True,
+							}
+						),
+						context=ctx,
+					)
+				)
+			self.assertEqual(cfg_err["code"], "IMAGE_CONFIG_INVALID")
+			mock_log_cfg.assert_called_once()
+		finally:
+			frappe.set_user("Administrator")
+			for conv_name in frappe.get_all("AIOS Conversation", filters={"user": other_user}, pluck="name"):
+				frappe.delete_doc("AIOS Conversation", conv_name, ignore_permissions=True, force=True, delete_permanently=True)
+			if frappe.db.exists("User", other_user):
+				frappe.delete_doc("User", other_user, ignore_permissions=True, force=False, delete_permanently=True)
+			frappe.set_user(self.USER)
+
+	def test_marketing_sop_and_manager_context_include_momentum_and_dynamic_styles_without_podium_bias(self):
+		from pathlib import Path
+
+		conv, _ = self._create_marketing_conv(with_prior_assistant=True)
+		mgr = get_manager("marketing")
+		persona = mgr.manager_persona()
+		skills_dir = Path(__file__).resolve().parents[1] / "skills" / "marketing"
+		manager_sop = (skills_dir / "marketing_manager" / "poster-campaign-workflow.md").read_text(encoding="utf-8")
+
+		self.assertNotIn("podium", persona.lower())
+		self.assertNotIn("podium", manager_sop.lower())
+		self.assertIn("Hari Raya", manager_sop)
+		self.assertIn("Momentum Komersial", manager_sop)
+		self.assertIn("Tren Sosial", manager_sop)
+
+		captured_messages = []
+
+		def fake_stream(messages, usage=None, tools=None, tool_calls=None):
+			captured_messages.extend(messages)
+			if usage is not None:
+				usage.update({"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7, "finish_reason": "stop"})
+			yield "Silakan pilih gaya."
+
+		with patch("aios_v1.managers.base_manager.chat_stream", side_effect=fake_stream):
+			list(
+				mgr.handle_stream(
+					user_message="Bantu pilih gaya",
+					conversation_id=int(conv.name),
+					user=self.USER,
+					attachments=[],
+				)
+			)
+
+		sys_prompt = captured_messages[0]["content"]
+		self.assertIn("minimalist-clean", sys_prompt)
+		self.assertIn("promotional-pop", sys_prompt)
+		self.assertIn("style_reference_file_id", sys_prompt)

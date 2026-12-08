@@ -8,8 +8,13 @@ import frappe
 
 from aios_v1.lib.branch_activation import is_branch_active
 from aios_v1.lib.error_utils import log_exception, safe_error
-from aios_v1.lib.image_client import ImageGenerationError, generate_image
-from aios_v1.lib.marketing_verifier import verify_poster
+from aios_v1.lib.image_client import ImageGenerationError, generate_image, get_image_config
+from aios_v1.lib.marketing_styles import (
+	format_style_blueprint_prompt,
+	get_poster_style,
+	list_poster_style_keys,
+)
+from aios_v1.lib.marketing_verifier import _is_no_text_design_plan, verify_poster
 from aios_v1.lib.tool_registry import ai_tool, get_tool_context
 from aios_v1.lib.workspace import (
 	IMAGE_EXTENSIONS,
@@ -84,6 +89,16 @@ def _safe_poster_filename(file_name: str | None, ext: str) -> str:
 			"description": "Rasio aspek poster (default: 1:1)",
 			"required": False,
 		},
+		"style_key": {
+			"type": "string",
+			"description": "Kunci gaya poster dari katalog referensi resmi (opsional)",
+			"required": False,
+		},
+		"style_reference_file_id": {
+			"type": "string",
+			"description": "ID Private File foto inspirasi gaya unggahan client (prioritas di atas style_key, opsional)",
+			"required": False,
+		},
 		"file_name": {
 			"type": "string",
 			"description": "Nama file poster keluaran opsional tanpa path",
@@ -97,6 +112,8 @@ def generate_marketing_poster(
 	prompt: str,
 	approved_by_user: bool,
 	aspect_ratio: str = "1:1",
+	style_key: str | None = None,
+	style_reference_file_id: str | None = None,
 	file_name: str | None = None,
 ) -> dict:
 	if not is_branch_active("marketing"):
@@ -134,11 +151,83 @@ def generate_marketing_poster(
 			"DESIGN_PLAN_APPROVAL_REQUIRED",
 		)
 
+	clean_ref_id = str(reference_file_id or "").strip()
+	clean_style_ref_id = str(style_reference_file_id or "").strip()
+	clean_style_key = str(style_key or "").strip()
+
+	if clean_style_ref_id and clean_style_ref_id == clean_ref_id:
+		return safe_error(
+			"Foto referensi produk dan foto referensi gaya tidak boleh menggunakan file yang sama.",
+			"DUPLICATE_REFERENCE_IMAGE",
+		)
+
 	try:
-		ref = read_private_file_bytes(reference_file_id, conversation_id, user_id)
+		ref = read_private_file_bytes(clean_ref_id, conversation_id, user_id)
 	except WorkspaceError as exc:
 		log_exception("AIOS Marketing Reference Read", exc=exc, context=exc.code)
 		return safe_error(exc.message, exc.code)
+
+	style_ref: dict | None = None
+	selected_style: dict | None = None
+	if clean_style_ref_id:
+		try:
+			style_ref = read_private_file_bytes(clean_style_ref_id, conversation_id, user_id)
+		except WorkspaceError as exc:
+			log_exception("AIOS Marketing Style Reference Read", exc=exc, context=exc.code)
+			return safe_error(exc.message, exc.code)
+	elif clean_style_key:
+		try:
+			selected_style = get_poster_style(clean_style_key)
+		except WorkspaceError as exc:
+			log_exception("AIOS Marketing Style Catalog Load", exc=exc, context=exc.code)
+			return safe_error(exc.message, exc.code)
+		if selected_style is None:
+			available = ", ".join(list_poster_style_keys())
+			log_exception("AIOS Marketing Style Not Found", context=f"style_key={clean_style_key}")
+			return safe_error(
+				f"Gaya poster '{clean_style_key}' tidak ditemukan. Pilihan tersedia: {available}.",
+				"STYLE_NOT_FOUND",
+			)
+
+	resolved_ratio = str(aspect_ratio or "1:1").strip() or "1:1"
+	ref_images = [{"bytes": ref["bytes"], "mime": ref["mime"], "file_name": ref["file_name"]}]
+	base_prompt = clean_prompt
+	if style_ref is not None:
+		ref_images.append(
+			{
+				"bytes": style_ref["bytes"],
+				"mime": style_ref["mime"],
+				"file_name": style_ref["file_name"],
+			}
+		)
+		try:
+			provider = str(get_image_config().get("provider") or "").strip().lower()
+		except Exception as exc:
+			log_exception("AIOS Marketing Image Config", exc=exc)
+			return safe_error("Konfigurasi layanan gambar belum lengkap.", "IMAGE_CONFIG_INVALID")
+		if provider == "cloudflare_workers_ai":
+			prod_label, style_label = "image 0", "image 1"
+		else:
+			prod_label, style_label = "first image", "second image"
+		opening_block = (
+			f"Preserve the exact product, shape, packaging colors, and brand label from {prod_label} as the hero subject. "
+			f"Adopt the lighting mood, studio atmosphere, and composition structure from {style_label}, "
+			f"naturally adapted to {resolved_ratio} framing."
+		)
+		base_prompt = "\n\n".join([opening_block, clean_prompt])
+	elif selected_style is not None:
+		opening_block = (
+			"Preserve the exact product, shape, packaging colors, and brand label from the reference image as the hero subject, "
+			f"naturally composed into a fresh {resolved_ratio} commercial scene."
+		)
+		prompt_sections = [opening_block, clean_prompt]
+		blueprint_block = format_style_blueprint_prompt(
+			selected_style,
+			include_text_zones=not _is_no_text_design_plan(clean_plan),
+		)
+		if blueprint_block:
+			prompt_sections.append(blueprint_block)
+		base_prompt = "\n\n".join(prompt_sections)
 
 	best_candidate: dict | None = None
 	best_verification: dict | None = None
@@ -148,18 +237,18 @@ def generate_marketing_poster(
 
 	for attempt_idx in range(MAX_VERIFIER_RETRIES + 1):
 		attempts = attempt_idx + 1
-		attempt_prompt = clean_prompt
+		attempt_prompt = base_prompt
 		if correction_notes:
 			attempt_prompt = (
-				f"{clean_prompt}\n\nMandatory visual corrections from previous QA check: "
+				f"{base_prompt}\n\nMandatory visual corrections from previous QA check: "
 				+ "; ".join(correction_notes[:5])
 			)
 
 		try:
 			generated = generate_image(
 				prompt=attempt_prompt,
-				reference_images=[{"bytes": ref["bytes"], "mime": ref["mime"], "file_name": ref["file_name"]}],
-				aspect_ratio=aspect_ratio or "1:1",
+				reference_images=ref_images,
+				aspect_ratio=resolved_ratio,
 			)
 		except ImageGenerationError as exc:
 			log_exception("AIOS Marketing Poster Generate", exc=exc, context=exc.code)
