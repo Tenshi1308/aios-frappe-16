@@ -568,31 +568,32 @@ class TestMarketingBranch(IntegrationTestCase):
 					}
 				)
 				return iter(())
-			if n == 2:
-				tool_calls.append(
-					{
-						"id": "call_gen_poster",
-						"type": "function",
-						"function": {
-							"name": "generate_marketing_poster",
-							"arguments": json.dumps(
-								{
-									"reference_file_id": ref_id,
-									"design_plan_summary": "Tema promo tanpa teks",
-									"prompt": "Studio product shot on stone podium",
-									"approved_by_user": True,
-								}
-							),
-						},
-					}
-				)
-				return iter(())
-			if n == 3:
-				return iter(["Sub-agent selesai."])
 			return iter(["Poster sudah siap ditinjau."])
+
+		structured_brief = json.dumps(
+			{
+				"approved_by_user": True,
+				"missing_requirement": None,
+				"design_plan_summary": "Tema promo tanpa teks",
+				"prompt": "Studio product shot on stone surface without text",
+				"aspect_ratio": "1:1",
+				"style_key": "minimalist-clean",
+				"file_name": None,
+				"scene_overrides": {
+					"camera_angle": None,
+					"lighting": None,
+					"layout_pattern": None,
+					"product_placement": None,
+					"typography_zone": None,
+					"badge_placement": None,
+					"prompt_guidance": None,
+				},
+			}
+		)
 
 		with (
 			patch("aios_v1.managers.base_manager.chat_stream", side_effect=dispatch_stream),
+			patch("aios_v1.lib.marketing_poster_workflow.chat_completion", return_value=structured_brief),
 			patch("aios_v1.lib.marketing_poster_tool.generate_image", return_value={"bytes": _png_bytes((20, 120, 80)), "mime": "image/png", "provider": "agnes_ai", "model": "m1"}),
 			patch(
 				"aios_v1.lib.marketing_poster_tool.verify_poster",
@@ -968,3 +969,878 @@ class TestMarketingBranch(IntegrationTestCase):
 		self.assertIn("minimalist-clean", sys_prompt)
 		self.assertIn("promotional-pop", sys_prompt)
 		self.assertIn("style_reference_file_id", sys_prompt)
+
+	def test_generate_marketing_poster_scene_overrides_replaces_style_defaults_without_conflict(self):
+		from pathlib import Path
+
+		from aios_v1.lib.marketing_styles import OVERRIDABLE_STYLE_FIELDS, get_poster_style
+
+		schemas = get_tools_schema_for_worker("marketing", "poster-designer", user=self.USER)
+		poster_tool = next(s for s in schemas if s["function"]["name"] == "generate_marketing_poster")
+		params = poster_tool["function"]["parameters"]
+		props = params["properties"]
+		self.assertIn("scene_overrides", props)
+		self.assertNotIn("scene_overrides", params.get("required") or [])
+		self.assertEqual(props["scene_overrides"].get("type"), "object")
+		override_props = props["scene_overrides"].get("properties") or {}
+		for field in OVERRIDABLE_STYLE_FIELDS:
+			self.assertIn(field, override_props)
+			self.assertEqual(override_props[field].get("type"), ["string", "null"])
+
+		conv, ref_id = self._create_marketing_conv(with_prior_assistant=True)
+		style_ref_saved = save_private_file(f"insp_{uuid.uuid4().hex[:6]}.png", _png_bytes((20, 40, 80)), conv.name, self.USER)
+		self._track_url(style_ref_saved["file_url"], style_ref_saved["file_name"])
+		captured_prompts: list[str] = []
+
+		def fake_generate(prompt, reference_images=None, aspect_ratio="1:1", size=None):
+			captured_prompts.append(prompt)
+			return {"bytes": _png_bytes((15, 110, 95)), "mime": "image/png", "provider": "agnes_ai", "model": "m1"}
+
+		ctx = {
+			"user": self.USER,
+			"allowed_company": "_Test Company",
+			"branch": "marketing",
+			"worker_key": "poster-designer",
+			"conversation_id": str(conv.name),
+		}
+		base_style = get_poster_style("minimalist-clean")
+		self.assertIsNotNone(base_style)
+
+		with (
+			patch("aios_v1.lib.marketing_poster_tool.generate_image", side_effect=fake_generate),
+			patch(
+				"aios_v1.lib.marketing_poster_tool.verify_poster",
+				return_value={"passed": True, "product_match": True, "label_readable": True, "no_garbled_text": True, "issues": []},
+			),
+		):
+			raw = execute_tool(
+				"generate_marketing_poster",
+				json.dumps(
+					{
+						"reference_file_id": ref_id,
+						"style_key": "minimalist-clean",
+						"design_plan_summary": "Tema: Laptop Pro\nHeadline Utama: \"WORK SMART\"\nRasio Aspek: 4:5",
+						"prompt": "Sleek laptop rotated slightly toward the right under sunset rim lighting",
+						"approved_by_user": True,
+						"aspect_ratio": "4:5",
+						"scene_overrides": {
+							"camera_angle": "Dynamic three-quarter low angle facing right shot on 35mm lens",
+							"lighting": "Dramatic warm sunset rim light from the right",
+							"typography_zone": None,
+							"unknown_extra": "should-be-ignored",
+						},
+					}
+				),
+				context=ctx,
+			)
+		res = json.loads(raw)
+		self.assertEqual(res["status"], "created")
+		self._track_url(res["artifact"]["file_url"], res["artifact"]["file_name"])
+		prompt_out = captured_prompts[0]
+		self.assertIn("Camera Angle: Dynamic three-quarter low angle facing right shot on 35mm lens", prompt_out)
+		self.assertIn("Lighting: Dramatic warm sunset rim light from the right", prompt_out)
+		self.assertNotIn(base_style["camera_angle"], prompt_out)
+		self.assertNotIn(base_style["lighting"], prompt_out)
+		self.assertIn(base_style["layout_pattern"], prompt_out)
+		self.assertIn(base_style["typography_zone"], prompt_out)
+		self.assertNotIn("should-be-ignored", prompt_out)
+		self.assertIn("3D", prompt_out)
+
+		# Branch style_reference_file_id also keeps 3D angle/orientation flexibility and applies overrides.
+		captured_prompts.clear()
+		with (
+			patch("aios_v1.lib.marketing_poster_tool.get_image_config", return_value={"provider": "agnes_ai"}),
+			patch("aios_v1.lib.marketing_poster_tool.generate_image", side_effect=fake_generate),
+			patch(
+				"aios_v1.lib.marketing_poster_tool.verify_poster",
+				return_value={"passed": True, "product_match": True, "label_readable": True, "no_garbled_text": True, "issues": []},
+			),
+		):
+			raw_ref = execute_tool(
+				"generate_marketing_poster",
+				json.dumps(
+					{
+						"reference_file_id": ref_id,
+						"style_reference_file_id": style_ref_saved["file_id"],
+						"design_plan_summary": "Tema: Custom angle\nHeadline Utama: Tanpa teks\nRasio Aspek: 1:1",
+						"prompt": "Product rotated right on textured studio surface",
+						"approved_by_user": True,
+						"scene_overrides": {"camera_angle": "Side-angle 45-degree shot facing right"},
+					}
+				),
+				context=ctx,
+			)
+		res_ref = json.loads(raw_ref)
+		self.assertEqual(res_ref["status"], "created")
+		self._track_url(res_ref["artifact"]["file_url"], res_ref["artifact"]["file_name"])
+		self.assertIn("3D", captured_prompts[0])
+		self.assertIn("Camera Angle: Side-angle 45-degree shot facing right", captured_prompts[0])
+
+		designer_sop = (
+			Path(__file__).resolve().parents[1] / "skills" / "marketing" / "poster_designer" / "poster-generation.md"
+		).read_text(encoding="utf-8")
+		self.assertIn("scene_overrides", designer_sop)
+
+	def test_marketing_markdown_image_sanitizer_strips_images_across_sse_chunks_and_saves_clean_message(self):
+		from aios_v1.managers.base_manager import sanitize_marketing_markdown_images
+
+		sample = (
+			"Poster promosi Anda sudah siap [Catatan: rasio 4:5].\n\n"
+			"![Poster Estetik Laptop Modern](file-api/private/files/poster-1234567890.png)\n\n"
+			"!Poster Estetik Laptop\n"
+			"[file-api-987654]\n\n"
+			"Silakan cek detail di [katalog resmi](https://example.com) ya [Opsional]."
+		)
+		cleaned = sanitize_marketing_markdown_images(sample)
+		self.assertNotIn("![", cleaned)
+		self.assertNotIn("!Poster Estetik Laptop", cleaned)
+		self.assertNotIn("file-api", cleaned)
+		self.assertIn("[Catatan: rasio 4:5]", cleaned)
+		self.assertIn("[Opsional]", cleaned)
+		self.assertIn("[katalog resmi](https://example.com)", cleaned)
+
+		conv, _ = self._create_marketing_conv(with_prior_assistant=True)
+		mgr = get_manager("marketing")
+		stream_text = (
+			"Poster laptop Anda sudah siap [Rasio 4:5].\n\n"
+			"![Poster Estetik Laptop Modern Minimalis](file-api/private/files/poster-12345678901234567890.png)\n\n"
+			"!Poster Estetik Laptop\n"
+			"[file-api-9988776655]\n"
+			"Silakan ditinjau pada pratinjau di atas ya [Opsional]."
+		)
+		chunked = [stream_text[i : i + 11] for i in range(0, len(stream_text), 11)]
+
+		def fake_stream(messages, usage=None, tools=None, tool_calls=None):
+			if usage is not None:
+				usage.update({"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30, "finish_reason": "stop"})
+			yield from chunked
+
+		with patch("aios_v1.managers.base_manager.chat_stream", side_effect=fake_stream):
+			events = list(
+				mgr.handle_stream(
+					user_message="Tampilkan hasilnya",
+					conversation_id=int(conv.name),
+					user=self.USER,
+					attachments=[],
+				)
+			)
+
+		emitted_deltas = []
+		for ev in events:
+			if ev.startswith("data: "):
+				payload = json.loads(ev[6:])
+				if payload.get("type") == "delta":
+					emitted_deltas.append(payload.get("text", ""))
+		combined_sse = "".join(emitted_deltas)
+		self.assertNotIn("![", combined_sse)
+		self.assertNotIn("!Poster", combined_sse)
+		self.assertNotIn("file-api", combined_sse)
+		self.assertIn("Poster laptop Anda sudah siap [Rasio 4:5].", combined_sse)
+		self.assertIn("Silakan ditinjau pada pratinjau di atas ya [Opsional].", combined_sse)
+
+		saved_msgs = frappe.get_all(
+			"AIOS Message",
+			filters={"conversation": str(conv.name), "role": "manager"},
+			fields=["content"],
+			order_by="creation desc",
+			limit=1,
+		)
+		self.assertTrue(saved_msgs)
+		saved_content = saved_msgs[0]["content"]
+		self.assertNotIn("![", saved_content)
+		self.assertNotIn("!Poster", saved_content)
+		self.assertNotIn("file-api", saved_content)
+		self.assertEqual(saved_content, combined_sse)
+
+	def test_poster_designer_workflow_precondition_fails_fast_without_llm_call(self):
+		from aios_v1.lib.marketing_poster_workflow import run_poster_designer_workflow
+
+		conv = frappe.get_doc(
+			{"doctype": "AIOS Conversation", "user": self.USER, "branch": "marketing", "title": "Precond Test"}
+		).insert(ignore_permissions=True)
+		frappe.get_doc(
+			{
+				"doctype": "AIOS Message",
+				"conversation": str(conv.name),
+				"role": "manager",
+				"worker_key": "manager",
+				"content": "Design Plan 6 poin. Setuju?",
+			}
+		).insert(ignore_permissions=True)
+
+		mgr = get_manager("marketing")
+		usage_records: list[dict] = []
+		result_holder: list[str] = []
+
+		# 0 uploads and no reference_file_id -> fail fast before calling chat_completion
+		with patch("aios_v1.lib.marketing_poster_workflow.chat_completion") as mock_llm:
+			events = list(
+				mgr._run_subagent(
+					"poster-designer",
+					"Buat poster promo laptop",
+					{},
+					self.USER,
+					usage_records,
+					result_holder,
+					conversation_id=int(conv.name),
+					created_file_ids=[],
+				)
+			)
+		mock_llm.assert_not_called()
+		self.assertEqual(usage_records, [])
+		self.assertEqual(len(result_holder), 1)
+		res_0 = json.loads(result_holder[0])
+		self.assertEqual(res_0["code"], "REFERENCE_REQUIRED")
+		self.assertTrue(any(ev.get("type") == "trace_subagent_result" and ev.get("status") == "failed" for ev in events))
+
+		# >1 uploads and still no reference_file_id -> fail-closed (no guessing)
+		for idx in range(2):
+			up = save_private_file(f"multi_{idx}_{uuid.uuid4().hex[:4]}.png", _png_bytes(), conv.name, self.USER)
+			self._track_url(up["file_url"], up["file_name"])
+		usage_records.clear()
+		result_holder.clear()
+		with patch("aios_v1.lib.marketing_poster_workflow.chat_completion") as mock_llm:
+			list(
+				mgr._run_subagent(
+					"poster-designer",
+					"Buat poster promo laptop",
+					{},
+					self.USER,
+					usage_records,
+					result_holder,
+					conversation_id=int(conv.name),
+					created_file_ids=[],
+				)
+			)
+		mock_llm.assert_not_called()
+		res_multi = json.loads(result_holder[0])
+		self.assertEqual(res_multi["code"], "REFERENCE_REQUIRED")
+
+	def test_poster_designer_workflow_auto_resolves_single_upload_emits_trace_and_enforces_postcondition(self):
+		from aios_v1.lib.marketing_poster_workflow import POSTER_BRIEF_SYSTEM_NOTE
+
+		conv, ref_id = self._create_marketing_conv(with_prior_assistant=True)
+		mgr = get_manager("marketing")
+		usage_records: list[dict] = []
+		result_holder: list[str] = []
+		created_ids: list[str] = []
+
+		structured_reply = json.dumps(
+			{
+				"approved_by_user": True,
+				"missing_requirement": None,
+				"design_plan_summary": "1. Tema: 12.12\n2. Headline: \"12.12 SALE\"\n3. Subteks: Gratis Ongkir\n4. Konsep: lifestyle-ambient\n5. Ruang teks: atas\n6. Rasio: 1:1",
+				"prompt": "Warm wooden desk commercial studio scene with sleek laptop facing right",
+				"aspect_ratio": "1:1",
+				"style_key": "lifestyle-ambient",
+				"file_name": None,
+				"scene_overrides": {
+					"camera_angle": "Three-quarter angle facing right",
+					"lighting": None,
+					"layout_pattern": None,
+					"product_placement": None,
+					"typography_zone": None,
+					"badge_placement": None,
+					"prompt_guidance": None,
+				},
+			}
+		)
+
+		def fake_completion(messages, max_tokens=None, temperature=None, timeout=None, response_format=None, usage=None):
+			self.assertIsInstance(response_format, dict)
+			self.assertEqual(response_format.get("type"), "json_schema")
+			if usage is not None:
+				usage.update({"prompt_tokens": 120, "completion_tokens": 80, "total_tokens": 200, "provider": "test", "model": "m-lite"})
+			return structured_reply
+
+		with (
+			patch("aios_v1.lib.marketing_poster_workflow.chat_completion", side_effect=fake_completion) as mock_comp,
+			patch(
+				"aios_v1.lib.marketing_poster_tool.generate_image",
+				return_value={"bytes": _png_bytes((30, 90, 180)), "mime": "image/png", "provider": "agnes_ai", "model": "m1"},
+			),
+			patch(
+				"aios_v1.lib.marketing_poster_tool.verify_poster",
+				return_value={"passed": True, "product_match": True, "label_readable": True, "no_garbled_text": True, "issues": []},
+			),
+		):
+			events = list(
+				mgr._run_subagent(
+					"poster-designer",
+					"Client setuju, buatkan poster 12.12 gaya lifestyle-ambient",
+					{},
+					self.USER,
+					usage_records,
+					result_holder,
+					conversation_id=int(conv.name),
+					created_file_ids=created_ids,
+				)
+			)
+
+		mock_comp.assert_called_once()
+		self.assertEqual(len(created_ids), 1)
+		tool_events = [ev for ev in events if ev.get("type") == "trace_subagent_tool"]
+		self.assertEqual(len(tool_events), 1)
+		self.assertEqual(tool_events[0].get("tool"), "generate_marketing_poster")
+		self.assertEqual(tool_events[0].get("args", {}).get("reference_file_id"), ref_id)
+		art_events = [ev for ev in events if ev.get("type") == "artifact_created"]
+		self.assertEqual(len(art_events), 1)
+		self._track_url(art_events[0]["artifact"]["file_url"], art_events[0]["artifact"]["file_name"])
+		res_ok = json.loads(result_holder[0])
+		self.assertEqual(res_ok["status"], "success")
+		self.assertTrue(res_ok["artifact_created"])
+		self.assertTrue(res_ok["verification_passed"])
+
+		# Post-condition check: if tool fails / creates 0 files, subagent must return failed (never false success)
+		usage_records.clear()
+		result_holder.clear()
+		fail_ids: list[str] = []
+		with (
+			patch("aios_v1.lib.marketing_poster_workflow.chat_completion", side_effect=fake_completion),
+			patch("aios_v1.lib.marketing_poster_tool.generate_image", side_effect=RuntimeError("upstream down")),
+			patch("aios_v1.lib.marketing_poster_tool.log_exception"),
+		):
+			fail_events = list(
+				mgr._run_subagent(
+					"poster-designer",
+					"Client setuju, buatkan poster 12.12",
+					{"reference_file_id": ref_id},
+					self.USER,
+					usage_records,
+					result_holder,
+					conversation_id=int(conv.name),
+					created_file_ids=fail_ids,
+				)
+			)
+		self.assertEqual(fail_ids, [])
+		self.assertTrue(any(ev.get("type") == "trace_subagent_result" and ev.get("status") == "failed" for ev in fail_events))
+		res_fail = json.loads(result_holder[0])
+		self.assertEqual(res_fail["code"], "IMAGE_GENERATION_FAILED")
+
+	def test_generate_marketing_poster_in_place_edit_sends_base_poster_and_product_without_style_blueprint(self):
+		from aios_v1.lib.marketing_styles import get_poster_style
+
+		schemas = get_tools_schema_for_worker("marketing", "poster-designer", user=self.USER)
+		poster_tool = next(s for s in schemas if s["function"]["name"] == "generate_marketing_poster")
+		params = poster_tool["function"]["parameters"]
+		props = params["properties"]
+		self.assertIn("revision_mode", props)
+		self.assertEqual(props["revision_mode"].get("enum"), ["initial", "in_place_edit", "new_variation"])
+		self.assertNotIn("revision_mode", params.get("required") or [])
+		self.assertIn("base_poster_file_id", props)
+		self.assertNotIn("base_poster_file_id", params.get("required") or [])
+
+		conv, ref_id = self._create_marketing_conv(with_prior_assistant=True)
+		base_poster = save_private_file(f"base_{uuid.uuid4().hex[:6]}.png", _png_bytes((11, 22, 33)), conv.name, self.USER)
+		self._track_url(base_poster["file_url"], base_poster["file_name"])
+		extra_style_ref = save_private_file(f"stref_{uuid.uuid4().hex[:6]}.png", _png_bytes((44, 55, 66)), conv.name, self.USER)
+		self._track_url(extra_style_ref["file_url"], extra_style_ref["file_name"])
+
+		other_user = "_test.mkt.edit.other@example.com"
+		frappe.set_user("Administrator")
+		if not frappe.db.exists("User", other_user):
+			frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": other_user,
+					"first_name": "_Test Edit Other",
+					"enabled": 1,
+					"send_welcome_email": 0,
+					"user_type": "Website User",
+					"aios_status": "Active",
+					"roles": [{"role": "AIOS Client"}],
+				}
+			).insert(ignore_permissions=True)
+		other_conv = frappe.get_doc(
+			{"doctype": "AIOS Conversation", "user": other_user, "branch": "marketing", "title": "Other Edit"}
+		).insert(ignore_permissions=True)
+		frappe.set_user(other_user)
+		other_poster = save_private_file(f"op_{uuid.uuid4().hex[:6]}.png", _png_bytes((99, 10, 10)), other_conv.name, other_user)
+		self._track_url(other_poster["file_url"], other_poster["file_name"])
+
+		try:
+			frappe.set_user(self.USER)
+			ctx = {
+				"user": self.USER,
+				"allowed_company": "_Test Company",
+				"branch": "marketing",
+				"worker_key": "poster-designer",
+				"conversation_id": str(conv.name),
+			}
+
+			dup_base = json.loads(
+				execute_tool(
+					"generate_marketing_poster",
+					json.dumps(
+						{
+							"reference_file_id": ref_id,
+							"base_poster_file_id": ref_id,
+							"revision_mode": "in_place_edit",
+							"design_plan_summary": "Tema edit",
+							"prompt": "Rotate laptop right",
+							"approved_by_user": True,
+						}
+					),
+					context=ctx,
+				)
+			)
+			self.assertEqual(dup_base["code"], "DUPLICATE_REFERENCE_IMAGE")
+
+			denied_base = json.loads(
+				execute_tool(
+					"generate_marketing_poster",
+					json.dumps(
+						{
+							"reference_file_id": ref_id,
+							"base_poster_file_id": other_poster["file_id"],
+							"revision_mode": "in_place_edit",
+							"design_plan_summary": "Tema edit",
+							"prompt": "Rotate laptop right",
+							"approved_by_user": True,
+						}
+					),
+					context=ctx,
+				)
+			)
+			self.assertEqual(denied_base["code"], "FILE_FORBIDDEN")
+
+			with (
+				patch(
+					"aios_v1.lib.marketing_poster_tool.get_image_config",
+					side_effect=frappe.ValidationError("Image Provider belum diisi."),
+				),
+				patch("aios_v1.lib.marketing_poster_tool.log_exception") as mock_log_cfg,
+			):
+				cfg_err = json.loads(
+					execute_tool(
+						"generate_marketing_poster",
+						json.dumps(
+							{
+								"reference_file_id": ref_id,
+								"base_poster_file_id": base_poster["file_id"],
+								"revision_mode": "in_place_edit",
+								"design_plan_summary": "Tema edit",
+								"prompt": "Rotate laptop right",
+								"approved_by_user": True,
+							}
+						),
+						context=ctx,
+					)
+				)
+			self.assertEqual(cfg_err["code"], "IMAGE_CONFIG_INVALID")
+			mock_log_cfg.assert_called_once()
+
+			captured = {}
+
+			def fake_gen(prompt, reference_images=None, aspect_ratio="1:1", size=None):
+				captured["prompt"] = prompt
+				captured["refs"] = list(reference_images or [])
+				return {"bytes": _png_bytes((70, 140, 210)), "mime": "image/png", "provider": "agnes_ai", "model": "m1"}
+
+			tech_style = get_poster_style("futuristic-tech")
+			self.assertIsNotNone(tech_style)
+
+			with (
+				patch("aios_v1.lib.marketing_poster_tool.get_image_config", return_value={"provider": "agnes_ai"}),
+				patch("aios_v1.lib.marketing_poster_tool.generate_image", side_effect=fake_gen),
+				patch(
+					"aios_v1.lib.marketing_poster_tool.verify_poster",
+					return_value={"passed": True, "product_match": True, "label_readable": True, "no_garbled_text": True, "issues": []},
+				),
+			):
+				ok_edit = json.loads(
+					execute_tool(
+						"generate_marketing_poster",
+						json.dumps(
+							{
+								"reference_file_id": ref_id,
+								"base_poster_file_id": base_poster["file_id"],
+								"style_reference_file_id": extra_style_ref["file_id"],
+								"style_key": "futuristic-tech",
+								"revision_mode": "in_place_edit",
+								"design_plan_summary": "Tema: Year-End\nHeadline: \"YEAR-END TECH SALE\"",
+								"prompt": "Rotate only the laptop 3D orientation to face right",
+								"approved_by_user": True,
+								"scene_overrides": {"camera_angle": "Three-quarter right-facing laptop angle"},
+							}
+						),
+						context=ctx,
+					)
+				)
+			self.assertEqual(ok_edit["status"], "created")
+			self._track_url(ok_edit["artifact"]["file_url"], ok_edit["artifact"]["file_name"])
+			self.assertEqual(len(captured["refs"]), 2)
+			self.assertEqual(captured["refs"][0]["file_name"], base_poster["file_name"])
+			self.assertEqual(captured["refs"][1]["file_name"], frappe.db.get_value("File", ref_id, "file_name"))
+			self.assertIn("first image", captured["prompt"])
+			self.assertIn("second image", captured["prompt"])
+			self.assertIn("while keeping all requested text crisp and accurately spelled", captured["prompt"])
+			self.assertIn("Camera Angle: Three-quarter right-facing laptop angle", captured["prompt"])
+			self.assertNotIn(tech_style["layout_pattern"], captured["prompt"])
+			self.assertNotIn(tech_style["lighting"], captured["prompt"])
+
+			# Cloudflare image 0 / image 1 numbering in in_place_edit
+			with (
+				patch("aios_v1.lib.marketing_poster_tool.get_image_config", return_value={"provider": "cloudflare_workers_ai"}),
+				patch("aios_v1.lib.marketing_poster_tool.generate_image", side_effect=fake_gen),
+				patch(
+					"aios_v1.lib.marketing_poster_tool.verify_poster",
+					return_value={"passed": True, "product_match": True, "label_readable": True, "no_garbled_text": True, "issues": []},
+				),
+			):
+				ok_cf = json.loads(
+					execute_tool(
+						"generate_marketing_poster",
+						json.dumps(
+							{
+								"reference_file_id": ref_id,
+								"base_poster_file_id": base_poster["file_id"],
+								"revision_mode": "in_place_edit",
+								"design_plan_summary": "Tema: Year-End",
+								"prompt": "Rotate only the laptop right",
+								"approved_by_user": True,
+							}
+						),
+						context=ctx,
+					)
+				)
+			self.assertEqual(ok_cf["status"], "created")
+			self._track_url(ok_cf["artifact"]["file_url"], ok_cf["artifact"]["file_name"])
+			self.assertIn("image 0", captured["prompt"])
+			self.assertIn("image 1", captured["prompt"])
+
+			# new_variation uses only product reference + style blueprint
+			with (
+				patch("aios_v1.lib.marketing_poster_tool.generate_image", side_effect=fake_gen),
+				patch(
+					"aios_v1.lib.marketing_poster_tool.verify_poster",
+					return_value={"passed": True, "product_match": True, "label_readable": True, "no_garbled_text": True, "issues": []},
+				),
+			):
+				ok_var = json.loads(
+					execute_tool(
+						"generate_marketing_poster",
+						json.dumps(
+							{
+								"reference_file_id": ref_id,
+								"base_poster_file_id": base_poster["file_id"],
+								"style_key": "futuristic-tech",
+								"revision_mode": "new_variation",
+								"design_plan_summary": "Tema: New style",
+								"prompt": "Brand new futuristic stage",
+								"approved_by_user": True,
+							}
+						),
+						context=ctx,
+					)
+				)
+			self.assertEqual(ok_var["status"], "created")
+			self._track_url(ok_var["artifact"]["file_url"], ok_var["artifact"]["file_name"])
+			self.assertEqual(len(captured["refs"]), 1)
+			self.assertIn(tech_style["layout_pattern"], captured["prompt"])
+		finally:
+			frappe.set_user("Administrator")
+			for conv_name in frappe.get_all("AIOS Conversation", filters={"user": other_user}, pluck="name"):
+				frappe.delete_doc("AIOS Conversation", conv_name, ignore_permissions=True, force=True, delete_permanently=True)
+			if frappe.db.exists("User", other_user):
+				frappe.delete_doc("User", other_user, ignore_permissions=True, force=False, delete_permanently=True)
+			frappe.set_user(self.USER)
+
+	def test_poster_designer_workflow_in_place_edit_auto_resolves_latest_generated_poster_and_falls_back_to_initial(self):
+		from aios_v1.lib.marketing_poster_workflow import build_poster_brief_response_format
+
+		schema = build_poster_brief_response_format()["json_schema"]["schema"]
+		self.assertIn("revision_mode", schema["required"])
+		self.assertEqual(schema["properties"]["revision_mode"].get("enum"), ["initial", "in_place_edit", "new_variation"])
+
+		conv, ref_id = self._create_marketing_conv(with_prior_assistant=True)
+		mgr = get_manager("marketing")
+		usage_records: list[dict] = []
+		result_holder: list[str] = []
+		created_ids: list[str] = []
+		captured_gen_refs: list[list[str]] = []
+
+		edit_brief = json.dumps(
+			{
+				"revision_mode": "in_place_edit",
+				"approved_by_user": True,
+				"missing_requirement": None,
+				"design_plan_summary": "1. Tema: Year-End\n2. Headline: \"YEAR-END SALE\"",
+				"prompt": "Keep background identical and rotate laptop right",
+				"aspect_ratio": "1:1",
+				"style_key": "futuristic-tech",
+				"file_name": None,
+				"scene_overrides": {
+					"camera_angle": "Three-quarter right-facing view",
+					"lighting": None,
+					"layout_pattern": None,
+					"product_placement": None,
+					"typography_zone": None,
+					"badge_placement": None,
+					"prompt_guidance": None,
+				},
+			}
+		)
+
+		def fake_gen(prompt, reference_images=None, aspect_ratio="1:1", size=None):
+			captured_gen_refs.append([item["file_name"] for item in (reference_images or [])])
+			return {"bytes": _png_bytes((20, 80, 150)), "mime": "image/png", "provider": "agnes_ai", "model": "m1"}
+
+		# 1. No generated poster yet -> safely falls back to "initial" (1 ref: product photo)
+		with (
+			patch("aios_v1.lib.marketing_poster_workflow.chat_completion", return_value=edit_brief),
+			patch("aios_v1.lib.marketing_poster_tool.generate_image", side_effect=fake_gen),
+			patch(
+				"aios_v1.lib.marketing_poster_tool.verify_poster",
+				return_value={"passed": True, "product_match": True, "label_readable": True, "no_garbled_text": True, "issues": []},
+			),
+		):
+			events_initial = list(
+				mgr._run_subagent(
+					"poster-designer",
+					"Ubah angle laptop ke kanan",
+					{"reference_file_id": ref_id},
+					self.USER,
+					usage_records,
+					result_holder,
+					conversation_id=int(conv.name),
+					created_file_ids=created_ids,
+				)
+			)
+		tool_ev_1 = next(ev for ev in events_initial if ev.get("type") == "trace_subagent_tool")
+		self.assertEqual(tool_ev_1["args"]["revision_mode"], "initial")
+		self.assertNotIn("base_poster_file_id", tool_ev_1["args"])
+		self.assertEqual(len(captured_gen_refs[-1]), 1)
+		art_1 = next(ev for ev in events_initial if ev.get("type") == "artifact_created")
+		self._track_url(art_1["artifact"]["file_url"], art_1["artifact"]["file_name"])
+
+		# Bind generated poster from turn 1 + two newer generated posters to assistant message (just like handle_stream does)
+		from aios_v1.lib.workspace import attach_private_files_to_message
+
+		asst_msg = frappe.get_doc(
+			{
+				"doctype": "AIOS Message",
+				"conversation": str(conv.name),
+				"role": "manager",
+				"worker_key": "manager",
+				"content": "Poster hasil",
+			}
+		).insert(ignore_permissions=True)
+		attach_private_files_to_message(created_ids, asst_msg.name, str(conv.name), self.USER)
+		older_gen = save_private_file(f"gen_older_{uuid.uuid4().hex[:4]}.png", _png_bytes((5, 5, 5)), conv.name, self.USER)
+		newer_gen = save_private_file(f"gen_newer_{uuid.uuid4().hex[:4]}.png", _png_bytes((8, 8, 8)), conv.name, self.USER)
+		for g in (older_gen, newer_gen):
+			self._track_url(g["file_url"], g["file_name"])
+		attach_private_files_to_message([older_gen["file_id"], newer_gen["file_id"]], asst_msg.name, str(conv.name), self.USER)
+
+		# 2. Now generated posters exist -> workflow auto-resolves newest generated poster as base_poster_file_id
+		usage_records.clear()
+		result_holder.clear()
+		with (
+			patch("aios_v1.lib.marketing_poster_workflow.chat_completion", return_value=edit_brief),
+			patch("aios_v1.lib.marketing_poster_tool.get_image_config", return_value={"provider": "agnes_ai"}),
+			patch("aios_v1.lib.marketing_poster_tool.generate_image", side_effect=fake_gen),
+			patch(
+				"aios_v1.lib.marketing_poster_tool.verify_poster",
+				return_value={"passed": True, "product_match": True, "label_readable": True, "no_garbled_text": True, "issues": []},
+			),
+		):
+			events_edit = list(
+				mgr._run_subagent(
+					"poster-designer",
+					"Ubah angle laptop ke kanan dari poster barusan",
+					{},
+					self.USER,
+					usage_records,
+					result_holder,
+					conversation_id=int(conv.name),
+					created_file_ids=created_ids,
+				)
+			)
+		tool_ev_2 = next(ev for ev in events_edit if ev.get("type") == "trace_subagent_tool")
+		self.assertEqual(tool_ev_2["args"]["revision_mode"], "in_place_edit")
+		self.assertEqual(tool_ev_2["args"]["base_poster_file_id"], newer_gen["file_id"])
+		self.assertEqual(tool_ev_2["args"]["reference_file_id"], ref_id)
+		self.assertEqual(len(captured_gen_refs[-1]), 2)
+		self.assertEqual(captured_gen_refs[-1][0], newer_gen["file_name"])
+		art_2 = next(ev for ev in events_edit if ev.get("type") == "artifact_created")
+		self._track_url(art_2["artifact"]["file_url"], art_2["artifact"]["file_name"])
+
+	def test_universal_aspect_ratio_and_actual_ratio_reporting_without_static_enum(self):
+		from aios_v1.lib.marketing_poster_workflow import build_poster_brief_response_format
+
+		schemas = get_tools_schema_for_worker("marketing", "poster-designer", user=self.USER)
+		poster_tool = next(s for s in schemas if s["function"]["name"] == "generate_marketing_poster")
+		tool_ratio_schema = poster_tool["function"]["parameters"]["properties"]["aspect_ratio"]
+		self.assertNotIn("enum", tool_ratio_schema)
+
+		brief_schema = build_poster_brief_response_format()["json_schema"]["schema"]
+		self.assertNotIn("enum", brief_schema["properties"]["aspect_ratio"])
+
+		conv, ref_id = self._create_marketing_conv(with_prior_assistant=True)
+		mgr = get_manager("marketing")
+		usage_records: list[dict] = []
+		result_holder: list[str] = []
+		created_ids: list[str] = []
+
+		brief_json = json.dumps(
+			{
+				"revision_mode": "initial",
+				"approved_by_user": True,
+				"missing_requirement": None,
+				"design_plan_summary": "1. Tema: Natal\n2. Headline: \"Selamat Hari Natal\"",
+				"prompt": "Minimalist Christmas light wood product stage",
+				"aspect_ratio": "4:5",
+				"style_key": "minimalist-clean",
+				"file_name": None,
+				"scene_overrides": {
+					"camera_angle": None,
+					"lighting": None,
+					"layout_pattern": None,
+					"product_placement": None,
+					"typography_zone": None,
+					"badge_placement": "None",
+					"prompt_guidance": None,
+				},
+			}
+		)
+
+		def fake_gen_mapped(prompt, reference_images=None, aspect_ratio="1:1", size=None):
+			return {
+				"bytes": _png_bytes((220, 210, 190)),
+				"mime": "image/png",
+				"provider": "agnes_ai",
+				"model": "agnes-image-2.5-flash",
+				"aspect_ratio": "3:4",
+				"requested_aspect_ratio": aspect_ratio,
+			}
+
+		with (
+			patch("aios_v1.lib.marketing_poster_workflow.chat_completion", return_value=brief_json),
+			patch("aios_v1.lib.marketing_poster_tool.generate_image", side_effect=fake_gen_mapped),
+			patch(
+				"aios_v1.lib.marketing_poster_tool.verify_poster",
+				return_value={"passed": True, "product_match": True, "label_readable": True, "no_garbled_text": True, "issues": []},
+			),
+		):
+			events = list(
+				mgr._run_subagent(
+					"poster-designer",
+					"Buat poster Natal 4:5",
+					{"reference_file_id": ref_id},
+					self.USER,
+					usage_records,
+					result_holder,
+					conversation_id=int(conv.name),
+					created_file_ids=created_ids,
+				)
+			)
+
+		tool_ev = next(ev for ev in events if ev.get("type") == "trace_subagent_tool")
+		self.assertNotIn("scene_overrides", tool_ev["args"])
+		parsed_out = json.loads(result_holder[0])
+		self.assertIn("3:4", parsed_out["summary"])
+		self.assertIn("4:5", parsed_out["summary"])
+		art = next(ev for ev in events if ev.get("type") == "artifact_created")
+		self._track_url(art["artifact"]["file_url"], art["artifact"]["file_name"])
+
+	def test_spatial_recompose_releases_base_poster_keeps_style_and_prioritizes_spatial_header(self):
+		from aios_v1.lib.marketing_poster_workflow import build_poster_brief_response_format
+		from aios_v1.lib.marketing_styles import get_poster_style
+
+		schemas = get_tools_schema_for_worker("marketing", "poster-designer", user=self.USER)
+		poster_tool = next(s for s in schemas if s["function"]["name"] == "generate_marketing_poster")
+		tool_props = poster_tool["function"]["parameters"]["properties"]
+		self.assertIn("spatial_recompose", tool_props)
+		self.assertEqual(tool_props["spatial_recompose"].get("type"), "boolean")
+
+		brief_schema = build_poster_brief_response_format()["json_schema"]["schema"]
+		self.assertIn("spatial_recompose", brief_schema["required"])
+		self.assertEqual(brief_schema["properties"]["spatial_recompose"], {"type": "boolean"})
+
+		conv, ref_id = self._create_marketing_conv(with_prior_assistant=True)
+		prev_gen = save_private_file(f"prev_{uuid.uuid4().hex[:5]}.png", _png_bytes((10, 20, 30)), conv.name, self.USER)
+		self._track_url(prev_gen["file_url"], prev_gen["file_name"])
+		asst_msg = frappe.get_doc(
+			{
+				"doctype": "AIOS Message",
+				"conversation": str(conv.name),
+				"role": "manager",
+				"worker_key": "manager",
+				"content": "Poster lama",
+			}
+		).insert(ignore_permissions=True)
+		from aios_v1.lib.workspace import attach_private_files_to_message
+
+		attach_private_files_to_message([prev_gen["file_id"]], asst_msg.name, str(conv.name), self.USER)
+
+		mgr = get_manager("marketing")
+		usage_records: list[dict] = []
+		result_holder: list[str] = []
+		created_ids: list[str] = []
+		captured_calls: list[dict] = []
+
+		recompose_brief = json.dumps(
+			{
+				"revision_mode": "in_place_edit",
+				"spatial_recompose": True,
+				"approved_by_user": True,
+				"missing_requirement": None,
+				"design_plan_summary": "1. Tema: 12.12\n2. Headline: \"12.12 FREE ONGKIR\"\n4. Konsep: futuristic-tech laptop menghadap ke kanan",
+				"prompt": "Sleek futuristic tech studio with electric blue lighting, laptop oriented facing right",
+				"aspect_ratio": "1:1",
+				"style_key": "futuristic-tech",
+				"file_name": None,
+				"scene_overrides": {
+					"camera_angle": "Three-quarter front-right view rotated so the laptop screen faces right",
+					"lighting": None,
+					"layout_pattern": "Asymmetrical split composition with typography on upper-left and laptop on right",
+					"product_placement": "Anchored in lower-right with open screen facing cleanly towards the right",
+					"typography_zone": None,
+					"badge_placement": None,
+					"prompt_guidance": None,
+				},
+			}
+		)
+
+		def fake_gen(prompt, reference_images=None, aspect_ratio="1:1", size=None):
+			captured_calls.append({"prompt": prompt, "refs": [r["file_name"] for r in (reference_images or [])]})
+			return {"bytes": _png_bytes((40, 100, 200)), "mime": "image/png", "provider": "agnes_ai", "model": "m1"}
+
+		tech_style = get_poster_style("futuristic-tech")
+		with (
+			patch("aios_v1.lib.marketing_poster_workflow.chat_completion", return_value=recompose_brief),
+			patch("aios_v1.lib.marketing_poster_tool.generate_image", side_effect=fake_gen),
+			patch(
+				"aios_v1.lib.marketing_poster_tool.verify_poster",
+				return_value={"passed": True, "product_match": True, "label_readable": True, "no_garbled_text": True, "issues": []},
+			),
+		):
+			events = list(
+				mgr._run_subagent(
+					"poster-designer",
+					"Balik arah hadap laptop ke kanan tanpa mengubah gaya futuristic-tech",
+					{"reference_file_id": ref_id},
+					self.USER,
+					usage_records,
+					result_holder,
+					conversation_id=int(conv.name),
+					created_file_ids=created_ids,
+				)
+			)
+
+		tool_ev = next(ev for ev in events if ev.get("type") == "trace_subagent_tool")
+		self.assertTrue(tool_ev["args"].get("spatial_recompose"))
+		self.assertNotIn("base_poster_file_id", tool_ev["args"])
+		self.assertEqual(tool_ev["args"].get("style_key"), "futuristic-tech")
+		self.assertEqual(len(captured_calls[0]["refs"]), 1)
+		self.assertEqual(captured_calls[0]["refs"][0], frappe.db.get_value("File", ref_id, "file_name"))
+
+		sent_prompt = captured_calls[0]["prompt"]
+		spatial_idx = sent_prompt.find("REQUIRED CAMERA & SPATIAL DIRECTION")
+		preserve_idx = sent_prompt.find("faithful to the reference image")
+		self.assertGreaterEqual(spatial_idx, 0)
+		self.assertGreater(preserve_idx, spatial_idx)
+		self.assertIn(tech_style["lighting"], sent_prompt)
+		art = next(ev for ev in events if ev.get("type") == "artifact_created")
+		self._track_url(art["artifact"]["file_url"], art["artifact"]["file_name"])

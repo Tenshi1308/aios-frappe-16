@@ -20,8 +20,9 @@ VERIFIER_JSON_SCHEMA = {
 		"schema": {
 			"type": "object",
 			"additionalProperties": False,
-			"required": ["passed", "product_match", "label_readable", "no_garbled_text", "issues"],
+			"required": ["spatial_observation", "passed", "product_match", "label_readable", "no_garbled_text", "issues"],
 			"properties": {
+				"spatial_observation": {"type": "string"},
 				"passed": {"type": "boolean"},
 				"product_match": {"type": "boolean"},
 				"label_readable": {"type": "boolean"},
@@ -39,6 +40,10 @@ _VERIFIER_SYSTEM_PROMPT = (
 	"Anda adalah Quality Assurance visual independen untuk poster pemasaran produk. "
 	"Bandingkan Foto 1 (foto produk asli) dengan Foto 2 (poster hasil generate) terhadap Design Plan yang diberikan. "
 	"Periksa secara ketat:\n"
+	"0. spatial_observation (WAJIB ISI PERTAMA): tulis observasi faktual 1 kalimat mengenai Foto 2 — "
+	"sebutkan letak produk pada kanvas (berada di sisi kiri/tengah/kanan), arah hadap aktual bagian depan/layar "
+	"produk (menghadap kiri/depan/kanan), sudut kamera aktual, dan perbandingannya dengan arahan Design Plan. "
+	"Bedakan secara tegas antara 'berada di sisi kanan kanvas' vs 'bagian depan atau layar menghadap ke kanan'.\n"
 	"1. product_match: apakah bentuk, warna, kemasan, dan identitas produk di poster konsisten dengan Foto 1.\n"
 	"2. label_readable: apakah merek/label utama pada kemasan produk asli tetap terbaca wajar tanpa rusak parah.\n"
 	"3. no_garbled_text: apakah poster bebas dari huruf kacau/AI slop. "
@@ -49,12 +54,14 @@ _VERIFIER_SYSTEM_PROMPT = (
 	"teks promosi tambahan sebagai kekurangan; cukup pastikan label asli kemasan tetap rapi dan tidak muncul teks "
 	"promosi acak yang tidak diminta.\n"
 	"4. kesesuaian arahan spesifik Design Plan: periksa apakah instruksi objektif yang diminta (seperti arah "
-	"pencahayaan/bayangan yang jelas diminta, maupun kehadiran teks headline atau badge promo bila tercantum) "
-	"benar-benar tampak pada Foto 2. Fokus pada ketidaksesuaian yang jelas dan objektif; toleransi variasi artistik "
-	"minor selama maksud Design Plan terpenuhi.\n"
+	"pencahayaan/bayangan yang jelas diminta, letak kiri/kanan, arah hadap/orientasi produk bila disebut seperti "
+	"menghadap kiri atau kanan, maupun kehadiran teks headline atau badge promo bila tercantum) benar-benar tampak "
+	"konsisten dengan spatial_observation pada Foto 2. Fokus pada ketidaksesuaian yang jelas dan objektif; toleransi "
+	"variasi artistik minor selama maksud Design Plan terpenuhi.\n"
 	"5. passed: true HANYA jika seluruh syarat di atas terpenuhi; jika headline utama salah eja/kacau "
-	"(no_garbled_text=false) atau arahan spesifik Design Plan jelas terlewat (mis. arah cahaya bertentangan atau "
-	"elemen promo yang diminta hilang), set passed=false dan catat di issues.\n"
+	"(no_garbled_text=false) atau arahan spesifik Design Plan jelas terlewat (mis. arah cahaya bertentangan, letak atau "
+	"arah hadap/orientasi produk berlawanan dari permintaan, atau elemen promo yang diminta hilang), set passed=false "
+	"dan catat di issues.\n"
 	"6. issues: daftar singkat kekurangan konkret jika ada (array kosong jika passed=true)."
 )
 
@@ -69,6 +76,7 @@ def _is_no_text_design_plan(design_plan: str) -> bool:
 
 def _failsafe_result(issue: str) -> dict:
 	return {
+		"spatial_observation": "",
 		"passed": False,
 		"product_match": False,
 		"label_readable": False,
@@ -114,6 +122,7 @@ def _parse_verifier_response(raw_text: str) -> dict | None:
 		issues = ["Poster belum memenuhi standar konsistensi visual atau keterbacaan teks."]
 
 	return {
+		"spatial_observation": str(parsed.get("spatial_observation") or "").strip(),
 		"passed": passed,
 		"product_match": product_match,
 		"label_readable": label_readable,

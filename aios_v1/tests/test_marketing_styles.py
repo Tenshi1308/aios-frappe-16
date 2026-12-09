@@ -106,3 +106,68 @@ class TestMarketingStyles(unittest.TestCase):
 		manager_prompt = format_poster_styles_prompt()
 		for key in EXPECTED_STYLE_KEYS:
 			self.assertIn(key, manager_prompt)
+
+	def test_merge_style_blueprint_overrides_only_valid_non_empty_slots_without_mutating_input(self):
+		from aios_v1.lib.marketing_styles import (
+			OVERRIDABLE_STYLE_FIELDS,
+			get_poster_style,
+			merge_style_blueprint,
+		)
+
+		self.assertEqual(
+			OVERRIDABLE_STYLE_FIELDS,
+			(
+				"camera_angle",
+				"lighting",
+				"layout_pattern",
+				"product_placement",
+				"typography_zone",
+				"badge_placement",
+				"prompt_guidance",
+			),
+		)
+
+		style = get_poster_style("minimalist-clean")
+		self.assertIsNotNone(style)
+		orig_angle = style["camera_angle"]
+		orig_lighting = style["lighting"]
+		orig_layout = style["layout_pattern"]
+		orig_badge = style["badge_placement"]
+
+		merged = merge_style_blueprint(
+			style,
+			{
+				"camera_angle": "  Dynamic 30-degree low angle facing right  ",
+				"lighting": "   ",
+				"layout_pattern": None,
+				"badge_placement": 123,
+				"key": "hijacked-key",
+				"unknown_slot": "ignored",
+			},
+		)
+		self.assertEqual(merged["camera_angle"], "Dynamic 30-degree low angle facing right")
+		self.assertEqual(merged["lighting"], orig_lighting)
+		self.assertEqual(merged["layout_pattern"], orig_layout)
+		self.assertEqual(merged["badge_placement"], orig_badge)
+		self.assertEqual(merged["key"], "minimalist-clean")
+		self.assertNotIn("unknown_slot", merged)
+		self.assertEqual(style["camera_angle"], orig_angle)
+
+		self.assertEqual(merge_style_blueprint(style, None), style)
+		self.assertEqual(
+			merge_style_blueprint({}, {"camera_angle": "Top-down flat lay", "unknown": "x"}),
+			{"camera_angle": "Top-down flat lay"},
+		)
+		# Placeholder literals must never overwrite curated style defaults
+		placeholder_merged = merge_style_blueprint(
+			style,
+			{
+				"badge_placement": "None",
+				"lighting": "N/A",
+				"layout_pattern": "null",
+				"typography_zone": "-",
+			},
+		)
+		self.assertEqual(placeholder_merged["badge_placement"], orig_badge)
+		self.assertEqual(placeholder_merged["lighting"], orig_lighting)
+		self.assertEqual(placeholder_merged["layout_pattern"], orig_layout)

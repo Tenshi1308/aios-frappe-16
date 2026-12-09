@@ -1062,3 +1062,18 @@ class TestMultiModelToolLoopCompatibility(IntegrationTestCase):
         self.assertNotIn("mulai analisis", delta_text)
         self.assertNotIn("mulai analisis", str(self.doc.content or ""))
         mock_log_error.assert_called()
+
+    def test_workspace_artifact_event_skips_error_log_on_managed_failure_payload(self):
+        from aios_v1.managers.base_manager import _workspace_artifact_event
+
+        managed_fail = json.dumps({"success": False, "error": "Rasio aspek tidak didukung", "code": "UNSUPPORTED_ASPECT_RATIO"})
+        with patch("aios_v1.managers.base_manager.log_exception") as mock_log:
+            ev = _workspace_artifact_event("generate_marketing_poster", managed_fail)
+        self.assertIsNone(ev)
+        mock_log.assert_not_called()
+
+        corrupt_created = json.dumps({"status": "created", "artifact": "bukan-dict"})
+        with patch("aios_v1.managers.base_manager.log_exception") as mock_log_bad:
+            ev_bad = _workspace_artifact_event("generate_marketing_poster", corrupt_created)
+        self.assertIsNone(ev_bad)
+        mock_log_bad.assert_called_once()

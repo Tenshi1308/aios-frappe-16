@@ -277,3 +277,83 @@ class TestMarketingVerifier(unittest.TestCase):
 		self.assertIsNotNone(parsed)
 		self.assertFalse(parsed["passed"])
 		self.assertFalse(parsed["no_garbled_text"])
+
+	def test_verifier_prompt_checks_explicit_product_orientation_direction(self):
+		from aios_v1.lib.marketing_verifier import _VERIFIER_SYSTEM_PROMPT, verify_poster
+
+		lowered = _VERIFIER_SYSTEM_PROMPT.lower()
+		self.assertIn("orientasi", lowered)
+		self.assertIn("arah hadap", lowered)
+
+		with (
+			patch(
+				"aios_v1.lib.marketing_verifier.chat_completion",
+				return_value=json.dumps(
+					{
+						"passed": False,
+						"product_match": True,
+						"label_readable": True,
+						"no_garbled_text": True,
+						"issues": ["Laptop masih menghadap kiri, belum menghadap kanan sesuai Design Plan"],
+					}
+				),
+			),
+			patch("aios_v1.lib.marketing_verifier.record_token_usage"),
+		):
+			result = verify_poster(
+				b"ref",
+				"image/png",
+				b"gen",
+				"image/png",
+				"Penyesuaian: laptop menghadap ke kanan",
+				user="client@example.com",
+			)
+
+		self.assertFalse(result["passed"])
+		self.assertIn("kanan", result["issues"][0])
+
+	def test_verifier_schema_requires_spatial_observation_before_passed_and_distinguishes_side_vs_facing(self):
+		from aios_v1.lib.marketing_verifier import (
+			_VERIFIER_SYSTEM_PROMPT,
+			VERIFIER_JSON_SCHEMA,
+			verify_poster,
+		)
+
+		schema = VERIFIER_JSON_SCHEMA["json_schema"]["schema"]
+		required_fields = schema["required"]
+		self.assertIn("spatial_observation", required_fields)
+		self.assertLess(
+			required_fields.index("spatial_observation"),
+			required_fields.index("passed"),
+		)
+		self.assertEqual(schema["properties"]["spatial_observation"], {"type": "string"})
+		self.assertIn("spatial_observation", _VERIFIER_SYSTEM_PROMPT)
+		self.assertIn("berada di sisi", _VERIFIER_SYSTEM_PROMPT.lower())
+
+		obs_text = "Laptop berada di sisi kanan kanvas namun layar menghadap kiri, berlawanan dengan permintaan Design Plan."
+		with (
+			patch(
+				"aios_v1.lib.marketing_verifier.chat_completion",
+				return_value=json.dumps(
+					{
+						"spatial_observation": obs_text,
+						"passed": False,
+						"product_match": True,
+						"label_readable": True,
+						"no_garbled_text": True,
+						"issues": ["Layar laptop masih menghadap kiri"],
+					}
+				),
+			),
+			patch("aios_v1.lib.marketing_verifier.record_token_usage"),
+		):
+			res = verify_poster(
+				b"ref",
+				"image/png",
+				b"gen",
+				"image/png",
+				"Tema 12.12\nKonsep: laptop menghadap ke kanan",
+				user="client@example.com",
+			)
+		self.assertFalse(res["passed"])
+		self.assertEqual(res.get("spatial_observation"), obs_text)

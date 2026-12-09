@@ -186,6 +186,56 @@ def sanitize_guest_internal_leaks(text: str) -> str:
     for pattern, repl in _GUEST_INTERNAL_TERM_REPLACEMENTS:
         cleaned = pattern.sub(repl, cleaned)
     return re.sub(r"[ \t]{2,}", " ", cleaned)
+
+
+_MARKETING_MD_IMAGE_INLINE_RE = re.compile(r"!\[[^\n\]]*\]\([^\n)]*\)")
+_MARKETING_MD_IMAGE_REF_RE = re.compile(r"!\[[^\n\]]*\]\[[^\n\]]*\]")
+_MARKETING_MD_IMAGE_LABEL_COMPLETE_LINE_RE = re.compile(r"(?im)^[ \t]*!(?:poster|gambar|image)\b[^\n]*\n")
+_MARKETING_MD_IMAGE_LABEL_ANY_LINE_RE = re.compile(r"(?im)^[ \t]*!(?:poster|gambar|image)\b[^\n]*$")
+_MARKETING_MD_IMAGE_UNCLOSED_LINE_RE = re.compile(r"!\[[^\n\]]*(?:\]\([^\n)]*)?$", re.MULTILINE)
+_MARKETING_FILE_TOKEN_COMPLETE_RE = re.compile(r"(?i)\[(?:file-api|file_id)\b[^\n\]]*\]")
+_MARKETING_FILE_TOKEN_UNCLOSED_RE = re.compile(r"(?i)\[(?:file-api|file_id)\b[^\n\]]*$", re.MULTILINE)
+_MARKETING_IMAGE_HOLD_RE = re.compile(r"(?i)(?:!\[|!(?:poster|gambar|image)\b|\[(?:file-api|file_id)\b)")
+_MARKETING_MAX_IMAGE_HOLDBACK = 512
+
+
+def sanitize_marketing_markdown_images(
+    text: str,
+    *,
+    finalize: bool = True,
+    strip_edges: bool = True,
+) -> str:
+    """Bersihkan sintaks/fragmen Markdown gambar dari keluaran cabang marketing tanpa merusak kurung siku bisnis."""
+    if not text:
+        return ""
+    cleaned = str(text)
+    cleaned = _MARKETING_MD_IMAGE_INLINE_RE.sub("", cleaned)
+    cleaned = _MARKETING_MD_IMAGE_REF_RE.sub("", cleaned)
+    cleaned = _MARKETING_FILE_TOKEN_COMPLETE_RE.sub("", cleaned)
+    cleaned = _MARKETING_MD_IMAGE_LABEL_COMPLETE_LINE_RE.sub("", cleaned)
+    if finalize:
+        cleaned = _MARKETING_MD_IMAGE_LABEL_ANY_LINE_RE.sub("", cleaned)
+        cleaned = _MARKETING_MD_IMAGE_UNCLOSED_LINE_RE.sub("", cleaned)
+        cleaned = _MARKETING_FILE_TOKEN_UNCLOSED_RE.sub("", cleaned)
+    cleaned = re.sub(r"[ \t]+\n", "\n", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    if finalize and strip_edges:
+        cleaned = cleaned.strip("\n")
+    return cleaned
+
+
+def _marketing_holdback_size(buf: str, min_holdback: int) -> int:
+    """Perluas holdback SSE sementara bila ada awalan gambar Markdown yang belum lengkap."""
+    match = _MARKETING_IMAGE_HOLD_RE.search(buf)
+    if not match:
+        return min_holdback
+    idx = match.start()
+    while idx > 0 and buf[idx - 1] in (" ", "\t", "\n"):
+        idx -= 1
+    needed = len(buf) - idx
+    if needed <= _MARKETING_MAX_IMAGE_HOLDBACK:
+        return max(min_holdback, needed)
+    return min_holdback
 _PROMPT_STRUCTURE_TERMS = (
     "identitas & peran",
     "aturan identitas",
@@ -333,11 +383,12 @@ def _workspace_artifact_event(tool_name, result_json):
     except (TypeError, ValueError) as exc:
         log_exception("AIOS Workspace Artifact Event", exc=exc)
         return None
-    if (
-        not isinstance(payload, dict)
-        or payload.get("status") != "created"
-        or not isinstance(payload.get("artifact"), dict)
-    ):
+    if not isinstance(payload, dict):
+        log_exception("AIOS Workspace Artifact Event", context="payload artefak file tidak valid")
+        return None
+    if payload.get("success") is False:
+        return None
+    if payload.get("status") != "created" or not isinstance(payload.get("artifact"), dict):
         log_exception("AIOS Workspace Artifact Event", context="payload artefak file tidak valid")
         return None
     return file_artifact(payload["artifact"])
@@ -929,6 +980,22 @@ class BaseManager:
         yield trace_subagent_prompt(branch, worker_key, role_summary, task_instruction)
         try:
             prompt = self.build_system_prompt(worker_def, user)
+            if branch == "marketing" and worker_key == "poster-designer":
+                from aios_v1.lib.marketing_poster_workflow import run_poster_designer_workflow
+
+                yield from run_poster_designer_workflow(
+                    worker_system_prompt=prompt,
+                    task_instruction=task_instruction,
+                    context_data=context_data,
+                    user=user,
+                    usage_records=usage_records,
+                    result_holder=result_holder,
+                    conversation_id=conversation_id,
+                    created_file_ids=created_file_ids,
+                    started_monotonic=started,
+                    artifact_event_fn=_workspace_artifact_event,
+                )
+                return
             schemas = get_tools_schema_for_worker(branch, worker_key, user=user)
         except Exception as exc:
             log_exception("AIOS Sub-agent Prompt", exc=exc)
@@ -1374,6 +1441,17 @@ class BaseManager:
             pending_buf = ""
             leak_blocked = False
             is_guest_stream = (user == "Guest")
+            is_marketing_stream = (self.branch.get("key") == "marketing")
+
+            def _sanitize_stream_text(text: str, *, finalize: bool, strip_edges: bool) -> str:
+                out = sanitize_guest_internal_leaks(text) if is_guest_stream else text
+                if is_marketing_stream:
+                    out = sanitize_marketing_markdown_images(
+                        out,
+                        finalize=finalize,
+                        strip_edges=strip_edges,
+                    )
+                return out
 
             active_tools = tool_schemas if use_tools else None
             for item in chat_stream(llm_messages, usage=turn_usage, tools=active_tools, tool_calls=turn_tool_calls):
@@ -1398,11 +1476,19 @@ class BaseManager:
                 if buffer_full:
                     continue
                 pending_buf += delta
-                if is_guest_stream:
-                    pending_buf = sanitize_guest_internal_leaks(pending_buf) if len(pending_buf) > holdback else pending_buf
-                if len(pending_buf) > holdback:
-                    safe_chunk = pending_buf[:-holdback]
-                    pending_buf = pending_buf[-holdback:]
+                effective_holdback = holdback
+                if is_marketing_stream:
+                    pending_buf = sanitize_marketing_markdown_images(
+                        pending_buf,
+                        finalize=False,
+                        strip_edges=False,
+                    )
+                    effective_holdback = _marketing_holdback_size(pending_buf, holdback)
+                if is_guest_stream and len(pending_buf) > effective_holdback:
+                    pending_buf = sanitize_guest_internal_leaks(pending_buf)
+                if len(pending_buf) > effective_holdback:
+                    safe_chunk = pending_buf[:-effective_holdback]
+                    pending_buf = pending_buf[-effective_holdback:]
                     full_reply += safe_chunk
                     yield f"data: {json.dumps({'type': 'delta', 'text': safe_chunk})}\n\n"
 
@@ -1414,13 +1500,19 @@ class BaseManager:
                     full_reply = _SAFE_PROMPT_REFUSAL
                     yield f"data: {json.dumps({'type': 'delta', 'text': _SAFE_PROMPT_REFUSAL})}\n\n"
                 elif buffer_full and turn_buf:
-                    out_buf = sanitize_guest_internal_leaks(turn_buf) if is_guest_stream else turn_buf
-                    full_reply += out_buf
-                    yield f"data: {json.dumps({'type': 'delta', 'text': out_buf})}\n\n"
+                    out_buf = _sanitize_stream_text(turn_buf, finalize=True, strip_edges=not bool(full_reply))
+                    if is_marketing_stream:
+                        out_buf = out_buf.rstrip("\n") if full_reply else out_buf.strip("\n")
+                    if out_buf:
+                        full_reply += out_buf
+                        yield f"data: {json.dumps({'type': 'delta', 'text': out_buf})}\n\n"
                 elif pending_buf:
-                    out_buf = sanitize_guest_internal_leaks(pending_buf) if is_guest_stream else pending_buf
-                    full_reply += out_buf
-                    yield f"data: {json.dumps({'type': 'delta', 'text': out_buf})}\n\n"
+                    out_buf = _sanitize_stream_text(pending_buf, finalize=True, strip_edges=not bool(full_reply))
+                    if is_marketing_stream:
+                        out_buf = out_buf.rstrip("\n") if full_reply else out_buf.strip("\n")
+                    if out_buf:
+                        full_reply += out_buf
+                        yield f"data: {json.dumps({'type': 'delta', 'text': out_buf})}\n\n"
 
             failed = failed or bool(turn_usage.get("failed"))
             # Reset per turn: `length` pada turn tool-call tidak boleh membocor

@@ -10,9 +10,12 @@ from aios_v1.lib.branch_activation import is_branch_active
 from aios_v1.lib.error_utils import log_exception, safe_error
 from aios_v1.lib.image_client import ImageGenerationError, generate_image, get_image_config
 from aios_v1.lib.marketing_styles import (
+	OVERRIDABLE_STYLE_FIELDS,
 	format_style_blueprint_prompt,
 	get_poster_style,
+	is_empty_override_value,
 	list_poster_style_keys,
+	merge_style_blueprint,
 )
 from aios_v1.lib.marketing_verifier import _is_no_text_design_plan, verify_poster
 from aios_v1.lib.tool_registry import ai_tool, get_tool_context
@@ -30,6 +33,68 @@ _MIME_TO_EXT = {
 	"image/jpeg": "jpg",
 	"image/webp": "webp",
 }
+
+_REVISION_MODES = ("initial", "in_place_edit", "new_variation")
+_SPATIAL_OVERRIDE_FIELDS = ("camera_angle", "product_placement", "layout_pattern")
+
+_SCENE_OVERRIDE_DESCRIPTIONS = {
+	"camera_angle": "Sudut kamera, perspektif, rotasi hadap, atau panjang lensa (mis. low-angle 35mm facing right)",
+	"lighting": "Arah dan karakter pencahayaan studio atau cahaya alami (mis. dramatic warm sunset rim light)",
+	"layout_pattern": "Struktur komposisi latar dan panggung visual",
+	"product_placement": "Posisi, orientasi, atau penempatan produk di panggung adegan",
+	"typography_zone": "Area ruang negatif dan perlakuan tipografi headline",
+	"badge_placement": "Penempatan dan gaya aksen subteks atau info promo datar",
+	"prompt_guidance": "Arahan gaya eksekusi tambahan yang menggantikan default gaya",
+}
+
+
+def _build_spatial_direction_block(scene_overrides: dict | None) -> str:
+	"""Extract concrete target spatial/camera lines from non-empty `scene_overrides`."""
+	if not isinstance(scene_overrides, dict):
+		return ""
+	lines: list[str] = []
+	for field in _SPATIAL_OVERRIDE_FIELDS:
+		val = scene_overrides.get(field)
+		if isinstance(val, str) and not is_empty_override_value(val):
+			lines.append(f"- {field.replace('_', ' ').title()}: {val.strip()}")
+	return "\n".join(lines)
+
+
+def _product_preservation_clause(source_label: str, *, spatial_active: bool = False) -> str:
+	"""Build shared product preservation phrasing with optional spatial re-orientation priority."""
+	if spatial_active:
+		return (
+			f"Keep only the physical product identity, proportions, materials, packaging colors, and brand markings "
+			f"faithful to {source_label} as the hero subject"
+		)
+	return (
+		f"Preserve the exact product identity, form factor, packaging colors, and brand label from {source_label} "
+		"as the hero subject, adapting camera angle and 3D product orientation only when explicitly requested in the scene direction"
+	)
+
+
+def _prepend_spatial_header(opening_block: str, spatial_block: str, spatial_active: bool) -> str:
+	"""Place target camera/spatial transform FIRST when spatial re-composition is requested."""
+	if not spatial_active:
+		return opening_block
+	header = (
+		"REQUIRED CAMERA & SPATIAL DIRECTION (render the scene strictly with this target framing and 3D object "
+		"orientation, re-orienting or repositioning the product cleanly regardless of its original angle in the photo):"
+	)
+	detail = spatial_block or "- Follow the explicit target object placement, facing direction, and camera angle below."
+	return f"{header}\n{detail}\n\n{opening_block}"
+
+
+def _multi_ref_labels_or_error() -> tuple[tuple[str, str] | None, dict | None]:
+	"""Resolve provider-specific 2-image labels with fail-closed image config handling."""
+	try:
+		provider = str(get_image_config().get("provider") or "").strip().lower()
+	except Exception as exc:
+		log_exception("AIOS Marketing Image Config", exc=exc)
+		return None, safe_error("Konfigurasi layanan gambar belum lengkap.", "IMAGE_CONFIG_INVALID")
+	if provider == "cloudflare_workers_ai":
+		return ("image 0", "image 1"), None
+	return ("first image", "second image"), None
 
 
 def _has_prior_assistant_reply(conversation_id: str) -> bool:
@@ -85,8 +150,7 @@ def _safe_poster_filename(file_name: str | None, ext: str) -> str:
 		},
 		"aspect_ratio": {
 			"type": "string",
-			"enum": ["1:1", "4:5", "9:16", "16:9"],
-			"description": "Rasio aspek poster (default: 1:1)",
+			"description": "Rasio aspek poster format W:H (mis. 1:1, 3:4, 4:5, 9:16, 16:9; default: 1:1)",
 			"required": False,
 		},
 		"style_key": {
@@ -104,6 +168,34 @@ def _safe_poster_filename(file_name: str | None, ext: str) -> str:
 			"description": "Nama file poster keluaran opsional tanpa path",
 			"required": False,
 		},
+		"revision_mode": {
+			"type": "string",
+			"enum": list(_REVISION_MODES),
+			"description": "Mode pembuatan: 'initial' (awal), 'in_place_edit' (edit terarah pada poster terakhir), atau 'new_variation' (variasi/gaya baru)",
+			"required": False,
+		},
+		"base_poster_file_id": {
+			"type": "string",
+			"description": "ID Private File poster terakhir sebagai dasar edit untuk mode 'in_place_edit' (opsional)",
+			"required": False,
+		},
+		"spatial_recompose": {
+			"type": "boolean",
+			"description": "True bila meminta ubah posisi produk, balik arah hadap/orientasi, rotasi, atau sudut kamera baru (default: false)",
+			"required": False,
+		},
+		"scene_overrides": {
+			"type": "object",
+			"description": (
+				"Penyesuaian opsional atas slot blueprint gaya default saat client meminta perubahan sudut kamera/rotasi, "
+				"pencahayaan, latar/layout, posisi produk, atau tipografi."
+			),
+			"required": False,
+			"properties": {
+				field: {"type": ["string", "null"], "description": _SCENE_OVERRIDE_DESCRIPTIONS[field]}
+				for field in OVERRIDABLE_STYLE_FIELDS
+			},
+		},
 	},
 )
 def generate_marketing_poster(
@@ -115,6 +207,10 @@ def generate_marketing_poster(
 	style_key: str | None = None,
 	style_reference_file_id: str | None = None,
 	file_name: str | None = None,
+	scene_overrides: dict | None = None,
+	revision_mode: str = "initial",
+	base_poster_file_id: str | None = None,
+	spatial_recompose: bool = False,
 ) -> dict:
 	if not is_branch_active("marketing"):
 		return safe_error("Cabang Marketing belum diaktifkan untuk client ini.", "BRANCH_DISABLED")
@@ -154,8 +250,22 @@ def generate_marketing_poster(
 	clean_ref_id = str(reference_file_id or "").strip()
 	clean_style_ref_id = str(style_reference_file_id or "").strip()
 	clean_style_key = str(style_key or "").strip()
+	clean_mode = str(revision_mode or "initial").strip().lower() or "initial"
+	if clean_mode not in _REVISION_MODES:
+		clean_mode = "initial"
+	clean_base_poster_id = str(base_poster_file_id or "").strip()
+	spatial_block = _build_spatial_direction_block(scene_overrides)
+	spatial_active = bool(spatial_recompose) or bool(spatial_block)
+	in_place_active = clean_mode == "in_place_edit" and bool(clean_base_poster_id) and not bool(spatial_recompose)
 
-	if clean_style_ref_id and clean_style_ref_id == clean_ref_id:
+	if in_place_active:
+		if clean_base_poster_id == clean_ref_id:
+			return safe_error(
+				"Poster dasar revisi dan foto referensi produk tidak boleh menggunakan file yang sama.",
+				"DUPLICATE_REFERENCE_IMAGE",
+			)
+		clean_style_ref_id = ""
+	elif clean_style_ref_id and clean_style_ref_id == clean_ref_id:
 		return safe_error(
 			"Foto referensi produk dan foto referensi gaya tidak boleh menggunakan file yang sama.",
 			"DUPLICATE_REFERENCE_IMAGE",
@@ -167,9 +277,16 @@ def generate_marketing_poster(
 		log_exception("AIOS Marketing Reference Read", exc=exc, context=exc.code)
 		return safe_error(exc.message, exc.code)
 
+	base_poster: dict | None = None
 	style_ref: dict | None = None
 	selected_style: dict | None = None
-	if clean_style_ref_id:
+	if in_place_active:
+		try:
+			base_poster = read_private_file_bytes(clean_base_poster_id, conversation_id, user_id)
+		except WorkspaceError as exc:
+			log_exception("AIOS Marketing Base Poster Read", exc=exc, context=exc.code)
+			return safe_error(exc.message, exc.code)
+	elif clean_style_ref_id:
 		try:
 			style_ref = read_private_file_bytes(clean_style_ref_id, conversation_id, user_id)
 		except WorkspaceError as exc:
@@ -192,7 +309,33 @@ def generate_marketing_poster(
 	resolved_ratio = str(aspect_ratio or "1:1").strip() or "1:1"
 	ref_images = [{"bytes": ref["bytes"], "mime": ref["mime"], "file_name": ref["file_name"]}]
 	base_prompt = clean_prompt
-	if style_ref is not None:
+	include_text_zones = not _is_no_text_design_plan(clean_plan)
+	if base_poster is not None:
+		labels, cfg_err = _multi_ref_labels_or_error()
+		if cfg_err is not None or labels is None:
+			return cfg_err or safe_error("Konfigurasi layanan gambar belum lengkap.", "IMAGE_CONFIG_INVALID")
+		base_label, prod_label = labels
+		ref_images = [
+			{"bytes": base_poster["bytes"], "mime": base_poster["mime"], "file_name": base_poster["file_name"]},
+			{"bytes": ref["bytes"], "mime": ref["mime"], "file_name": ref["file_name"]},
+		]
+		opening_block = _prepend_spatial_header(
+			f"Edit the {base_label}: preserve the existing background environment, studio lighting, layout composition, "
+			f"and typography style from {base_label}, keeping the product identity, color, and brand label consistent with {prod_label} "
+			"(adapting camera angle and 3D product orientation only when explicitly requested in the scene direction), "
+			f"while keeping all requested text crisp and accurately spelled, cleanly adapted to {resolved_ratio} framing.",
+			spatial_block,
+			spatial_active,
+		)
+		prompt_sections = [opening_block, clean_prompt]
+		override_blueprint = format_style_blueprint_prompt(
+			merge_style_blueprint({}, scene_overrides),
+			include_text_zones=include_text_zones,
+		)
+		if override_blueprint:
+			prompt_sections.append(override_blueprint)
+		base_prompt = "\n\n".join(prompt_sections)
+	elif style_ref is not None:
 		ref_images.append(
 			{
 				"bytes": style_ref["bytes"],
@@ -200,33 +343,55 @@ def generate_marketing_poster(
 				"file_name": style_ref["file_name"],
 			}
 		)
-		try:
-			provider = str(get_image_config().get("provider") or "").strip().lower()
-		except Exception as exc:
-			log_exception("AIOS Marketing Image Config", exc=exc)
-			return safe_error("Konfigurasi layanan gambar belum lengkap.", "IMAGE_CONFIG_INVALID")
-		if provider == "cloudflare_workers_ai":
-			prod_label, style_label = "image 0", "image 1"
-		else:
-			prod_label, style_label = "first image", "second image"
-		opening_block = (
-			f"Preserve the exact product, shape, packaging colors, and brand label from {prod_label} as the hero subject. "
+		labels, cfg_err = _multi_ref_labels_or_error()
+		if cfg_err is not None or labels is None:
+			return cfg_err or safe_error("Konfigurasi layanan gambar belum lengkap.", "IMAGE_CONFIG_INVALID")
+		prod_label, style_label = labels
+		opening_block = _prepend_spatial_header(
+			f"{_product_preservation_clause(prod_label, spatial_active=spatial_active)}. "
 			f"Adopt the lighting mood, studio atmosphere, and composition structure from {style_label}, "
-			f"naturally adapted to {resolved_ratio} framing."
-		)
-		base_prompt = "\n\n".join([opening_block, clean_prompt])
-	elif selected_style is not None:
-		opening_block = (
-			"Preserve the exact product, shape, packaging colors, and brand label from the reference image as the hero subject, "
-			f"naturally composed into a fresh {resolved_ratio} commercial scene."
+			f"naturally adapted to {resolved_ratio} framing.",
+			spatial_block,
+			spatial_active,
 		)
 		prompt_sections = [opening_block, clean_prompt]
+		override_blueprint = format_style_blueprint_prompt(
+			merge_style_blueprint({}, scene_overrides),
+			include_text_zones=include_text_zones,
+		)
+		if override_blueprint:
+			prompt_sections.append(override_blueprint)
+		base_prompt = "\n\n".join(prompt_sections)
+	elif selected_style is not None:
+		opening_block = _prepend_spatial_header(
+			f"{_product_preservation_clause('the reference image', spatial_active=spatial_active)}, "
+			f"naturally composed into a fresh {resolved_ratio} commercial scene.",
+			spatial_block,
+			spatial_active,
+		)
+		prompt_sections = [opening_block, clean_prompt]
+		merged_style = merge_style_blueprint(selected_style, scene_overrides)
 		blueprint_block = format_style_blueprint_prompt(
-			selected_style,
-			include_text_zones=not _is_no_text_design_plan(clean_plan),
+			merged_style,
+			include_text_zones=include_text_zones,
 		)
 		if blueprint_block:
 			prompt_sections.append(blueprint_block)
+		base_prompt = "\n\n".join(prompt_sections)
+	else:
+		opening_block = _prepend_spatial_header(
+			f"{_product_preservation_clause('the reference image', spatial_active=spatial_active)}, "
+			f"naturally composed into a fresh {resolved_ratio} commercial scene.",
+			spatial_block,
+			spatial_active,
+		)
+		prompt_sections = [opening_block, clean_prompt] if spatial_active else [clean_prompt]
+		override_blueprint = format_style_blueprint_prompt(
+			merge_style_blueprint({}, scene_overrides),
+			include_text_zones=include_text_zones,
+		)
+		if override_blueprint:
+			prompt_sections.append(override_blueprint)
 		base_prompt = "\n\n".join(prompt_sections)
 
 	best_candidate: dict | None = None
@@ -310,6 +475,8 @@ def generate_marketing_poster(
 		"size": saved["file_size"],
 		"conversation_id": str(conversation_id),
 	}
+	actual_ratio = str(best_candidate.get("aspect_ratio") or resolved_ratio).strip() or resolved_ratio
+	requested_ratio = str(best_candidate.get("requested_aspect_ratio") or resolved_ratio).strip() or resolved_ratio
 	return {
 		"status": "created",
 		"file_id": saved["file_id"],
@@ -317,6 +484,8 @@ def generate_marketing_poster(
 		"format": saved["format"],
 		"provider": best_candidate.get("provider", ""),
 		"model": best_candidate.get("model", ""),
+		"aspect_ratio": actual_ratio,
+		"requested_aspect_ratio": requested_ratio,
 		"attempts": attempts,
 		"verification_passed": bool(best_verification.get("passed")),
 		"verification_issues": list(best_verification.get("issues") or []),

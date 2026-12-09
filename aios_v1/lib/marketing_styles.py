@@ -26,6 +26,26 @@ REQUIRED_STYLE_FIELDS = (
 	"prompt_guidance",
 )
 
+OVERRIDABLE_STYLE_FIELDS = (
+	"camera_angle",
+	"lighting",
+	"layout_pattern",
+	"product_placement",
+	"typography_zone",
+	"badge_placement",
+	"prompt_guidance",
+)
+
+_IGNORED_OVERRIDE_LITERALS = frozenset({"none", "null", "n/a", "na", "-", "--", "kosong", "tidak ada"})
+
+
+def is_empty_override_value(value) -> bool:
+	"""Return True when `scene_overrides` value is blank or a placeholder literal like `None` or `N/A`."""
+	if not isinstance(value, str):
+		return True
+	cleaned = value.strip()
+	return not cleaned or cleaned.lower() in _IGNORED_OVERRIDE_LITERALS
+
 
 def list_poster_styles() -> list[dict]:
 	"""Load and validate all poster styles dynamically from `styles.json`."""
@@ -91,6 +111,18 @@ def format_poster_styles_prompt() -> str:
 			f"- {item['key']} ({item['label']}): tujuan={item['goal']}; cocok={item['best_for']}; hindari={item['avoid_when']}"
 		)
 	return "\n".join(lines)
+
+
+def merge_style_blueprint(style: dict | None, overrides: dict | None) -> dict:
+	"""Return a shallow copy of `style` with non-empty, non-placeholder `OVERRIDABLE_STYLE_FIELDS` applied."""
+	merged = dict(style) if isinstance(style, dict) else {}
+	if not isinstance(overrides, dict):
+		return merged
+	for field, value in overrides.items():
+		if field not in OVERRIDABLE_STYLE_FIELDS or is_empty_override_value(value):
+			continue
+		merged[field] = value.strip()
+	return merged
 
 
 def format_style_blueprint_prompt(style: dict, *, include_text_zones: bool = True) -> str:

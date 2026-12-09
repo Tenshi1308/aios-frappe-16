@@ -285,3 +285,185 @@ class TestImageClientAdapters(unittest.TestCase):
 				with self.assertRaises(ImageGenerationError) as err_ctx:
 					generate_image(prompt="Poster", size=bad_size)
 				self.assertEqual(err_ctx.exception.code, "INVALID_IMAGE_SIZE")
+
+	def test_universal_ratio_mathematical_calculation_and_invalid_ratio_rejected(self):
+		from aios_v1.lib.image_client import ImageGenerationError, generate_image
+
+		out_bytes = _png_bytes(64, 64)
+		mock_res = MagicMock()
+		mock_res.ok = True
+		mock_res.headers = {"Content-Type": "image/png"}
+		mock_res.content = out_bytes
+
+		setting = _fake_setting(
+			image_provider="cloudflare_workers_ai",
+			image_base_url="https://api.cloudflare.com/client/v4",
+			image_model="@cf/black-forest-labs/flux-2-klein-4b",
+			image_api_key="cf-secret-token-xyz",
+			image_account_id="acct-12345",
+		)
+		with (
+			patch("aios_v1.lib.image_client.frappe.get_single", return_value=setting),
+			patch("aios_v1.lib.image_client.requests.post", return_value=mock_res) as mock_post,
+		):
+			result = generate_image(prompt="Clean ultrawide banner", reference_images=[], aspect_ratio="21:9")
+
+		files_sent = mock_post.call_args.kwargs["files"]
+		width_sent = int(files_sent["width"][1])
+		height_sent = int(files_sent["height"][1])
+		self.assertEqual(width_sent % 16, 0)
+		self.assertEqual(height_sent % 16, 0)
+		self.assertAlmostEqual(width_sent / height_sent, 21 / 9, delta=0.15)
+		self.assertEqual(result.get("aspect_ratio"), "21:9")
+
+		with patch("aios_v1.lib.image_client.frappe.get_single", return_value=setting):
+			with self.assertRaises(ImageGenerationError) as bad_ctx:
+				generate_image(prompt="Poster", aspect_ratio="portrait-besar")
+		self.assertEqual(bad_ctx.exception.code, "INVALID_ASPECT_RATIO")
+
+	def test_agnes_http_400_self_discovers_ratios_caches_and_retries_nearest(self):
+		from aios_v1.lib.image_client import generate_image
+
+		cache_store: dict[str, str] = {}
+		fake_cache = MagicMock()
+		fake_cache.get_value.side_effect = lambda key: cache_store.get(key)
+		fake_cache.set_value.side_effect = lambda key, val, expires_in_sec=None: cache_store.__setitem__(key, val)
+
+		out_bytes = _png_bytes(48, 64)
+		out_b64 = base64.b64encode(out_bytes).decode("ascii")
+
+		err_res = MagicMock()
+		err_res.ok = False
+		err_res.status_code = 400
+		err_res.text = (
+			'{"error":{"message":"Invalid aspect_ratio \'4:5\': must be one of: '
+			'1:1, 3:4, 4:3, 16:9, 9:16, 2:3, 3:2, 21:9"}}'
+		)
+		ok_res = MagicMock()
+		ok_res.ok = True
+		ok_res.headers = {"Content-Type": "application/json"}
+		ok_res.json.return_value = {"data": [{"b64_json": out_b64}]}
+
+		setting = _fake_setting(
+			image_provider="agnes_ai",
+			image_base_url="https://img.example.invalid",
+			image_model="agnes-image-2.5-flash",
+			image_api_key="agnes-secret-key-001",
+		)
+		with (
+			patch("aios_v1.lib.image_client.frappe.get_single", return_value=setting),
+			patch("aios_v1.lib.image_client.frappe.cache", return_value=fake_cache),
+			patch("aios_v1.lib.image_client.log_exception"),
+			patch("aios_v1.lib.image_client.requests.post", side_effect=[err_res, ok_res]) as mock_post,
+		):
+			first_result = generate_image(prompt="Poster Natal", aspect_ratio="4:5")
+
+		self.assertEqual(mock_post.call_count, 2)
+		self.assertEqual(mock_post.call_args_list[0].kwargs["json"]["aspect_ratio"], "4:5")
+		self.assertEqual(mock_post.call_args_list[1].kwargs["json"]["aspect_ratio"], "3:4")
+		self.assertEqual(first_result.get("aspect_ratio"), "3:4")
+		self.assertEqual(first_result.get("requested_aspect_ratio"), "4:5")
+		self.assertEqual(len(cache_store), 1)
+
+		# Next call uses discovered Redis cache up front without hitting HTTP 400 first
+		ok_res_cached = MagicMock()
+		ok_res_cached.ok = True
+		ok_res_cached.headers = {"Content-Type": "application/json"}
+		ok_res_cached.json.return_value = {"data": [{"b64_json": out_b64}]}
+		with (
+			patch("aios_v1.lib.image_client.frappe.get_single", return_value=setting),
+			patch("aios_v1.lib.image_client.frappe.cache", return_value=fake_cache),
+			patch("aios_v1.lib.image_client.requests.post", return_value=ok_res_cached) as mock_post_2,
+		):
+			second_result = generate_image(prompt="Poster Natal 2", aspect_ratio="4:5")
+
+		self.assertEqual(mock_post_2.call_count, 1)
+		self.assertEqual(mock_post_2.call_args.kwargs["json"]["aspect_ratio"], "3:4")
+		self.assertEqual(second_result.get("aspect_ratio"), "3:4")
+
+	def test_http_errors_are_classified_actionably_for_ai_without_leaking_secrets(self):
+		from aios_v1.lib.image_client import ImageGenerationError, generate_image
+
+		secret_key = "agnes-secret-key-xyz-999"
+		setting = _fake_setting(
+			image_provider="agnes_ai",
+			image_base_url="https://img.example.invalid",
+			image_model="agnes-image-2.5-flash",
+			image_api_key=secret_key,
+		)
+		cases = [
+			(401, f"Unauthorized token {secret_key}", "IMAGE_PROVIDER_AUTH_OR_CONFIG_ERROR", "AIOS Setting"),
+			(400, "Blocked by content safety policy filter", "CONTENT_POLICY_REJECTED", "keamanan"),
+			(429, "Rate limit exceeded, retry after 5s", "RATE_LIMITED", "rate limit"),
+			(503, "Upstream overloaded", "IMAGE_PROVIDER_UNAVAILABLE", "sementara"),
+		]
+		for status_code, body_text, expected_code, expected_hint in cases:
+			res = MagicMock(ok=False, status_code=status_code, text=body_text)
+			with (
+				patch("aios_v1.lib.image_client.frappe.get_single", return_value=setting),
+				patch("aios_v1.lib.image_client.requests.post", return_value=res),
+				patch("aios_v1.lib.image_client.log_exception"),
+			):
+				with self.assertRaises(ImageGenerationError) as err_ctx:
+					generate_image(prompt="Poster promo", aspect_ratio="1:1")
+			self.assertEqual(err_ctx.exception.code, expected_code)
+			self.assertIn(expected_hint.lower(), err_ctx.exception.message.lower())
+			self.assertNotIn(secret_key, err_ctx.exception.message)
+			self.assertNotIn("img.example.invalid", err_ctx.exception.message)
+
+	def test_openai_compatible_http_400_discovers_sizes_and_sanitizes_rejected_detail(self):
+		from aios_v1.lib.image_client import ImageGenerationError, generate_image
+
+		cache_store: dict[str, str] = {}
+		fake_cache = MagicMock()
+		fake_cache.get_value.side_effect = lambda key: cache_store.get(key)
+		fake_cache.set_value.side_effect = lambda key, val, expires_in_sec=None: cache_store.__setitem__(key, val)
+
+		out_bytes = _png_bytes(48, 64)
+		out_b64 = base64.b64encode(out_bytes).decode("ascii")
+		err_res = MagicMock(
+			ok=False,
+			status_code=400,
+			text='{"error":{"message":"Invalid size \'1024x1280\'. Supported values are: 1024x1024, 1024x1536, 1536x1024"}}',
+		)
+		ok_res = MagicMock(
+			ok=True,
+			headers={"Content-Type": "application/json"},
+			json=MagicMock(return_value={"data": [{"b64_json": out_b64}]}),
+		)
+		setting = _fake_setting(
+			image_provider="openai_compatible",
+			image_base_url="https://oai.example.invalid/v1",
+			image_model="gpt-image-1",
+			image_api_key="oai-key-002",
+		)
+		with (
+			patch("aios_v1.lib.image_client.frappe.get_single", return_value=setting),
+			patch("aios_v1.lib.image_client.frappe.cache", return_value=fake_cache),
+			patch("aios_v1.lib.image_client.requests.post", side_effect=[err_res, ok_res]) as mock_post,
+		):
+			res_ok = generate_image(prompt="Poster vertikal", aspect_ratio="4:5")
+
+		self.assertEqual(mock_post.call_count, 2)
+		self.assertEqual(mock_post.call_args_list[1].kwargs["json"]["size"], "1024x1536")
+		self.assertEqual(res_ok["aspect_ratio"], "2:3")
+		self.assertEqual(res_ok["requested_aspect_ratio"], "4:5")
+		self.assertEqual(res_ok["size"], "1024x1536")
+
+		# Uncategorized 400 preserves safe detail for AI while suppressing internal URLs
+		bad_res = MagicMock(
+			ok=False,
+			status_code=400,
+			text='{"error":{"message":"Prompt length exceeds 4000 characters"}}',
+		)
+		bad_res.json.return_value = {"error": {"message": "Prompt length exceeds 4000 characters"}}
+		with (
+			patch("aios_v1.lib.image_client.frappe.get_single", return_value=setting),
+			patch("aios_v1.lib.image_client.frappe.cache", return_value=fake_cache),
+			patch("aios_v1.lib.image_client.requests.post", return_value=bad_res),
+			patch("aios_v1.lib.image_client.log_exception"),
+		):
+			with self.assertRaises(ImageGenerationError) as rej_ctx:
+				generate_image(prompt="Poster", aspect_ratio="1:1")
+		self.assertEqual(rej_ctx.exception.code, "IMAGE_PROVIDER_REJECTED")
+		self.assertIn("Prompt length exceeds 4000 characters", rej_ctx.exception.message)
