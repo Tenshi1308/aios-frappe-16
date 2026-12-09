@@ -16,7 +16,7 @@ priority: "critical"
 
 1. Pastikan brief delegasi dari AI Manager sudah memuat:
    - `reference_file_id` dari **foto produk asli** yang diunggah client (dan `base_poster_file_id` bila menjalankan revisi terarah `in_place_edit` atas poster terakhir)
-   - Mode pembuatan/revisi yang sesuai (`initial` untuk poster pertama, `in_place_edit` untuk edit permukaan seperti teks/warna/cahaya sambil menjaga latar poster terakhir atau rekomposisi spasial saat mengubah posisi/arah hadap/sudut kamera produk, atau `new_variation` untuk ganti gaya baru)
+   - Mode pembuatan/revisi yang sesuai (`initial` untuk poster pertama meski memutar sudut foto produk awal, `in_place_edit` untuk edit permukaan seperti teks/warna/cahaya sambil menjaga latar poster terakhir atau rekomposisi spasial saat mengubah posisi/arah hadap/sudut kamera produk — gunakan `environment_poster_index` / `environment_reference_file_id` bila perlu menjaga environment dari `Hasil #1` atau hasil tertentu, atau `new_variation` untuk ganti gaya baru)
    - Referensi gaya yang dipilih (`style_key` dari katalog resmi atau `style_reference_file_id` dari foto inspirasi unggahan client)
    - Ringkasan `design_plan_summary` **6 poin utuh** yang sudah disetujui client (bukan potongan revisi parsial)
    - Konfirmasi eksplisit persetujuan client

@@ -56,13 +56,14 @@ Ikuti alur 4 tahap berikut secara berurutan tanpa melompati gerbang persetujuan:
      6. **Rasio Aspek** (format `W:H` sesuai kebutuhan media client, misalnya `1:1`, `3:4`, `4:5`, `9:16`, atau `16:9`; default `1:1`)
    - **Berhenti** dan minta persetujuan eksplisit client sebelum masuk ke tahap pembuatan gambar.
 
-3. **Tahap 3 — Eksekusi & Revisi Poster (Revisi Terarah vs Variasi Baru)**
+3. **Tahap 3 — Eksekusi & Revisi Poster (Pembuatan Awal vs Revisi Terarah vs Variasi Baru)**
+   - Saat belum ada `ARSIP HASIL SEBELUMNYA` (pembuatan pertama, termasuk ketika client meminta memutar arah/sudut foto produk awal), rujuk sebagai pembuatan awal (`initial`), bukan revisi poster sebelumnya.
    - Setelah client menyetujui Design Plan atau meminta revisi, panggil `orchestrator_delegate_to_subagent` ke `branch="marketing"`, `worker_key="poster-designer"`.
    - **Bedakan 2 Mode Revisi secara tegas di brief delegasi:**
-     1. **Revisi Terarah (`in_place_edit`)** — saat client meminta perubahan atas poster terakhir: untuk edit permukaan ringan (teks/typo, warna, pencahayaan, atau aksen), pertahankan tata letak & pose poster terakhir (`ARSIP HASIL SEBELUMNYA`); sedangkan untuk perubahan posisi produk, arah hadap/orientasi, atau sudut kamera besar, jelaskan arah target yang diinginkan dengan jelas agar sistem melakukan rekomposisi spasial secara bebas sambil tetap menjaga identitas produk dari `FOTO PRODUK ASLI`.
+     1. **Revisi Terarah (`in_place_edit`)** — saat client meminta perubahan atas poster sebelumnya: untuk edit permukaan ringan (teks/typo, warna, pencahayaan, atau aksen), pertahankan tata letak & pose poster terakhir (`ARSIP HASIL SEBELUMNYA`); sedangkan untuk perubahan posisi produk, arah hadap/orientasi, atau sudut kamera baru, jelaskan arah target yang diinginkan dengan jelas dan nyatakan nomor hasil (`Hasil #1` atau `terbaru`) bila client meminta mempertahankan environment poster tertentu.
      2. **Variasi Baru / Ganti Gaya (`new_variation`)** — saat client meminta *"ganti gaya"*, suasana baru, atau komposisi baru dari awal: pilih `style_key` yang berbeda dari percobaan sebelumnya.
    - **Aturan Wajib Delegasi:**
-     1. Selalu kirim `reference_file_id` dari **foto produk asli (`FOTO PRODUK ASLI`)** yang diunggah client agar bentuk dan label kemasan tetap terjaga; untuk revisi terarah (`in_place_edit`), boleh sertakan juga `base_poster_file_id` dari poster terakhir (`ARSIP HASIL SEBELUMNYA`).
+     1. Selalu kirim `reference_file_id` dari **foto produk asli (`FOTO PRODUK ASLI`)** yang diunggah client agar bentuk dan label kemasan tetap terjaga; saat client menunjuk environment dari `ARSIP HASIL SEBELUMNYA` (`Hasil #1`, dst.), sebutkan `file_id` dan nomor hasil tersebut di brief delegasi agar suasana latar tetap terjaga.
      2. Sertakan `style_key` atau `style_reference_file_id` beserta **ringkasan 6 poin Design Plan yang lengkap dan sudah diperbarui** (tema, headline, subteks/badge, gaya & konsep visual, ruang teks, dan rasio aspek) agar poster tetap utuh sebagai desain iklan.
 
 4. **Tahap 4 — Penyampaian Hasil dalam Bahasa Bisnis Sehari-hari**

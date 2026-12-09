@@ -74,6 +74,108 @@ def _is_no_text_design_plan(design_plan: str) -> bool:
 	)
 
 
+ENV_VERIFIER_JSON_SCHEMA = {
+	"type": "json_schema",
+	"json_schema": {
+		"name": "marketing_poster_environment_verification",
+		"strict": True,
+		"schema": {
+			"type": "object",
+			"additionalProperties": False,
+			"required": ["env_observation", "env_match", "issues"],
+			"properties": {
+				"env_observation": {"type": "string"},
+				"env_match": {"type": "boolean"},
+				"issues": {
+					"type": "array",
+					"items": {"type": "string"},
+				},
+			},
+		},
+	},
+}
+
+_ENV_VERIFIER_SYSTEM_PROMPT = (
+	"Anda adalah Quality Assurance visual independen untuk konsistensi environment poster pemasaran. "
+	"Bandingkan Foto 1 (poster acuan environment yang harus dipertahankan) dengan Foto 2 (poster hasil generate baru). "
+	"Abaikan perubahan posisi, sudut kamera, atau arah hadap objek produk utama maupun perubahan teks promo bila "
+	"memang diminta Design Plan. Fokus khusus menilai latar dan suasana environment:\n"
+	"0. env_observation (WAJIB ISI PERTAMA): tulis observasi faktual 1 kalimat mengenai warna dominan latar, "
+	"jenis suasana ruang/studio, pencahayaan, dan gaya permukaan pada Foto 1 dibanding Foto 2.\n"
+	"1. env_match: true apabila latar belakang, warna dominan, pencahayaan studio, dan nuansa environment Foto 2 "
+	"konsisten dengan Foto 1; set false apabila suasana bertolak belakang (mis. studio biru gelap berubah menjadi "
+	"kantor terang putih atau panggung yang sama sekali berbeda).\n"
+	"2. issues: daftar singkat ketidaksesuaian environment bila env_match=false (array kosong bila env_match=true)."
+)
+
+
+def _failsafe_env_result(issue: str) -> dict:
+	return {
+		"env_observation": "",
+		"env_match": False,
+		"issues": [issue],
+	}
+
+
+def _parse_env_verifier_response(raw_text: str) -> dict | None:
+	cleaned = str(raw_text or "").strip()
+	if not cleaned:
+		return None
+	try:
+		parsed = json.loads(cleaned)
+	except (TypeError, ValueError) as exc:
+		log_exception("AIOS Marketing Env Verifier Parse", exc=exc)
+		return None
+	if not isinstance(parsed, dict) or not isinstance(parsed.get("env_match"), bool):
+		log_exception("AIOS Marketing Env Verifier Parse", context="respons env verifier tidak valid")
+		return None
+	raw_issues = parsed.get("issues")
+	if not isinstance(raw_issues, list):
+		log_exception("AIOS Marketing Env Verifier Parse", context="field issues env verifier bukan list")
+		return None
+	issues = [str(item).strip() for item in raw_issues if str(item or "").strip()][:10]
+	env_match = parsed["env_match"]
+	if not env_match and not issues:
+		issues = ["Environment latar atau pencahayaan belum selaras dengan poster acuan."]
+	return {
+		"env_observation": str(parsed.get("env_observation") or "").strip(),
+		"env_match": env_match,
+		"issues": issues,
+	}
+
+
+def _invoke_verifier_llm(
+	messages: list[dict],
+	response_format: dict,
+	user: str,
+	branch: str,
+	*,
+	parse_fn,
+	failsafe_fn,
+) -> dict:
+	usage: dict = {}
+	try:
+		raw_reply = chat_completion(
+			messages=messages,
+			max_tokens=512,
+			temperature=0.0,
+			response_format=response_format,
+			usage=usage,
+		)
+	except Exception as exc:
+		log_exception("AIOS Marketing Verifier Call", exc=exc)
+		_record_verifier_usage(user, branch, usage)
+		return failsafe_fn("Verifikasi visual gagal dijalankan.")
+
+	_record_verifier_usage(user, branch, usage)
+	if usage.get("failed"):
+		log_exception("AIOS Marketing Verifier Failed", context="chat_completion menandai usage.failed=True")
+		return failsafe_fn("Layanan verifikasi visual tidak merespons.")
+
+	parsed = parse_fn(raw_reply)
+	if parsed is None:
+		return failsafe_fn("Hasil verifikasi visual tidak dapat diparse.")
+	return parsed
 def _failsafe_result(issue: str) -> dict:
 	return {
 		"spatial_observation": "",
@@ -181,26 +283,57 @@ def verify_poster(
 		},
 	]
 
-	usage: dict = {}
-	try:
-		raw_reply = chat_completion(
-			messages=messages,
-			max_tokens=512,
-			temperature=0.0,
-			response_format=VERIFIER_JSON_SCHEMA,
-			usage=usage,
-		)
-	except Exception as exc:
-		log_exception("AIOS Marketing Verifier Call", exc=exc)
-		_record_verifier_usage(user, branch, usage)
-		return _failsafe_result("Verifikasi visual gagal dijalankan.")
+	return _invoke_verifier_llm(
+		messages,
+		VERIFIER_JSON_SCHEMA,
+		user,
+		branch,
+		parse_fn=_parse_verifier_response,
+		failsafe_fn=_failsafe_result,
+	)
 
-	_record_verifier_usage(user, branch, usage)
-	if usage.get("failed"):
-		log_exception("AIOS Marketing Verifier Failed", context="chat_completion menandai usage.failed=True")
-		return _failsafe_result("Layanan verifikasi visual tidak merespons.")
 
-	parsed = _parse_verifier_response(raw_reply)
-	if parsed is None:
-		return _failsafe_result("Hasil verifikasi visual tidak dapat diparse.")
-	return parsed
+def verify_poster_environment(
+	environment_bytes: bytes,
+	environment_mime: str,
+	generated_bytes: bytes,
+	generated_mime: str,
+	design_plan: str,
+	user: str,
+	branch: str = "marketing",
+) -> dict:
+	"""Pairwise verify that generated poster preserves background/lighting environment of reference poster."""
+	if not environment_bytes or not generated_bytes:
+		log_exception("AIOS Marketing Env Verifier Input", context="bytes gambar kosong")
+		return _failsafe_env_result("Gambar acuan environment atau hasil poster kosong.")
+
+	env_b64 = base64.b64encode(bytes(environment_bytes)).decode("ascii")
+	gen_b64 = base64.b64encode(bytes(generated_bytes)).decode("ascii")
+	safe_plan = str(design_plan or "").strip()[:2000]
+
+	messages = [
+		{"role": "system", "content": _ENV_VERIFIER_SYSTEM_PROMPT},
+		{
+			"role": "user",
+			"content": [
+				{
+					"type": "text",
+					"text": (
+						f"Design Plan:\n{safe_plan}\n\n"
+						"Foto 1 adalah poster acuan environment. Foto 2 adalah poster hasil generate baru. "
+						"Evaluasi apakah warna latar, pencahayaan, dan suasana studio Foto 2 selaras dengan Foto 1."
+					),
+				},
+				{"type": "image_url", "image_url": {"url": f"data:{environment_mime};base64,{env_b64}"}},
+				{"type": "image_url", "image_url": {"url": f"data:{generated_mime};base64,{gen_b64}"}},
+			],
+		},
+	]
+	return _invoke_verifier_llm(
+		messages,
+		ENV_VERIFIER_JSON_SCHEMA,
+		user,
+		branch,
+		parse_fn=_parse_env_verifier_response,
+		failsafe_fn=_failsafe_env_result,
+	)

@@ -357,3 +357,52 @@ class TestMarketingVerifier(unittest.TestCase):
 			)
 		self.assertFalse(res["passed"])
 		self.assertEqual(res.get("spatial_observation"), obs_text)
+
+	def test_verify_poster_environment_checks_backdrop_pairwise_and_records_usage(self):
+		from aios_v1.lib.marketing_verifier import ENV_VERIFIER_JSON_SCHEMA, verify_poster_environment
+
+		schema = ENV_VERIFIER_JSON_SCHEMA["json_schema"]["schema"]
+		req = schema["required"]
+		self.assertIn("env_observation", req)
+		self.assertLess(req.index("env_observation"), req.index("env_match"))
+		self.assertIn("issues", req)
+
+		captured = {}
+
+		def fake_completion(messages, **kwargs):
+			captured["messages"] = messages
+			captured["response_format"] = kwargs.get("response_format")
+			usage = kwargs.get("usage")
+			if usage is not None:
+				usage.update({"provider": "p", "model": "m-lite", "prompt_tokens": 300, "completion_tokens": 35, "total_tokens": 335})
+			return json.dumps(
+				{
+					"env_observation": "Foto 1 berlatar studio biru tua sedangkan Foto 2 berubah menjadi kantor putih terang.",
+					"env_match": False,
+					"issues": ["Latar berubah menjadi kantor putih terang, tidak sesuai environment studio biru gelap"],
+				}
+			)
+
+		with (
+			patch("aios_v1.lib.marketing_verifier.chat_completion", side_effect=fake_completion),
+			patch("aios_v1.lib.marketing_verifier.record_token_usage") as mock_usage,
+		):
+			out = verify_poster_environment(
+				environment_bytes=b"env-blue",
+				environment_mime="image/png",
+				generated_bytes=b"gen-white",
+				generated_mime="image/png",
+				design_plan="Tema 12.12\nKonsep: pertahankan environment studio biru gelap seperti hasil #1",
+				user="client@example.com",
+				branch="marketing",
+			)
+
+		self.assertFalse(out["env_match"])
+		self.assertIn("kantor putih terang", out["issues"][0])
+		self.assertIn("studio biru tua", out["env_observation"])
+		self.assertEqual(captured["response_format"], ENV_VERIFIER_JSON_SCHEMA)
+		image_blocks = [
+			item for item in captured["messages"][1]["content"] if isinstance(item, dict) and item.get("type") == "image_url"
+		]
+		self.assertEqual(len(image_blocks), 2)
+		mock_usage.assert_called_once()

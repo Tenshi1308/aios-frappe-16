@@ -736,6 +736,27 @@ def list_conversation_image_files(conversation_id, user: str, limit: int = 10) -
     return result
 
 
+def index_generated_poster_files(conv_images: list[dict]) -> list[dict]:
+    """Return generated poster entries in chronological order (`index=1` oldest, `index=N` newest)."""
+    generated_newest_first = [
+        item
+        for item in (conv_images or [])
+        if isinstance(item, dict) and item.get("source") == "generated" and str(item.get("file_id") or "").strip()
+    ]
+    total = len(generated_newest_first)
+    ordered: list[dict] = []
+    for idx, item in enumerate(reversed(generated_newest_first), start=1):
+        ordered.append(
+            {
+                "index": idx,
+                "total": total,
+                "file_id": str(item.get("file_id") or "").strip(),
+                "file_name": str(item.get("file_name") or "").strip(),
+            }
+        )
+    return ordered
+
+
 def build_attachment_context(attachments) -> str:
     """System message metadata lampiran untuk model; tanpa isi file dan tanpa URL/path."""
     if not attachments:

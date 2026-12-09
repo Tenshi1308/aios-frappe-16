@@ -17,7 +17,7 @@ from aios_v1.lib.marketing_styles import (
 	list_poster_style_keys,
 )
 from aios_v1.lib.tool_registry import MAX_DELEGATION_DEPTH, execute_tool
-from aios_v1.lib.workspace import WorkspaceError, list_conversation_image_files
+from aios_v1.lib.workspace import WorkspaceError, index_generated_poster_files, list_conversation_image_files
 from aios_v1.shared.trace_events import trace_subagent_result, trace_subagent_tool
 
 _ASPECT_RATIO_EXTRACT_RE = re.compile(r"([1-9]\d*)\s*:\s*([1-9]\d*)")
@@ -33,6 +33,10 @@ POSTER_BRIEF_SYSTEM_NOTE = (
 	"memindahkan letak produk (kiri/tengah/kanan), membalik/mengubah arah hadap/orientasi produk, merotasi 3D, "
 	"mengubah skala/framing, atau mengganti sudut kamera (top-down, low-angle, tiga perempat); set false bila "
 	"letak dan arah hadap produk dipertahankan (mis. hanya revisi teks, warna, atau pencahayaan).\n"
+	"- `environment_poster_index`: isi dengan angka nomor urut `Hasil #` dari daftar `generated_posters` (mis. `1` untuk "
+	"hasil pertama, `2` untuk hasil kedua, dst.) HANYA bila `spatial_recompose` true dan client meminta "
+	"mempertahankan environment/suasana/latar dari poster tersebut; isi null bila tanpa acuan environment poster tertentu "
+	"atau bila `spatial_recompose` false.\n"
 	"- `approved_by_user`: true hanya bila brief delegasi mengonfirmasi client sudah menyetujui Design Plan; "
 	"bila belum atau syarat wajib kurang, isi `missing_requirement` secara singkat dalam Bahasa Indonesia.\n"
 	"- `design_plan_summary`: ringkasan utuh 6 poin Design Plan yang disetujui.\n"
@@ -72,6 +76,7 @@ def build_poster_brief_response_format() -> dict:
 				"required": [
 					"revision_mode",
 					"spatial_recompose",
+					"environment_poster_index",
 					"approved_by_user",
 					"missing_requirement",
 					"design_plan_summary",
@@ -84,6 +89,7 @@ def build_poster_brief_response_format() -> dict:
 				"properties": {
 					"revision_mode": {"type": "string", "enum": ["initial", "in_place_edit", "new_variation"]},
 					"spatial_recompose": {"type": "boolean"},
+					"environment_poster_index": {"type": ["integer", "null"]},
 					"approved_by_user": {"type": "boolean"},
 					"missing_requirement": {"type": ["string", "null"]},
 					"design_plan_summary": {"type": "string"},
@@ -152,12 +158,9 @@ def _resolve_poster_preconditions(
 				"REFERENCE_REQUIRED",
 			)
 
-	if not base_poster_id:
-		generated_posters = [
-			img for img in conv_images if img.get("source") == "generated" and img.get("file_id")
-		]
-		if generated_posters:
-			base_poster_id = str(generated_posters[0]["file_id"]).strip()
+	indexed_posters = index_generated_poster_files(conv_images)
+	if not base_poster_id and indexed_posters:
+		base_poster_id = indexed_posters[-1]["file_id"]
 
 	if style_ref_id and style_ref_id == ref_id:
 		return None, safe_error(
@@ -172,6 +175,10 @@ def _resolve_poster_preconditions(
 		"reference_file_id": ref_id,
 		"style_reference_file_id": style_ref_id,
 		"latest_generated_poster_id": base_poster_id,
+		"generated_posters": [
+			{"index": item["index"], "file_id": item["file_id"], "file_name": item["file_name"]}
+			for item in indexed_posters
+		],
 	}, None
 
 
@@ -263,6 +270,8 @@ def run_poster_designer_workflow(
 	enriched_ctx["reference_file_id"] = pre["reference_file_id"]
 	if pre["style_reference_file_id"]:
 		enriched_ctx["style_reference_file_id"] = pre["style_reference_file_id"]
+	if pre.get("generated_posters"):
+		enriched_ctx["generated_posters"] = pre["generated_posters"]
 
 	messages = [
 		{"role": "system", "content": f"{worker_system_prompt}\n\n{POSTER_BRIEF_SYSTEM_NOTE}"},
@@ -344,10 +353,33 @@ def run_poster_designer_workflow(
 		"revision_mode": revision_mode,
 		"spatial_recompose": spatial_recompose,
 	}
+	generated_posters = list(pre.get("generated_posters") or [])
+	generated_by_index = {int(item["index"]): item for item in generated_posters}
+	generated_by_id = {item["file_id"]: item for item in generated_posters}
+
 	applied_style_label = ""
 	if revision_mode == "in_place_edit" and latest_poster_id and not spatial_recompose:
 		tool_args["base_poster_file_id"] = latest_poster_id
 		applied_style_label = "revisi terarah poster sebelumnya"
+	elif spatial_recompose and generated_posters:
+		raw_env_idx = parsed_brief.get("environment_poster_index")
+		env_item = None
+		if isinstance(raw_env_idx, int) and not isinstance(raw_env_idx, bool) and raw_env_idx in generated_by_index:
+			env_item = generated_by_index[raw_env_idx]
+		elif pre["style_reference_file_id"] in generated_by_id:
+			env_item = generated_by_id[pre["style_reference_file_id"]]
+
+		if env_item and env_item["file_id"] != pre["reference_file_id"]:
+			tool_args["environment_reference_file_id"] = env_item["file_id"]
+			applied_style_label = f"rekomposisi dengan environment Hasil #{env_item['index']}"
+		elif pre["style_reference_file_id"]:
+			tool_args["style_reference_file_id"] = pre["style_reference_file_id"]
+			applied_style_label = "foto inspirasi client"
+		else:
+			chosen_style = str(parsed_brief.get("style_key") or "").strip()
+			if chosen_style:
+				tool_args["style_key"] = chosen_style
+				applied_style_label = chosen_style
 	elif pre["style_reference_file_id"]:
 		tool_args["style_reference_file_id"] = pre["style_reference_file_id"]
 		applied_style_label = "foto inspirasi client"

@@ -1354,17 +1354,39 @@ class BaseManager:
                     + multi_upload_note
                     + "):"
                 ]
+                from aios_v1.lib.workspace import index_generated_poster_files
+
+                gen_entries = index_generated_poster_files(conv_images[:10])
+                gen_meta_by_id = {entry["file_id"]: entry for entry in gen_entries}
                 analyzed_count = 0
                 for img in conv_images[:10]:
                     source_kind = img.get("source", "upload")
-                    source_label = (
-                        "FOTO PRODUK ASLI - referensi utama"
-                        if source_kind == "upload"
-                        else "ARSIP HASIL SEBELUMNYA - hanya dipakai bila client eksplisit menunjuk file ini"
-                    )
+                    fid = str(img.get("file_id") or "").strip()
+                    if source_kind == "upload":
+                        source_label = "FOTO PRODUK ASLI - referensi utama"
+                    else:
+                        meta = gen_meta_by_id.get(fid)
+                        if meta:
+                            idx_num = meta["index"]
+                            total_num = meta["total"]
+                            if total_num == 1:
+                                role_note = ", pertama & terbaru"
+                            elif idx_num == 1:
+                                role_note = ", pertama"
+                            elif idx_num == total_num:
+                                role_note = ", terbaru"
+                            else:
+                                role_note = ""
+                            gen_tag = f" (Hasil #{idx_num}{role_note})"
+                        else:
+                            gen_tag = ""
+                        source_label = (
+                            "ARSIP HASIL SEBELUMNYA - hanya dipakai bila client eksplisit menunjuk file ini"
+                            f"{gen_tag}"
+                        )
                     line = (
                         f"- {img.get('file_name', '')} ({img.get('format', '')}, {source_label}) "
-                        f"-> file_id: {img.get('file_id', '')}"
+                        f"-> file_id: {fid}"
                     )
                     if (
                         worker_def is None

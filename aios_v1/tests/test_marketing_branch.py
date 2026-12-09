@@ -1844,3 +1844,149 @@ class TestMarketingBranch(IntegrationTestCase):
 		self.assertIn(tech_style["lighting"], sent_prompt)
 		art = next(ev for ev in events if ev.get("type") == "artifact_created")
 		self._track_url(art["artifact"]["file_url"], art["artifact"]["file_name"])
+
+	def test_spatial_recompose_with_environment_poster_index_transfers_env_and_runs_pairwise_verifier(self):
+		from aios_v1.lib.marketing_poster_workflow import build_poster_brief_response_format
+		from aios_v1.lib.workspace import attach_private_files_to_message
+
+		brief_schema = build_poster_brief_response_format()["json_schema"]["schema"]
+		self.assertIn("environment_poster_index", brief_schema["required"])
+		self.assertEqual(brief_schema["properties"]["environment_poster_index"], {"type": ["integer", "null"]})
+
+		conv, ref_id = self._create_marketing_conv(with_prior_assistant=True)
+		gen_1 = save_private_file(f"env_first_{uuid.uuid4().hex[:5]}.png", _png_bytes((10, 20, 90)), conv.name, self.USER)
+		gen_2 = save_private_file(f"env_second_{uuid.uuid4().hex[:5]}.png", _png_bytes((20, 40, 120)), conv.name, self.USER)
+		for item in (gen_1, gen_2):
+			self._track_url(item["file_url"], item["file_name"])
+
+		asst_msg = frappe.get_doc(
+			{
+				"doctype": "AIOS Message",
+				"conversation": str(conv.name),
+				"role": "manager",
+				"worker_key": "manager",
+				"content": "Dua poster sebelumnya",
+			}
+		).insert(ignore_permissions=True)
+		attach_private_files_to_message([gen_1["file_id"], gen_2["file_id"]], asst_msg.name, str(conv.name), self.USER)
+		# Ensure distinct creation timestamps so chronological indexing (#1 vs #2) is deterministic
+		frappe.db.set_value("File", gen_1["file_id"], "creation", "2026-12-09 10:00:01")
+		frappe.db.set_value("File", gen_2["file_id"], "creation", "2026-12-09 10:00:02")
+
+		mgr = get_manager("marketing")
+		captured_sys = []
+
+		def capture_mgr_stream(messages, usage=None, tools=None, tool_calls=None):
+			captured_sys.append(messages[0]["content"])
+			if usage is not None:
+				usage.update({"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7, "finish_reason": "stop"})
+			return iter(["Siap"])
+
+		with patch("aios_v1.managers.base_manager.chat_stream", side_effect=capture_mgr_stream):
+			list(
+				mgr.handle_stream(
+					user_message="cek konteks gambar",
+					conversation_id=int(conv.name),
+					user=self.USER,
+					attachments=[],
+				)
+			)
+
+		self.assertIn("ARSIP HASIL SEBELUMNYA - hanya dipakai bila client eksplisit menunjuk file ini (Hasil #1, pertama)", captured_sys[0])
+		self.assertIn("ARSIP HASIL SEBELUMNYA - hanya dipakai bila client eksplisit menunjuk file ini (Hasil #2, terbaru)", captured_sys[0])
+
+		usage_records: list[dict] = []
+		result_holder: list[str] = []
+		created_ids: list[str] = []
+		gen_calls: list[dict] = []
+		env_verify_calls: list[bytes] = []
+
+		brief_env = json.dumps(
+			{
+				"revision_mode": "in_place_edit",
+				"spatial_recompose": True,
+				"environment_poster_index": 1,
+				"approved_by_user": True,
+				"missing_requirement": None,
+				"design_plan_summary": "1. Tema: 12.12\n2. Headline: \"FREE ONGKIR 12.12\"\n4. Konsep: laptop menghadap kamera, environment sama persis hasil pertama",
+				"prompt": "Laptop facing front camera cleanly on dark navy studio desk matching environment reference",
+				"aspect_ratio": "1:1",
+				"style_key": "futuristic-tech",
+				"file_name": None,
+				"scene_overrides": {
+					"camera_angle": "Eye-level straight-on view facing directly toward camera",
+					"lighting": None,
+					"layout_pattern": None,
+					"product_placement": "Centered facing straight forward toward camera",
+					"typography_zone": None,
+					"badge_placement": None,
+					"prompt_guidance": None,
+				},
+			}
+		)
+
+		def fake_gen(prompt, reference_images=None, aspect_ratio="1:1", size=None):
+			gen_calls.append({"prompt": prompt, "refs": [r["file_name"] for r in (reference_images or [])]})
+			return {"bytes": _png_bytes((12, 24, 95)), "mime": "image/png", "provider": "agnes_ai", "model": "m1"}
+
+		env_results = iter(
+			[
+				{
+					"env_observation": "Foto 2 berlatar putih kantor, beda dengan Foto 1 biru gelap.",
+					"env_match": False,
+					"issues": ["Latar harus biru gelap studio seperti acuan environment"],
+				},
+				{
+					"env_observation": "Latar studio biru gelap cocok dengan acuan.",
+					"env_match": True,
+					"issues": [],
+				},
+			]
+		)
+
+		def fake_env_verify(environment_bytes, environment_mime, generated_bytes, generated_mime, design_plan, user, branch="marketing"):
+			env_verify_calls.append(environment_bytes)
+			return next(env_results)
+
+		with (
+			patch("aios_v1.lib.marketing_poster_workflow.chat_completion", return_value=brief_env),
+			patch("aios_v1.lib.marketing_poster_tool.get_image_config", return_value={"provider": "agnes_ai"}),
+			patch("aios_v1.lib.marketing_poster_tool.generate_image", side_effect=fake_gen),
+			patch(
+				"aios_v1.lib.marketing_poster_tool.verify_poster",
+				return_value={
+					"spatial_observation": "Laptop menghadap ke kamera.",
+					"passed": True,
+					"product_match": True,
+					"label_readable": True,
+					"no_garbled_text": True,
+					"issues": [],
+				},
+			),
+			patch("aios_v1.lib.marketing_poster_tool.verify_poster_environment", side_effect=fake_env_verify),
+		):
+			events = list(
+				mgr._run_subagent(
+					"poster-designer",
+					"Arahkan laptop ke kamera tapi pertahankan environment persis seperti hasil generate pertama",
+					{"reference_file_id": ref_id},
+					self.USER,
+					usage_records,
+					result_holder,
+					conversation_id=int(conv.name),
+					created_file_ids=created_ids,
+				)
+			)
+
+		tool_ev = next(ev for ev in events if ev.get("type") == "trace_subagent_tool")
+		self.assertEqual(tool_ev["args"].get("environment_reference_file_id"), gen_1["file_id"])
+		self.assertNotIn("base_poster_file_id", tool_ev["args"])
+		self.assertEqual(len(gen_calls), 2)
+		self.assertEqual(gen_calls[0]["refs"], [frappe.db.get_value("File", ref_id, "file_name"), gen_1["file_name"]])
+		self.assertIn("Latar harus biru gelap studio", gen_calls[1]["prompt"])
+		self.assertEqual(len(env_verify_calls), 2)
+		self.assertEqual(env_verify_calls[0], _png_bytes((10, 20, 90)))
+		res_out = json.loads(result_holder[0])
+		self.assertTrue(res_out["verification_passed"])
+		art = next(ev for ev in events if ev.get("type") == "artifact_created")
+		self._track_url(art["artifact"]["file_url"], art["artifact"]["file_name"])

@@ -17,7 +17,7 @@ from aios_v1.lib.marketing_styles import (
 	list_poster_style_keys,
 	merge_style_blueprint,
 )
-from aios_v1.lib.marketing_verifier import _is_no_text_design_plan, verify_poster
+from aios_v1.lib.marketing_verifier import _is_no_text_design_plan, verify_poster, verify_poster_environment
 from aios_v1.lib.tool_registry import ai_tool, get_tool_context
 from aios_v1.lib.workspace import (
 	IMAGE_EXTENSIONS,
@@ -163,6 +163,11 @@ def _safe_poster_filename(file_name: str | None, ext: str) -> str:
 			"description": "ID Private File foto inspirasi gaya unggahan client (prioritas di atas style_key, opsional)",
 			"required": False,
 		},
+		"environment_reference_file_id": {
+			"type": "string",
+			"description": "ID Private File poster sebelumnya yang environment latar/pencahayaannya dipertahankan saat rekomposisi spasial (opsional)",
+			"required": False,
+		},
 		"file_name": {
 			"type": "string",
 			"description": "Nama file poster keluaran opsional tanpa path",
@@ -206,6 +211,7 @@ def generate_marketing_poster(
 	aspect_ratio: str = "1:1",
 	style_key: str | None = None,
 	style_reference_file_id: str | None = None,
+	environment_reference_file_id: str | None = None,
 	file_name: str | None = None,
 	scene_overrides: dict | None = None,
 	revision_mode: str = "initial",
@@ -249,6 +255,7 @@ def generate_marketing_poster(
 
 	clean_ref_id = str(reference_file_id or "").strip()
 	clean_style_ref_id = str(style_reference_file_id or "").strip()
+	clean_env_ref_id = str(environment_reference_file_id or "").strip()
 	clean_style_key = str(style_key or "").strip()
 	clean_mode = str(revision_mode or "initial").strip().lower() or "initial"
 	if clean_mode not in _REVISION_MODES:
@@ -256,7 +263,12 @@ def generate_marketing_poster(
 	clean_base_poster_id = str(base_poster_file_id or "").strip()
 	spatial_block = _build_spatial_direction_block(scene_overrides)
 	spatial_active = bool(spatial_recompose) or bool(spatial_block)
-	in_place_active = clean_mode == "in_place_edit" and bool(clean_base_poster_id) and not bool(spatial_recompose)
+	in_place_active = (
+		clean_mode == "in_place_edit"
+		and bool(clean_base_poster_id)
+		and not bool(spatial_recompose)
+		and not clean_env_ref_id
+	)
 
 	if in_place_active:
 		if clean_base_poster_id == clean_ref_id:
@@ -265,6 +277,12 @@ def generate_marketing_poster(
 				"DUPLICATE_REFERENCE_IMAGE",
 			)
 		clean_style_ref_id = ""
+		clean_env_ref_id = ""
+	elif clean_env_ref_id and clean_env_ref_id == clean_ref_id:
+		return safe_error(
+			"Foto referensi produk dan poster acuan environment tidak boleh menggunakan file yang sama.",
+			"DUPLICATE_REFERENCE_IMAGE",
+		)
 	elif clean_style_ref_id and clean_style_ref_id == clean_ref_id:
 		return safe_error(
 			"Foto referensi produk dan foto referensi gaya tidak boleh menggunakan file yang sama.",
@@ -278,6 +296,7 @@ def generate_marketing_poster(
 		return safe_error(exc.message, exc.code)
 
 	base_poster: dict | None = None
+	env_poster: dict | None = None
 	style_ref: dict | None = None
 	selected_style: dict | None = None
 	if in_place_active:
@@ -285,6 +304,12 @@ def generate_marketing_poster(
 			base_poster = read_private_file_bytes(clean_base_poster_id, conversation_id, user_id)
 		except WorkspaceError as exc:
 			log_exception("AIOS Marketing Base Poster Read", exc=exc, context=exc.code)
+			return safe_error(exc.message, exc.code)
+	elif clean_env_ref_id:
+		try:
+			env_poster = read_private_file_bytes(clean_env_ref_id, conversation_id, user_id)
+		except WorkspaceError as exc:
+			log_exception("AIOS Marketing Environment Reference Read", exc=exc, context=exc.code)
 			return safe_error(exc.message, exc.code)
 	elif clean_style_ref_id:
 		try:
@@ -326,6 +351,35 @@ def generate_marketing_poster(
 			f"while keeping all requested text crisp and accurately spelled, cleanly adapted to {resolved_ratio} framing.",
 			spatial_block,
 			spatial_active,
+		)
+		prompt_sections = [opening_block, clean_prompt]
+		override_blueprint = format_style_blueprint_prompt(
+			merge_style_blueprint({}, scene_overrides),
+			include_text_zones=include_text_zones,
+		)
+		if override_blueprint:
+			prompt_sections.append(override_blueprint)
+		base_prompt = "\n\n".join(prompt_sections)
+	elif env_poster is not None:
+		ref_images.append(
+			{
+				"bytes": env_poster["bytes"],
+				"mime": env_poster["mime"],
+				"file_name": env_poster["file_name"],
+			}
+		)
+		labels, cfg_err = _multi_ref_labels_or_error()
+		if cfg_err is not None or labels is None:
+			return cfg_err or safe_error("Konfigurasi layanan gambar belum lengkap.", "IMAGE_CONFIG_INVALID")
+		prod_label, env_label = labels
+		opening_block = _prepend_spatial_header(
+			f"{_product_preservation_clause(prod_label, spatial_active=True)}. "
+			f"Place the re-oriented product seamlessly into the exact background environment, surface stage, "
+			f"studio lighting atmosphere, color palette mood, and typography aesthetic of {env_label} — preserve "
+			f"the backdrop environment and lighting of {env_label} while ignoring the old product angle or position "
+			f"inside {env_label}, cleanly adapted to {resolved_ratio} framing.",
+			spatial_block,
+			True,
 		)
 		prompt_sections = [opening_block, clean_prompt]
 		override_blueprint = format_style_blueprint_prompt(
@@ -435,6 +489,26 @@ def generate_marketing_poster(
 			user=user_id,
 			branch="marketing",
 		)
+		if env_poster is not None and verification.get("passed"):
+			env_check = verify_poster_environment(
+				environment_bytes=env_poster["bytes"],
+				environment_mime=env_poster["mime"],
+				generated_bytes=generated["bytes"],
+				generated_mime=generated["mime"],
+				design_plan=clean_plan,
+				user=user_id,
+				branch="marketing",
+			)
+			if not env_check.get("env_match"):
+				verification = dict(verification)
+				verification["passed"] = False
+				combined_issues = list(verification.get("issues") or [])
+				for env_issue in env_check.get("issues") or []:
+					if env_issue not in combined_issues:
+						combined_issues.append(env_issue)
+				if not combined_issues:
+					combined_issues.append("Environment latar dan pencahayaan belum selaras dengan poster acuan.")
+				verification["issues"] = combined_issues[:10]
 
 		score = (
 			(4 if verification.get("passed") else 0)
