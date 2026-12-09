@@ -235,7 +235,8 @@ def _extract_safe_http_detail(res, api_key: str) -> str:
 	candidate = ""
 	try:
 		parsed = res.json()
-	except Exception:
+	except Exception as exc:
+		log_exception("AIOS Image HTTP Detail JSON", exc=exc)
 		parsed = None
 	if isinstance(parsed, dict):
 		err_obj = parsed.get("error")

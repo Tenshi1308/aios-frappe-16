@@ -1614,7 +1614,8 @@ class BaseManager:
                             elif isinstance(raw_ctx, str) and raw_ctx.strip().startswith("{"):
                                 try:
                                     parsed_ctx = json.loads(raw_ctx)
-                                except (TypeError, ValueError):
+                                except (TypeError, ValueError) as exc:
+                                    log_exception("AIOS Delegation Context JSON", exc=exc)
                                     parsed_ctx = None
                             else:
                                 parsed_ctx = None
