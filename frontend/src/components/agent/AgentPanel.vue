@@ -563,11 +563,18 @@ function pickFiles() {
   fileInput.value?.click();
 }
 
-async function onFilesPicked(e: Event) {
-  const input = e.target as HTMLInputElement;
-  const list = Array.from(input.files ?? []);
-  input.value = '';
-  if (!list.length || !branchKey.value) return;
+function normalizePastedFile(file: File, index: number): File {
+  const existingExt = file.name.includes('.')
+    ? (file.name.split('.').pop() ?? '').trim().toLowerCase()
+    : '';
+  if (existingExt) return file;
+  const ext = (file.type.split('/')[1] ?? '').split('+')[0].trim().toLowerCase();
+  if (!ext) return file;
+  return new File([file], `pasted_${Date.now()}_${index + 1}.${ext}`, { type: file.type });
+}
+
+async function uploadSelectedFiles(list: File[]) {
+  if (!list.length || !branchKey.value || uploading.value) return;
   const allowed = allowedUploadExtensions.value;
   const rejected = list.find(
     (f) => !allowed.includes((f.name.split('.').pop() ?? '').toLowerCase()),
@@ -589,6 +596,26 @@ async function onFilesPicked(e: Event) {
   } finally {
     uploading.value = false;
   }
+}
+
+async function onFilesPicked(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const list = Array.from(input.files ?? []);
+  input.value = '';
+  await uploadSelectedFiles(list);
+}
+
+function onInputPaste(e: ClipboardEvent) {
+  const data = e.clipboardData;
+  if (!data) return;
+  const fromItems = Array.from(data.items ?? [])
+    .filter((item) => item.kind === 'file')
+    .map((item) => item.getAsFile())
+    .filter((file): file is File => file !== null);
+  const rawFiles = fromItems.length ? fromItems : Array.from(data.files ?? []);
+  if (!rawFiles.length) return;
+  e.preventDefault();
+  void uploadSelectedFiles(rawFiles.map((file, idx) => normalizePastedFile(file, idx)));
 }
 </script>
 
@@ -1105,6 +1132,7 @@ async function onFilesPicked(e: Event) {
             :placeholder="'Kirim pesan ke ' + (branch?.name ?? 'agent')"
             aria-label="Pesan"
             @input="resizeInput"
+            @paste="onInputPaste"
             @keydown.enter.exact.prevent="send()"
           />
           <div class="ap-input-actions">

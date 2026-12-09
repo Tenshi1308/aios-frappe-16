@@ -1,4 +1,4 @@
-import { ApiError, apiFetch, unwrapMessage } from './client';
+import { ApiError, apiFetch, safeMessage, unwrapMessage } from './client';
 import type {
   ArtifactEvent,
   AttachmentMeta,
@@ -349,11 +349,7 @@ export async function uploadAttachment(
         });
         return;
       }
-      const message =
-        data && typeof data === 'object' && 'error' in data && typeof (data as { error?: unknown }).error === 'string'
-          ? (data as { error: string }).error
-          : 'Unggahan gagal.';
-      reject(new ApiError(message));
+      reject(new ApiError(safeMessage(data, 'Unggahan gagal.')));
     };
     xhr.send(form);
   });

@@ -510,7 +510,7 @@ export const useChatStore = defineStore('chat', {
         try {
           const result = await uploadAttachment(
             file,
-            fresh ? { branch, newConversation: true } : { conversationId },
+            fresh ? { branch, newConversation: true } : { branch, conversationId },
             session.csrfToken,
             (percent) => {
               this.uploadProgress[branch] = percent;
